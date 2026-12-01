@@ -1278,9 +1278,9 @@ export function SessionScreen() {
                         {/* GTG는 쉬는 시간을 재지 않아 적지 않는다 */}
                         {!isGtgCard && <span>휴식 {formatRest(row.restSec)}</span>}
                         {row.isWarmup && <span className={styles.subWarmup}>워밍업 · 분석 제외</span>}
-                        {/* 어시스트는 몸무게 − 보조 무게가 실제로 든 무게다 */}
+                        {/* 어시스트는 몸무게 − 보조 무게가 받은 부하다. 문구는 사용자가 의견을 묻는 중("실제"·"든 무게"·계산식을 거쳐 2026-12-02 "부하") */}
                         {isAssisted && row.weightKg != null && loadOf(row) != null && (
-                          <span>실제 {trimNumber(loadOf(row) as number)}kg</span>
+                          <span>부하 {trimNumber(loadOf(row) as number)}kg</span>
                         )}
                       </div>
                     </div>
