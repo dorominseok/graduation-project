@@ -16,7 +16,7 @@ name_ko,name_en,body_part,primary_muscle,push_pull,measure_type,equipment,delt_r
 덤벨 풀오버,Bent-Arm Dumbbell Pullover,CHEST,chest,PUSH,WEIGHT_REPS,DUMBBELL,,풀오버,,
 케이블 크로스오버,Cable Crossover,CHEST,chest,PUSH,WEIGHT_REPS,CABLE,,플라이,,1
 덤벨 플라이,Dumbbell Flyes,CHEST,chest,PUSH,WEIGHT_REPS,DUMBBELL,,플라이,,2
-펙덱 플라이,Butterfly,CHEST,chest,PULL,WEIGHT_REPS,MACHINE,,플라이,,1
+펙덱 플라이,Butterfly,CHEST,chest,PUSH,WEIGHT_REPS,MACHINE,,플라이,,1
 친업,Chin-Up,BACK,lats,PULL,BODYWEIGHT_REPS,BODYWEIGHT,,풀업,,2
 랫풀다운: 와이드 그립,Wide-Grip Lat Pulldown,BACK,lats,PULL,WEIGHT_REPS,CABLE,,랫풀다운,1,1
 머슬업,Muscle Up,BACK,lats,PULL,BODYWEIGHT_REPS,PULLUP_BAR,,풀업,,
@@ -33,13 +33,13 @@ name_ko,name_en,body_part,primary_muscle,push_pull,measure_type,equipment,delt_r
 백 익스텐션: 맨몸,Hyperextensions With No Hyperextension Bench,BACK,lower back,PULL,BODYWEIGHT_REPS,BODYWEIGHT,,백 익스텐션,,
 루마니안 데드리프트,Romanian Deadlift,LEGS,hamstrings,PULL,WEIGHT_REPS,BARBELL,,데드리프트,1,1
 글루트 킥백,Glute Kickback,LEGS,glutes,PUSH,BODYWEIGHT_REPS,BODYWEIGHT,,킥백,,
-케이블 데드리프트,Cable Deadlifts,LEGS,quadriceps,PULL,WEIGHT_REPS,CABLE,,데드리프트,,
+케이블 데드리프트,Cable Deadlifts,LEGS,hamstrings,PULL,WEIGHT_REPS,CABLE,,데드리프트,,
 스티프레그 덤벨 데드리프트,Stiff-Legged Dumbbell Deadlift,LEGS,hamstrings,PULL,WEIGHT_REPS,DUMBBELL,,데드리프트,,2
 리버스 하이퍼익스텐션,Reverse Hyperextension,LEGS,hamstrings,PULL,WEIGHT_REPS,MACHINE,,백 익스텐션,,
-케이블 힙 어덕션,Cable Hip Adduction,LEGS,quadriceps,PULL,WEIGHT_REPS,CABLE,,어덕션,,
+케이블 힙 어덕션,Cable Hip Adduction,LEGS,adductors,PULL,WEIGHT_REPS,CABLE,,어덕션,,
 아웃타이 머신,Thigh Abductor,LEGS,abductors,PUSH,WEIGHT_REPS,MACHINE,,어브덕션,,
 바벨 런지,Barbell Lunge,LEGS,quadriceps,PUSH,WEIGHT_REPS,BARBELL,,런지,,
-스텝업,Step-up with Knee Raise,LEGS,glutes,PUSH,BODYWEIGHT_REPS,BODYWEIGHT,,스텝업,,
+스텝업,Step-up with Knee Raise,LEGS,quadriceps,PUSH,BODYWEIGHT_REPS,BODYWEIGHT,,스텝업,,
 덤벨 런지,Dumbbell Lunges,LEGS,quadriceps,PUSH,WEIGHT_REPS,DUMBBELL,,런지,2,1
 스미스머신 스플릿 스쿼트,Smith Single-Leg Split Squat,LEGS,quadriceps,PUSH,WEIGHT_REPS,MACHINE,,스쿼트,,
 글루트 햄 레이즈,Natural Glute Ham Raise,LEGS,hamstrings,PULL,BODYWEIGHT_REPS,BODYWEIGHT,,레그컬,,
@@ -53,9 +53,9 @@ name_ko,name_en,body_part,primary_muscle,push_pull,measure_type,equipment,delt_r
 덤벨 카프레이즈,Standing Dumbbell Calf Raise,LEGS,calves,PUSH,WEIGHT_REPS,DUMBBELL,,카프레이즈,,
 스탠딩 카프레이즈,Standing Calf Raises,LEGS,calves,PUSH,WEIGHT_REPS,MACHINE,,카프레이즈,,
 바벨 업라이트 로우,Upright Barbell Row,SHOULDERS,shoulders,PULL,WEIGHT_REPS,BARBELL,FRONT,업라이트 로우,,
-케이블 업라이트 로우,Upright Cable Row,SHOULDERS,traps,PULL,WEIGHT_REPS,CABLE,,업라이트 로우,,
-덤벨 업라이트 로우,Standing Dumbbell Upright Row,SHOULDERS,traps,PULL,WEIGHT_REPS,DUMBBELL,,업라이트 로우,,
-스미스머신 업라이트 로우,Smith Machine Upright Row,SHOULDERS,traps,PULL,WEIGHT_REPS,MACHINE,,업라이트 로우,,
+케이블 업라이트 로우,Upright Cable Row,SHOULDERS,shoulders,PULL,WEIGHT_REPS,CABLE,FRONT,업라이트 로우,,
+덤벨 업라이트 로우,Standing Dumbbell Upright Row,SHOULDERS,shoulders,PULL,WEIGHT_REPS,DUMBBELL,FRONT,업라이트 로우,,
+스미스머신 업라이트 로우,Smith Machine Upright Row,SHOULDERS,shoulders,PULL,WEIGHT_REPS,MACHINE,FRONT,업라이트 로우,,
 밀리터리 프레스,Standing Military Press,SHOULDERS,shoulders,PUSH,WEIGHT_REPS,BARBELL,FRONT,숄더프레스,,2
 케이블 숄더프레스,Cable Shoulder Press,SHOULDERS,shoulders,PUSH,WEIGHT_REPS,CABLE,FRONT,숄더프레스,,
 덤벨 숄더프레스,Dumbbell Shoulder Press,SHOULDERS,shoulders,PUSH,WEIGHT_REPS,DUMBBELL,FRONT,숄더프레스,1,1
@@ -63,7 +63,7 @@ name_ko,name_en,body_part,primary_muscle,push_pull,measure_type,equipment,delt_r
 바벨 프론트 레이즈,Standing Front Barbell Raise Over Head,SHOULDERS,shoulders,PUSH,WEIGHT_REPS,BARBELL,FRONT,프론트 레이즈,,
 케이블 프론트 레이즈,Front Cable Raise,SHOULDERS,shoulders,PUSH,WEIGHT_REPS,CABLE,FRONT,프론트 레이즈,,
 덤벨 프론트 레이즈,Front Dumbbell Raise,SHOULDERS,shoulders,PUSH,WEIGHT_REPS,DUMBBELL,FRONT,프론트 레이즈,,2
-케이블 레터럴 레이즈,Cable Seated Lateral Raise,SHOULDERS,shoulders,PULL,WEIGHT_REPS,CABLE,FRONT,레터럴 레이즈,,1
+케이블 레터럴 레이즈,Cable Seated Lateral Raise,SHOULDERS,shoulders,PUSH,WEIGHT_REPS,CABLE,FRONT,레터럴 레이즈,,1
 덤벨 사이드 레터럴 레이즈,Side Lateral Raise,SHOULDERS,shoulders,PUSH,WEIGHT_REPS,DUMBBELL,FRONT,레터럴 레이즈,2,1
 바벨 리어델트 로우,Barbell Rear Delt Row,SHOULDERS,shoulders,PULL,WEIGHT_REPS,BARBELL,REAR,리어델트,,
 페이스풀,Face Pull,SHOULDERS,shoulders,PULL,WEIGHT_REPS,CABLE,REAR,리어델트,1,1
@@ -71,7 +71,7 @@ name_ko,name_en,body_part,primary_muscle,push_pull,measure_type,equipment,delt_r
 벤치 딥스,Bench Dips,ARMS,triceps,PUSH,BODYWEIGHT_REPS,BODYWEIGHT,,딥스,,
 중량 벤치 딥스,Weighted Bench Dip,ARMS,triceps,PUSH,WEIGHTED_BODYWEIGHT,BODYWEIGHT,,딥스,,
 머신 딥스,Dip Machine,ARMS,triceps,PUSH,WEIGHT_REPS,MACHINE,,딥스,,2
-평행봉 딥스,Parallel Bar Dip,ARMS,triceps,PUSH,BODYWEIGHT_REPS,PULLUP_BAR,,딥스,,2
+평행봉 딥스,Parallel Bar Dip,CHEST,chest,PUSH,BODYWEIGHT_REPS,PULLUP_BAR,,딥스,,2
 이지바 스컬크러셔,EZ-Bar Skullcrusher,ARMS,triceps,PUSH,WEIGHT_REPS,BARBELL,,트라이셉스 익스텐션,,1
 케이블 트라이셉스 익스텐션,Cable Incline Triceps Extension,ARMS,triceps,PUSH,WEIGHT_REPS,CABLE,,트라이셉스 익스텐션,,
 덤벨 오버헤드 익스텐션,Seated Triceps Press,ARMS,triceps,PUSH,WEIGHT_REPS,DUMBBELL,,트라이셉스 익스텐션,,1
@@ -243,8 +243,8 @@ V바 푸시다운,Triceps Pushdown - V-Bar Attachment,ARMS,triceps,PUSH,WEIGHT_R
 바벨 오버헤드 트라이셉스 익스텐션,Standing Overhead Barbell Triceps Extension,ARMS,triceps,PUSH,WEIGHT_REPS,BARBELL,,트라이셉스 익스텐션,,
 JM 프레스,JM Press,ARMS,triceps,PUSH,WEIGHT_REPS,BARBELL,,클로즈그립 프레스,,
 다이아몬드 푸시업,Push-Ups - Close Triceps Position,ARMS,triceps,PUSH,BODYWEIGHT_REPS,BODYWEIGHT,,클로즈그립 프레스,,
-중량 딥스,Weighted Dips,ARMS,triceps,PUSH,WEIGHTED_BODYWEIGHT,PULLUP_BAR,,딥스,,
-어시스트 딥스 머신,Assisted Dip Machine,ARMS,triceps,PUSH,BODYWEIGHT_REPS,MACHINE,,딥스,,
+중량 딥스,Weighted Dips,CHEST,chest,PUSH,WEIGHTED_BODYWEIGHT,PULLUP_BAR,,딥스,,
+어시스트 딥스 머신,Assisted Dip Machine,CHEST,chest,PUSH,BODYWEIGHT_REPS,MACHINE,,딥스,,
 리버스 리스트컬,Palms-Down Dumbbell Wrist Curl Over A Bench,ARMS,forearms,PULL,WEIGHT_REPS,DUMBBELL,,리스트컬,,
 크런치,Crunches,CORE,abdominals,PULL,BODYWEIGHT_REPS,BODYWEIGHT,,크런치,,1
 리버스 크런치,Reverse Crunch,CORE,abdominals,PULL,BODYWEIGHT_REPS,BODYWEIGHT,,크런치,,

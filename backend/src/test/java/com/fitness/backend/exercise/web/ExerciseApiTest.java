@@ -377,10 +377,11 @@ class ExerciseApiTest {
     }
 
     @Test
-    @DisplayName("어깨는 탐색에서도 전면 20종·후면 9종으로 나뉜다 — 약점의 '어깨 후면'과 같은 단위다")
+    @DisplayName("어깨는 탐색에서도 전면 23종·후면 9종으로 나뉜다 — 약점의 '어깨 후면'과 같은 단위다")
     void shoulderCategoriesSplitByDeltRegion() throws Exception {
         String categories = getBody("/api/v1/exercises/categories");
-        assertThat(categories).contains("\"category\":\"SHOULDERS_FRONT\",\"label\":\"어깨 전·측면\",\"count\":20");
+        // 업라이트 로우 넷은 모두 어깨 전·측면이다(결정 기록 D-25 — 케이블·덤벨·스미스가 승모근으로 들어가 있었다)
+        assertThat(categories).contains("\"category\":\"SHOULDERS_FRONT\",\"label\":\"어깨 전·측면\",\"count\":23");
         assertThat(categories).contains("\"category\":\"SHOULDERS_REAR\",\"label\":\"어깨 후면\",\"count\":9");
 
         mvc.perform(get("/api/v1/exercises").param("category", "SHOULDERS_REAR").param("size", "100"))
