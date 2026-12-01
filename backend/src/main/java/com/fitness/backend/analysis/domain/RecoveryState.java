@@ -8,7 +8,7 @@ package com.fitness.backend.analysis.domain;
 public enum RecoveryState {
 
     /** 피로 70% 이상 */
-    HIGH("피로 많이 남음"),
+    HIGH("피로도 높음"),
     /** 피로 40~69% */
     MEDIUM("회복 중"),
     /** 피로 1~39% */

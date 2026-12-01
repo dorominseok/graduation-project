@@ -82,8 +82,8 @@ function subjectParticle(word: string): string {
  * <p>빠지지 않는 부위에 "오늘 루틴에 들어가요"라고는 적지 않는다. 회복 때문에 빠지지 않는다는 것까지만 알고, 오늘 루틴이 어느
  * 묶음을 고를지는 여기서 알 수 없다.
  */
-function noteOf(muscle: LiveMuscle, labelOf: (key: MuscleGroupKey) => string): string | null {
-  if (muscle.routineExclusionReason === 'SELF_RECOVERING') return '피로가 남아 오늘 루틴에서 빠져요'
+function noteOf(muscle: LiveMuscle, threshold: number, labelOf: (key: MuscleGroupKey) => string): string | null {
+  if (muscle.routineExclusionReason === 'SELF_RECOVERING') return `피로도가 ${threshold}% 이상이라 오늘 루틴에서 빠져요`
   if (muscle.routineExclusionReason === 'BUNDLE_RECOVERING') {
     const names = muscle.routineExcludedBy.map(labelOf)
     return `${names.join(', ')}${subjectParticle(names[names.length - 1])} 회복 중이라 오늘 루틴에서 같이 빠져요`
@@ -181,7 +181,7 @@ export function RecoveryView() {
           </div>
           <div className={styles.emptyText}>
             <div className={shared.emptyTitle}>운동을 기록하면 회복 상태가 보여요</div>
-            <div className={shared.emptyBody}>최근에 운동한 부위의 피로를 그림에 색으로 알려드려요</div>
+            <div className={shared.emptyBody}>최근에 운동한 부위의 피로도를 그림에 색으로 알려드려요</div>
             <button type="button" className={shared.emptyButton} onClick={() => navigate(paths.session)}>
               운동 기록하기
             </button>
@@ -195,7 +195,7 @@ export function RecoveryView() {
   const tired = muscles.filter((m) => m.live > 0).sort((a, b) => b.live - a.live)
   const selectedKey = picked ?? tired[0]?.key ?? null
   const selected = muscles.find((m) => m.key === selectedKey) ?? null
-  const note = selected && noteOf(selected, (key) => muscles.find((m) => m.key === key)?.label ?? key)
+  const note = selected && noteOf(selected, routineThresholdPct, (key) => muscles.find((m) => m.key === key)?.label ?? key)
 
   // 작은 화면에서는 상세가 그림 아래로 밀려 있어, 그림을 눌러도 바뀐 게 안 보인다.
   // 가려져 있을 때만 보이는 데까지 올린다
@@ -221,7 +221,7 @@ export function RecoveryView() {
           ))}
         </div>
 
-        <ul className={styles.legend} aria-label="피로 색 안내">
+        <ul className={styles.legend} aria-label="피로도 색 안내">
           {LEGEND.map(({ state, label }) => (
             <li key={state}>
               <Swatch state={state} />
@@ -242,14 +242,14 @@ export function RecoveryView() {
             </div>
             {/* 남은 피로 — 숫자와 막대. 막대는 그림과 같은 색이다 */}
             <div className={styles.gauge}>
-              <span className={styles.gaugeLabel}>피로</span>
+              <span className={styles.gaugeLabel}>피로도</span>
               <span className={styles.gaugeValue}>{selected.live}</span>
               <span className={styles.gaugeUnit}>%</span>
             </div>
             <div
               className={styles.bar}
               role="meter"
-              aria-label="남은 피로"
+              aria-label="피로도"
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={selected.live}
@@ -277,7 +277,7 @@ export function RecoveryView() {
             {note && <div className={styles.detailNote}>{note}</div>}
           </>
         ) : (
-          <div className={styles.hint}>그림에서 부위를 누르면 남은 피로와 마지막 운동을 보여드려요</div>
+          <div className={styles.hint}>그림에서 부위를 누르면 피로도와 마지막 운동을 보여드려요</div>
         )}
       </section>
 
@@ -285,7 +285,7 @@ export function RecoveryView() {
       <section className={styles.names} aria-label="피로가 남은 부위">
         {tired.length > 0 ? (
           <div className={styles.nameRow}>
-            <span className={styles.nameRowLabel}>피로 남음</span>
+            <span className={styles.nameRowLabel}>피로도</span>
             <span className={styles.nameList}>
               {tired.map((m) => (
                 <button
@@ -308,8 +308,8 @@ export function RecoveryView() {
 
       {recoveryHours > 0 && (
         <div className={styles.footnote}>
-          마지막으로 운동한 시각에 피로 100%, {recoveryHours}시간 동안 고르게 줄어 0%가 돼요. 나중에 입력한 기록은 그날 저녁
-          6시에 한 것으로 봐요. 루틴은 피로가 {routineThresholdPct}% 이상 남은 부위와 같은 날 하는 부위를 함께 빼요
+          마지막으로 운동한 시각에 피로도 100%, {recoveryHours}시간 동안 고르게 줄어 0%가 돼요. 나중에 입력한 기록은 그날 저녁
+          6시에 한 것으로 봐요. 루틴은 피로도가 {routineThresholdPct}% 이상인 부위와 같은 날 하는 부위를 함께 빼요
         </div>
       )}
     </>

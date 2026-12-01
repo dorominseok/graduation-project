@@ -1776,7 +1776,7 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
   "routineThresholdPct": 30,
   "muscles": [
     { "key": "CHEST", "label": "가슴", "judged": true,
-      "state": "HIGH", "stateLabel": "피로 많이 남음",
+      "state": "HIGH", "stateLabel": "피로도 높음",
       "lastTrainedOn": "2026-12-02", "daysSince": 0,
       "trainedAt": "2026-12-02T07:10:00+09:00", "fatiguePct": 90, "recoveredAt": "2026-12-04T07:10:00+09:00",
       "recentSets": 5,
