@@ -43,16 +43,24 @@ class RoutineReasonTest {
     private static final RoutinePolicy POLICY = RoutinePolicy.DEFAULT;
     private static final List<Imbalance> NONE = List.of();
 
+    /** 오늘·어제 한 부위는 피로가 기준(30%) 이상이다 */
+    private static boolean recovering(Integer daysAgo) {
+        return daysAgo != null && daysAgo <= 1;
+    }
+
     private static MuscleState state(MuscleGroup m, String weekly, VolumeVerdict v, Integer daysAgo) {
-        return new MuscleState(m, new BigDecimal(weekly), v, daysAgo == null ? null : TODAY.minusDays(daysAgo), false, false);
+        return new MuscleState(m, new BigDecimal(weekly), v, daysAgo == null ? null : TODAY.minusDays(daysAgo), false, false,
+                recovering(daysAgo));
     }
 
     private static MuscleState lesser(MuscleGroup m, String weekly, VolumeVerdict v, Integer daysAgo) {
-        return new MuscleState(m, new BigDecimal(weekly), v, daysAgo == null ? null : TODAY.minusDays(daysAgo), true, false);
+        return new MuscleState(m, new BigDecimal(weekly), v, daysAgo == null ? null : TODAY.minusDays(daysAgo), true, false,
+                recovering(daysAgo));
     }
 
     private static MuscleState bigger(MuscleGroup m, String weekly, VolumeVerdict v, Integer daysAgo) {
-        return new MuscleState(m, new BigDecimal(weekly), v, daysAgo == null ? null : TODAY.minusDays(daysAgo), false, true);
+        return new MuscleState(m, new BigDecimal(weekly), v, daysAgo == null ? null : TODAY.minusDays(daysAgo), false, true,
+                recovering(daysAgo));
     }
 
     /** 9종 전부 같은 상태로 두고 일부만 바꾼다 */

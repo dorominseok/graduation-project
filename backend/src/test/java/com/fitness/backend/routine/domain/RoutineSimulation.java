@@ -154,8 +154,14 @@ final class RoutineSimulation {
         List<MuscleState> states = new ArrayList<>();
         for (MuscleGroup muscle : SlotPlanner.SIZE_ORDER) {
             BigDecimal sets = weekly.get(muscle);
-            states.add(new MuscleState(muscle, sets, VolumeVerdict.classify(sets, THRESHOLDS), last.get(muscle),
-                    lesser.contains(muscle), bigger.contains(muscle)));
+            // 그날 18시에 운동하고 다음 날 아침 9시에 루틴을 받는다고 보고, 지도·루틴과 같은 함수로 정한다
+            LocalDate lastDay = last.get(muscle);
+            java.time.ZoneOffset kst = java.time.ZoneOffset.ofHours(9);
+            boolean recovering = lastDay != null && com.fitness.backend.analysis.domain.RecoveryEvaluation.recovering(
+                    lastDay.atTime(18, 0).atOffset(kst), today.atTime(9, 0).atOffset(kst),
+                    policy.recoveryHours(), policy.recoveryThresholdPct());
+            states.add(new MuscleState(muscle, sets, VolumeVerdict.classify(sets, THRESHOLDS), lastDay,
+                    lesser.contains(muscle), bigger.contains(muscle), recovering));
         }
         int daysPerWeek = daysPerWeek(reference);
         SlotPlanner.Plan plan = SlotPlanner.decide(states, daysPerWeek, today, policy);

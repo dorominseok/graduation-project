@@ -109,8 +109,11 @@ public final class SlotPlanner {
         // 회복 중인 부위와 그 묶음은 뺀다. 분석 탭의 회복 지도가 같은 함수로 "오늘 루틴에서 빠진다"고 적는다
         Map<MuscleGroup, LocalDate> lastTrained = new EnumMap<>(MuscleGroup.class);
         states.forEach(s -> lastTrained.put(s.muscle(), s.lastTrained()));
-        Map<MuscleGroup, RoutineExclusion.Excluded> excluded =
-                RoutineExclusion.of(lastTrained, today, policy.recoveryDays());
+        Set<MuscleGroup> recovering = states.stream()
+                .filter(MuscleState::recovering)
+                .map(MuscleState::muscle)
+                .collect(java.util.stream.Collectors.toCollection(() -> java.util.EnumSet.noneOf(MuscleGroup.class)));
+        Map<MuscleGroup, RoutineExclusion.Excluded> excluded = RoutineExclusion.of(recovering);
         Set<MuscleGroup> resting = excluded.keySet();
         List<MuscleState> judged = states.stream()
                 .filter(s -> s.muscle().judged())

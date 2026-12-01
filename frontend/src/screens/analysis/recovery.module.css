@@ -96,6 +96,55 @@
   background: var(--recovery-none);
 }
 
+/* ── 남은 피로 — 숫자와 막대(결정 기록 D-27) */
+.gauge {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+}
+
+.gaugeLabel {
+  margin-right: var(--space-4);
+  font-size: var(--font-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+}
+
+.gaugeValue {
+  font-size: 34px;
+  font-weight: var(--weight-extrabold, 800);
+  line-height: 1;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.gaugeUnit {
+  font-size: var(--font-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+}
+
+.bar {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--chip-bg);
+  overflow: hidden;
+}
+
+/* 색은 견본 클래스(.high 등)가 칠한다. 줄어들 때 부드럽게 */
+.barFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barFill {
+    transition: none;
+  }
+}
+
 /* ── 색이 칠해진 부위 이름 */
 
 .names {

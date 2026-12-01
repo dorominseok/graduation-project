@@ -112,7 +112,9 @@ class NeckExerciseApiTest {
                 .andExpect(status().isNoContent());
 
         String recovery = body(get("/api/v1/analysis/recovery").header(HttpHeaders.AUTHORIZATION, me));
-        assertThat((List<String>) JsonPath.read(recovery, "$.muscles[?(@.key == 'NECK_FRONT')].state")).containsExactly("MEDIUM");
+        // 어제 한 부위는 피로가 루틴 기준(30%) 이상 남아 있다(결정 기록 D-27) — 몇 %인지는 시험을 돌리는 시각에 따라 다르다
+        assertThat((List<Number>) JsonPath.read(recovery, "$.muscles[?(@.key == 'NECK_FRONT')].fatiguePct"))
+                .extracting(Number::intValue).allMatch(pct -> pct >= 30);
         assertThat((List<Number>) JsonPath.read(recovery, "$.muscles[?(@.key == 'NECK_FRONT')].recentSets"))
                 .extracting(Number::intValue).containsExactly(3);
         assertThat((List<String>) JsonPath.read(recovery, "$.muscles[?(@.key == 'NECK_REAR')].state")).containsExactly("RECOVERED");

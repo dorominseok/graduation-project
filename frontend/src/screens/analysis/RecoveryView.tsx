@@ -9,11 +9,11 @@ import { formatMonthDay } from './format'
 import shared from './analysis.module.css'
 import styles from './recovery.module.css'
 
-/** 범례 순서 — 많이 지친 쪽부터. 문구는 서버의 `stateLabel`과 같다 */
+/** 범례 — 남은 피로의 구간(결정 기록 D-27). 많이 지친 쪽부터 */
 const LEGEND: { state: RecoveryState; label: string }[] = [
-  { state: 'HIGH', label: '회복 중 · 많이 함' },
-  { state: 'MEDIUM', label: '회복 중' },
-  { state: 'LOW', label: '거의 회복' },
+  { state: 'HIGH', label: '70% 이상' },
+  { state: 'MEDIUM', label: '40~69%' },
+  { state: 'LOW', label: '1~39%' },
   { state: 'RECOVERED', label: '회복됨' },
 ]
 
@@ -24,13 +24,49 @@ const SWATCH_CLASS: Record<RecoveryState, string> = {
   RECOVERED: styles.recovered,
 }
 
-const isRecovering = (muscle: RecoveryMuscle) => muscle.state === 'HIGH' || muscle.state === 'MEDIUM'
+/** 화면에 열어 둔 동안 피로를 다시 계산하는 간격 */
+const TICK_MS = 60_000
+
+/**
+ * 지금 남은 피로(0~100). 서버(`RecoveryEvaluation.fatiguePct`)와 같은 계산이다 — 마지막 운동 시각에 100, 회복 시간이 지나면 0.
+ * 0은 회복 시간이 다 지났을 때뿐이다.
+ */
+function fatigueAt(trainedAt: string | null, recoveryHours: number, now: number): number {
+  if (trainedAt === null || recoveryHours <= 0) return 0
+  const total = recoveryHours * 3600_000
+  const elapsed = Math.max(0, now - new Date(trainedAt).getTime())
+  if (elapsed >= total) return 0
+  return Math.max(1, Math.round((100 * (total - elapsed)) / total))
+}
+
+/** 색 구간 — 서버의 `RecoveryEvaluation.stateOf`와 같다 */
+function stateOf(pct: number): RecoveryState {
+  if (pct >= 70) return 'HIGH'
+  if (pct >= 40) return 'MEDIUM'
+  return pct > 0 ? 'LOW' : 'RECOVERED'
+}
 
 /** 0 → "오늘", 1 → "어제", 그 뒤로는 "n일 전" */
 function agoLabel(daysSince: number): string {
   if (daysSince === 0) return '오늘'
   if (daysSince === 1) return '어제'
   return `${daysSince}일 전`
+}
+
+/** "오늘 오후 7:10" · "어제 오전 9:05" · "11월 30일 오후 6:00" */
+function whenLabel(iso: string, now: number): string {
+  const at = new Date(iso)
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((day(new Date(now)) - day(at)) / 86_400_000)
+  const clock = at.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' })
+  const date = days === 0 ? '오늘' : days === 1 ? '어제' : `${at.getMonth() + 1}월 ${at.getDate()}일`
+  return `${date} ${clock}`
+}
+
+/** 다 회복될 때까지 — "약 26시간 남음", 한 시간이 안 남았으면 "곧 회복" */
+function remainingLabel(recoveredAt: string, now: number): string {
+  const hours = Math.ceil((new Date(recoveredAt).getTime() - now) / 3600_000)
+  return hours <= 1 ? '곧 회복' : `약 ${hours}시간 남음`
 }
 
 /** 받침이 있으면 "이", 없으면 "가". "가슴이" · "삼두가" */
@@ -40,52 +76,38 @@ function subjectParticle(word: string): string {
 }
 
 /**
- * 상세 카드의 한 줄 설명. 색이 칠해진 부위에는 늘 한 줄이 있다 — 아래 이름 단추로 부위를 바꿀 때
- * 카드 높이가 달라지면 단추가 손가락 밑에서 움직인다.
+ * 상세 카드의 한 줄 설명. 오늘 루틴에서 빠지는지는 서버가 루틴과 같은 함수로 정해 준다(피로 30% 이상인 부위와 그 묶음).
+ * 루틴은 묶음을 통째로 빼서, 회복된 삼두도 가슴 때문에 빠진다 — 그때는 누구 때문인지를 적는다.
  *
- * <p>오늘 루틴에서 빠지는지는 서버가 루틴과 같은 함수로 정해 준다. 루틴은 회복 중인 부위와 같은 날 하는
- * 부위를 함께 빼서, 회복된 삼두도 가슴 때문에 빠진다 — 그때는 누구 때문인지를 적는다.
- *
- * <p>빠지지 않는 부위에 "오늘 루틴에 들어가요"라고는 적지 않는다. 회복 때문에 빠지지 않는다는 것까지만
- * 알고, 오늘 루틴이 어느 묶음을 고를지는 여기서 알 수 없다.
- *
- * @param labelOf 부위 이름. 서버가 준 라벨을 그대로 쓴다
+ * <p>빠지지 않는 부위에 "오늘 루틴에 들어가요"라고는 적지 않는다. 회복 때문에 빠지지 않는다는 것까지만 알고, 오늘 루틴이 어느
+ * 묶음을 고를지는 여기서 알 수 없다.
  */
-function noteOf(muscle: RecoveryMuscle, labelOf: (key: MuscleGroupKey) => string): string | null {
-  const almost = muscle.state === 'LOW'
-  if (muscle.routineExclusionReason === 'SELF_RECOVERING') return '오늘 루틴에서 빠져요'
+function noteOf(muscle: LiveMuscle, labelOf: (key: MuscleGroupKey) => string): string | null {
+  if (muscle.routineExclusionReason === 'SELF_RECOVERING') return '피로가 남아 오늘 루틴에서 빠져요'
   if (muscle.routineExclusionReason === 'BUNDLE_RECOVERING') {
     const names = muscle.routineExcludedBy.map(labelOf)
-    const cause = `${names.join(', ')}${subjectParticle(names[names.length - 1])} 회복 중이라`
-    return `${almost ? '회복 기간은 끝났지만 ' : ''}${cause} 오늘 루틴에서 같이 빠져요`
+    return `${names.join(', ')}${subjectParticle(names[names.length - 1])} 회복 중이라 오늘 루틴에서 같이 빠져요`
   }
   // 종아리·전완은 루틴이 원래 고르지 않는 부위라 "빠진다"고 하면 틀린 말이 된다
-  if (isRecovering(muscle) && !muscle.judged) return '루틴이 따로 고르지 않는 부위예요'
-  return almost ? '회복 기간이 막 끝났어요' : null
-}
-
-/** 처음 열었을 때 보여 줄 부위 — 가장 지친 부위. 색이 칠해진 부위가 없으면 고르지 않는다 */
-function mostFatigued(muscles: RecoveryMuscle[]): MuscleGroupKey | null {
-  for (const { state } of LEGEND) {
-    if (state === 'RECOVERED') break
-    const found = muscles.find((m) => m.state === state)
-    if (found) return found.key
-  }
+  if (muscle.live > 0 && !muscle.judged) return '루틴이 따로 고르지 않는 부위예요'
   return null
 }
+
+/** 화면에 그리는 부위 — 서버 값에 지금 시각의 피로와 그 색을 얹는다 */
+type LiveMuscle = RecoveryMuscle & { live: number }
 
 function Swatch({ state }: { state: RecoveryState }) {
   return <span className={`${styles.swatch} ${SWATCH_CLASS[state]}`} aria-hidden="true" />
 }
 
 /**
- * 회복 서브탭 — 부위별 회복 상태를 앞·뒤 그림으로.
+ * 회복 서브탭 — 부위별 남은 피로를 앞·뒤 그림으로(결정 기록 D-27).
  *
- * <p>상태도, 오늘 루틴에서 빠지는지도 서버가 정하고 화면은 칠하고 적기만 한다. 둘 다 오늘의 루틴이
- * 쓰는 함수라 지도와 루틴이 다른 말을 하지 않는다.
+ * <p>마지막으로 운동한 시각에 피로 100%, 회복 시간(48시간) 동안 고르게 줄어 0%가 된다. 서버가 운동 시각을 주고 화면이 지금 시각으로
+ * 계산해, 열어 둔 동안에도 1분마다 줄어든다. 오늘 루틴에서 빠지는지는 서버가 루틴과 같은 함수로 정한다.
  *
- * <p>그림의 팔 부위는 손가락보다 작다. 그래서 색이 칠해진 부위는 그림 아래에 이름으로도 두고,
- * 이름을 눌러도 같은 부위가 골라진다. 그림의 색을 글로 옮긴 것이기도 하다.
+ * <p>그림의 팔 부위는 손가락보다 작다. 그래서 피로가 남은 부위는 그림 아래에 이름으로도 두고, 이름을 눌러도 같은 부위가 골라진다.
+ * 그림의 색을 글로 옮긴 것이기도 하다.
  */
 export function RecoveryView() {
   const navigate = useNavigate()
@@ -94,6 +116,7 @@ export function RecoveryView() {
   const [failed, setFailed] = useState(false)
   /** 직접 고른 부위. 고르기 전에는 가장 지친 부위를 보여 준다 */
   const [picked, setPicked] = useState<MuscleGroupKey | null>(null)
+  const [now, setNow] = useState(() => Date.now())
   const detailRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -108,6 +131,7 @@ export function RecoveryView() {
         if (!alive) return
         if (BodyMap) setLoaded({ recovery, BodyMap })
         else setFailed(true)
+        setNow(Date.now())
       } catch (err) {
         if (!isApiError(err)) throw err
         showToast({ message: err.message, tone: 'danger' })
@@ -120,17 +144,27 @@ export function RecoveryView() {
     }
   }, [showToast])
 
+  // 열어 둔 동안에도 피로가 줄어드는 게 보이게
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
+    return () => window.clearInterval(timer)
+  }, [])
+
   if (!loaded) {
     return <div className={shared.status}>{failed ? '회복 상태를 불러오지 못했어요' : '불러오는 중…'}</div>
   }
 
   const { recovery: data, BodyMap } = loaded
-  const { muscles, recoveryDays, heavySets } = data
+  const { recoveryHours, routineThresholdPct } = data
+  const muscles: LiveMuscle[] = data.muscles.map((m) => {
+    const live = fatigueAt(m.trainedAt, recoveryHours, now)
+    return { ...m, live, state: stateOf(live) }
+  })
 
   const header = (
     <div className={shared.periodBlock}>
       <div className={shared.period}>오늘 회복 상태 · {formatMonthDay(data.date)}</div>
-      <div className={shared.periodSub}>기록한 날짜와 세트 수로 짐작한 값이에요 · 워밍업 제외</div>
+      <div className={shared.periodSub}>운동한 시각으로 짐작한 값이에요 · 워밍업 제외</div>
     </div>
   )
 
@@ -147,7 +181,7 @@ export function RecoveryView() {
           </div>
           <div className={styles.emptyText}>
             <div className={shared.emptyTitle}>운동을 기록하면 회복 상태가 보여요</div>
-            <div className={shared.emptyBody}>최근에 운동한 부위를 그림에 색으로 알려드려요</div>
+            <div className={shared.emptyBody}>최근에 운동한 부위의 피로를 그림에 색으로 알려드려요</div>
             <button type="button" className={shared.emptyButton} onClick={() => navigate(paths.session)}>
               운동 기록하기
             </button>
@@ -157,10 +191,10 @@ export function RecoveryView() {
     )
   }
 
-  const selectedKey = picked ?? mostFatigued(muscles)
+  // 피로가 남은 부위 — 많이 남은 쪽부터. 처음 열면 가장 지친 부위를 보여 준다
+  const tired = muscles.filter((m) => m.live > 0).sort((a, b) => b.live - a.live)
+  const selectedKey = picked ?? tired[0]?.key ?? null
   const selected = muscles.find((m) => m.key === selectedKey) ?? null
-  const recovering = muscles.filter(isRecovering)
-  const almost = muscles.filter((m) => m.state === 'LOW')
   const note = selected && noteOf(selected, (key) => muscles.find((m) => m.key === key)?.label ?? key)
 
   // 작은 화면에서는 상세가 그림 아래로 밀려 있어, 그림을 눌러도 바뀐 게 안 보인다.
@@ -170,20 +204,6 @@ export function RecoveryView() {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     detailRef.current?.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' })
   }
-
-  const nameButtons = (group: RecoveryMuscle[]) =>
-    group.map((m) => (
-      <button
-        key={m.key}
-        type="button"
-        className={`${styles.name} ${m.key === selectedKey ? styles.nameOn : ''}`}
-        aria-pressed={m.key === selectedKey}
-        onClick={() => setPicked(m.key)}
-      >
-        <Swatch state={m.state} />
-        {m.label}
-      </button>
-    ))
 
   return (
     <>
@@ -201,7 +221,7 @@ export function RecoveryView() {
           ))}
         </div>
 
-        <ul className={styles.legend} aria-label="색 안내">
+        <ul className={styles.legend} aria-label="피로 색 안내">
           {LEGEND.map(({ state, label }) => (
             <li key={state}>
               <Swatch state={state} />
@@ -217,22 +237,39 @@ export function RecoveryView() {
             <div className={styles.detailHead}>
               <span className={styles.detailName}>{selected.label}</span>
               <span className={styles.detailState}>
-                <Swatch state={selected.state} />
-                {selected.stateLabel}
+                {selected.live > 0 && selected.recoveredAt ? remainingLabel(selected.recoveredAt, now) : '회복됨'}
               </span>
+            </div>
+            {/* 남은 피로 — 숫자와 막대. 막대는 그림과 같은 색이다 */}
+            <div className={styles.gauge}>
+              <span className={styles.gaugeLabel}>피로</span>
+              <span className={styles.gaugeValue}>{selected.live}</span>
+              <span className={styles.gaugeUnit}>%</span>
+            </div>
+            <div
+              className={styles.bar}
+              role="meter"
+              aria-label="남은 피로"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={selected.live}
+            >
+              <span className={`${styles.barFill} ${SWATCH_CLASS[selected.state]}`} style={{ width: `${selected.live}%` }} />
             </div>
             <dl className={styles.facts}>
               <div className={styles.fact}>
                 <dt>마지막 운동</dt>
                 <dd>
-                  {selected.lastTrainedOn !== null && selected.daysSince !== null
-                    ? `${formatMonthDay(selected.lastTrainedOn)} · ${agoLabel(selected.daysSince)}`
-                    : '최근 기록이 없어요'}
+                  {selected.trainedAt !== null
+                    ? whenLabel(selected.trainedAt, now)
+                    : selected.lastTrainedOn !== null && selected.daysSince !== null
+                      ? `${formatMonthDay(selected.lastTrainedOn)} · ${agoLabel(selected.daysSince)}`
+                      : '최근 기록이 없어요'}
                 </dd>
               </div>
-              {recoveryDays > 0 && (
+              {selected.live > 0 && (
                 <div className={styles.fact}>
-                  <dt>최근 {recoveryDays}일 세트</dt>
+                  <dt>최근 {recoveryHours}시간 세트</dt>
                   <dd>{selected.recentSets}세트</dd>
                 </div>
               )}
@@ -240,32 +277,39 @@ export function RecoveryView() {
             {note && <div className={styles.detailNote}>{note}</div>}
           </>
         ) : (
-          <div className={styles.hint}>그림에서 부위를 누르면 마지막 운동일과 세트 수를 보여드려요</div>
+          <div className={styles.hint}>그림에서 부위를 누르면 남은 피로와 마지막 운동을 보여드려요</div>
         )}
       </section>
 
       {/* 그림의 색을 글로도 적는다. 이름을 누르면 그림에서 누른 것과 같다 */}
-      <section className={styles.names} aria-label="회복 중인 부위">
-        {recovering.length > 0 ? (
+      <section className={styles.names} aria-label="피로가 남은 부위">
+        {tired.length > 0 ? (
           <div className={styles.nameRow}>
-            <span className={styles.nameRowLabel}>회복 중</span>
-            <span className={styles.nameList}>{nameButtons(recovering)}</span>
+            <span className={styles.nameRowLabel}>피로 남음</span>
+            <span className={styles.nameList}>
+              {tired.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  className={`${styles.name} ${m.key === selectedKey ? styles.nameOn : ''}`}
+                  aria-pressed={m.key === selectedKey}
+                  onClick={() => setPicked(m.key)}
+                >
+                  <Swatch state={m.state} />
+                  {m.label} {m.live}%
+                </button>
+              ))}
+            </span>
           </div>
         ) : (
-          <div className={styles.namesNone}>회복 중인 부위가 없어요</div>
-        )}
-        {almost.length > 0 && (
-          <div className={styles.nameRow}>
-            <span className={styles.nameRowLabel}>거의 회복</span>
-            <span className={styles.nameList}>{nameButtons(almost)}</span>
-          </div>
+          <div className={styles.namesNone}>피로가 남은 부위가 없어요</div>
         )}
       </section>
 
-      {recoveryDays > 0 && (
+      {recoveryHours > 0 && (
         <div className={styles.footnote}>
-          오늘 포함 {recoveryDays}일 안에 운동한 부위를 회복 중으로 봐요. 그동안 {heavySets}세트 이상 했으면 ‘많이 함’으로 표시해요.
-          루틴은 회복 중인 부위와 같은 날 하는 부위도 함께 빼요
+          마지막으로 운동한 시각에 피로 100%, {recoveryHours}시간 동안 고르게 줄어 0%가 돼요. 나중에 입력한 기록은 그날 저녁
+          6시에 한 것으로 봐요. 루틴은 피로가 {routineThresholdPct}% 이상 남은 부위와 같은 날 하는 부위를 함께 빼요
         </div>
       )}
     </>

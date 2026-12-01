@@ -540,7 +540,13 @@ export interface RecoveryMuscle {
   lastTrainedOn: string | null
   /** 마지막 운동일부터 오늘까지 일수. 오늘 했으면 0, 기록이 없으면 null */
   daysSince: number | null
-  /** 오늘 포함 recoveryDays일 동안의 본세트 수 */
+  /** 마지막으로 운동한 시각(결정 기록 D-27). 나중에 입력한 기록은 그날 18시. 회복 시간이 지났거나 없으면 null */
+  trainedAt: string | null
+  /** 응답 시각에 남은 피로(0~100). 화면은 trainedAt으로 지금 시각에 다시 계산한다 */
+  fatiguePct: number
+  /** 피로가 0이 되는 시각. trainedAt이 없으면 null */
+  recoveredAt: string | null
+  /** 회복 시간(recoveryHours) 안에 한 본세트 수 */
   recentSets: number
   /**
    * 회복 때문에 오늘 루틴에서 빠지는지. 루틴과 같은 함수로 정한 값이라 화면이 따로 따지지 않는다.
@@ -561,10 +567,10 @@ export interface RecoveryMuscle {
 export interface Recovery {
   /** 기준일(오늘) */
   date: string
-  /** 오늘 포함 이 일수 안에 한 부위가 회복 중이다. 0이면 회복 중인 부위가 없다 */
-  recoveryDays: number
-  /** 회복 중 기간의 세트가 이 값 이상이면 HIGH */
-  heavySets: number
+  /** 마지막으로 운동한 시각부터 피로가 100% → 0%로 주는 시간 — 루틴과 같은 값 */
+  recoveryHours: number
+  /** 피로가 이만큼(%) 남은 부위와 그 묶음은 오늘 루틴에서 빠진다 */
+  routineThresholdPct: number
   /** 11개 부위가 늘 같은 순서로 모두 온다 */
   muscles: RecoveryMuscle[]
 }
