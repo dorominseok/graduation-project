@@ -2,11 +2,11 @@ package com.fitness.backend.routine.domain;
 
 import com.fitness.backend.analysis.domain.MuscleGroup;
 import com.fitness.backend.analysis.domain.RecoveryEvaluation;
-import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 회복 때문에 오늘 루틴에서 빠지는 부위. DB·스프링에 의존하지 않는 순수 계산이다.
@@ -15,7 +15,7 @@ import java.util.Map;
  * "지도는 회복됐다는데 루틴은 그 부위를 뺀다"가 다시 생긴다.
  *
  * <pre>
- *   회복 중인 판정 부위        → 빠진다 (SELF_RECOVERING)
+ *   회복 중인 판정 부위(피로가 기준 이상) → 빠진다 (SELF_RECOVERING)
  *   그 부위와 같은 묶음의 부위  → 회복됐어도 같이 빠진다 (BUNDLE_RECOVERING)
  *   코어                      → 묶음이 없어 코어만 빠지고, 다른 부위 때문에 빠지지도 않는다
  *   종아리·전완                → 루틴이 원래 고르지 않는 부위라 빠진다고 하지 않고, 다른 부위를 빼지도 않는다
@@ -43,15 +43,13 @@ public final class RoutineExclusion {
     }
 
     /**
-     * @param lastTrained  부위별 마지막 운동일(오늘 포함). 없는 부위는 한 번도 안 한 것으로 본다
-     * @param recoveryDays 오늘 포함 이 일수 안에 한 부위가 회복 중이다. 0이면 아무것도 빠지지 않는다
+     * @param recoveringMuscles 피로가 기준 이상 남은 부위({@link RecoveryEvaluation#recovering}). 판정 부위만 본다
      * @return 빠지는 부위만 담는다. 여기 없는 부위는 회복 때문에 빠지지는 않는다
      */
-    public static Map<MuscleGroup, Excluded> of(Map<MuscleGroup, LocalDate> lastTrained, LocalDate today,
-                                                int recoveryDays) {
+    public static Map<MuscleGroup, Excluded> of(Set<MuscleGroup> recoveringMuscles) {
         List<MuscleGroup> recovering = Arrays.stream(MuscleGroup.values())
                 .filter(MuscleGroup::judged)
-                .filter(muscle -> RecoveryEvaluation.recovering(lastTrained.get(muscle), today, recoveryDays))
+                .filter(recoveringMuscles::contains)
                 .toList();
 
         Map<MuscleGroup, Excluded> excluded = new EnumMap<>(MuscleGroup.class);

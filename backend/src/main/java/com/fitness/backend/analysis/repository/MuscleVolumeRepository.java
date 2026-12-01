@@ -67,4 +67,24 @@ public interface MuscleVolumeRepository extends Repository<WorkoutSet, Long> {
     List<MuscleDaySetCount> aggregateByDay(@Param("userId") Long userId,
                                            @Param("from") LocalDate from,
                                            @Param("to") LocalDate to);
+
+    /**
+     * 기간 내 본세트 하나하나의 주동근과 날짜·저장 시각. 회복 지도와 루틴이 부위별 마지막 운동 시각을 낸다(결정 기록 D-27).
+     * 세트 조건은 {@link #aggregate}와 같다(워밍업·GTG 제외).
+     */
+    @Query("""
+            select new com.fitness.backend.analysis.repository.MuscleSetTime(
+                       e.primaryMuscle, e.deltRegion, s.performedOn, w.recordedAt)
+              from WorkoutSet w, WorkoutSession s, Exercise e
+             where w.sessionId = s.id
+               and w.exerciseId = e.id
+               and s.userId = :userId
+               and w.isWarmup = false
+               and w.roundNo <> 0
+               and s.performedOn >= :from
+               and s.performedOn <= :to
+            """)
+    List<MuscleSetTime> recentSetTimes(@Param("userId") Long userId,
+                                       @Param("from") LocalDate from,
+                                       @Param("to") LocalDate to);
 }

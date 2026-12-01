@@ -13,6 +13,7 @@ import com.fitness.backend.routine.domain.RoutineExclusion;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
@@ -129,8 +130,8 @@ public final class AnalysisDtos {
     /** 부위별 회복 상태(「회복지도_설계서」 4장). */
     public record RecoveryResponse(
             @Schema(description = "기준일(오늘)") LocalDate date,
-            @Schema(description = "오늘 포함 이 일수 안에 한 부위는 회복 중 — 루틴의 회복 제외와 같은 값") int recoveryDays,
-            @Schema(description = "회복 중 기간의 세트가 이 값 이상이면 HIGH — 루틴의 부위당 최대 세트") int heavySets,
+            @Schema(description = "마지막으로 운동한 시각부터 피로가 100% → 0%로 주는 시간 — 루틴과 같은 값") int recoveryHours,
+            @Schema(description = "피로가 이만큼(%) 남은 부위와 그 묶음은 오늘 루틴에서 빠진다") int routineThresholdPct,
             @Schema(description = "11개 부위. MuscleGroup 순서로 항상 모두 온다") List<RecoveryMuscleResponse> muscles) {
     }
 
@@ -142,7 +143,11 @@ public final class AnalysisDtos {
             String stateLabel,
             @Schema(description = "최근 4주 안의 마지막 운동일. 없으면 null") LocalDate lastTrainedOn,
             @Schema(description = "마지막 운동일부터 오늘까지 일수. 오늘 했으면 0, 없으면 null") Long daysSince,
-            @Schema(description = "오늘 포함 recoveryDays일 동안의 본세트 수") long recentSets,
+            @Schema(description = "마지막으로 운동한 시각. 나중에 입력한 기록은 그날 18시로 본다. 회복 시간보다 오래됐거나 없으면 null")
+            OffsetDateTime trainedAt,
+            @Schema(description = "응답 시각에 남은 피로(0~100). 운동 직후 100, recoveryHours가 지나면 0") int fatiguePct,
+            @Schema(description = "피로가 0이 되는 시각. trainedAt이 없으면 null") OffsetDateTime recoveredAt,
+            @Schema(description = "회복 시간(recoveryHours) 안에 한 본세트 수") long recentSets,
             @Schema(description = "회복 때문에 오늘 루틴에서 빠지는지. 루틴과 같은 함수로 정한다. 종아리·전완은 루틴이 원래 고르지 않아 늘 false")
             boolean routineExcluded,
             @Schema(description = "빠지는 이유. SELF_RECOVERING 이 부위가 회복 중 / BUNDLE_RECOVERING 같은 묶음의 다른 부위가 회복 중. 안 빠지면 null")

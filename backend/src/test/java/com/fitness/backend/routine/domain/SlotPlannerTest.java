@@ -34,16 +34,21 @@ class SlotPlannerTest {
     private static final LocalDate TODAY = LocalDate.of(2026, 10, 24);
     private static final RoutinePolicy POLICY = RoutinePolicy.DEFAULT;
 
+    /** 오늘·어제 한 부위는 피로가 기준(30%) 이상이다 — 그날 18시에 운동했고 지금이 아침이면 어제는 15시간 전 69%다 */
+    private static boolean recovering(LocalDate last) {
+        return last != null && !last.isBefore(TODAY.minusDays(1));
+    }
+
     private static MuscleState state(MuscleGroup m, String weekly, VolumeVerdict v, LocalDate last) {
-        return new MuscleState(m, new BigDecimal(weekly), v, last, false, false);
+        return new MuscleState(m, new BigDecimal(weekly), v, last, false, false, recovering(last));
     }
 
     private static MuscleState lesser(MuscleGroup m, String weekly, VolumeVerdict v) {
-        return new MuscleState(m, new BigDecimal(weekly), v, null, true, false);
+        return new MuscleState(m, new BigDecimal(weekly), v, null, true, false, false);
     }
 
     private static MuscleState bigger(MuscleGroup m, String weekly, VolumeVerdict v) {
-        return new MuscleState(m, new BigDecimal(weekly), v, null, false, true);
+        return new MuscleState(m, new BigDecimal(weekly), v, null, false, true, false);
     }
 
     /** 9종 전부 기본 상태로 두고 일부만 바꾼다 */
@@ -231,7 +236,7 @@ class SlotPlannerTest {
     void biggerSideNeverLeads() {
         List<MuscleState> states = all(EXCESSIVE, "25", null,
                 bigger(CHEST, "3", INSUFFICIENT),
-                new MuscleState(BACK, new BigDecimal("12"), OPTIMAL, null, true, false));
+                new MuscleState(BACK, new BigDecimal("12"), OPTIMAL, null, true, false, false));
 
         assertEquals(List.of(BACK), muscles(SlotPlanner.plan(states, 5, TODAY, POLICY)));
     }

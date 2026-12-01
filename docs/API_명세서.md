@@ -20,6 +20,7 @@
 > 추가: 내 종목(5.9, 2026-11-18, 「내종목_설계서」) — 만들기·고치기·지우기. 5.1·5.2·5.3·5.7 보이는 범위와 `mine`, 1.5 새 오류 코드 2개, 4.7 탈퇴, 6.4·7.1·11.5·11.6. 엔드포인트 58→61개
 > 추가: 기록 가져오기(13장, 2026-11-19, 「기록가져오기_설계서」) — 다른 앱(바디캘린더) 기록 글 미리보기·저장. 1.5 새 오류 코드 `IMPORT_FORMAT_UNKNOWN`, 4.7 탈퇴, 부록 A. 엔드포인트 61→63개
 > 개정: 2026-11-20 사용자 요청 — 기록의 종목 순서를 끌어서 바꾼다(V18 `exercise_order`). 6.5·6.6 정렬, 6.9 `exerciseOrder`, 6.13, 9.2. 엔드포인트 수는 그대로
+> 개정: 2026-12-02 사용자 요청 — 회복 지도를 남은 피로 %로(결정 기록 D-27). 8.6 `trainedAt`·`fatiguePct`·`recoveredAt`·`recoveryHours`·`routineThresholdPct`(`recoveryDays`·`heavySets`는 없앰), 11장 루틴 설정 `recovery-hours`·`recovery-threshold-pct`
 > 개정: 2026-12-02 사용자 요청(친구 피드백) — 몸무게(V25, 결정 기록 D-26). 4.5·4.6 `bodyWeightKg`, 5.1 `ASSISTED_BODYWEIGHT`(보조 무게 + 횟수), 5.5·6.4·6.5·6.11 세트의 `bodyWeightKg`. 엔드포인트 수는 그대로
 > 개정: 2026-11-28 사용자 요청 — GTG(회차 0, V24, 결정 기록 D-23). 5.5 `?gtg`, 6.4 `round` 0~20, 6.5 GTG 카드는 맨 뒤·운동 시간 제외·`rounds[]`의 GTG는 시각·시간 `null`, 6.13 `?round=0`, 8.2 GTG 제외(회복·균형·1RM 추이·그날 강도·루틴도), 11장 `doneSets`. 엔드포인트 수는 그대로
 > 개정: 2026-11-28 사용자 요청 — 하루 기록 안의 회차(V23 `round_no`·`card_order`, 결정 기록 D-22). 6.4 `round`, 6.5 `exercises[].round`·`cardOrder`·`rounds`, 6.9 `cardOrder`, 6.13 `?round`, 10장 멤버의 하루 기록, 13장 같은 날 가져오기. 엔드포인트 수는 그대로
@@ -1764,27 +1765,32 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
 
 > 2026-11-10 신설. 「회복지도_설계서」. 분석 탭 "회복" 서브탭(예전 통계 서브탭 자리, `/analysis?view=recovery`)의 앞·뒤 인체 지도가 쓴다.
 
-13개 부위의 회복 상태. 파라미터 없음 — 오늘 기준이다. 목 앞·뒤(2026-11-27)는 회복 지도 앞 그림·뒤 그림의 목 영역이다.
+13개 부위의 남은 피로(2026-12-02 사용자 요청, 결정 기록 D-27 — 예전 4단계 이름만으로는 얼마나 남았는지 몰랐다). 파라미터 없음 — 지금 기준이다. 목 앞·뒤(2026-11-27)는 회복 지도 앞 그림·뒤 그림의 목 영역이다.
 
 **응답 `200 OK`**
 
 ```json
 {
-  "date": "2026-11-10",
-  "recoveryDays": 2,
-  "heavySets": 6,
+  "date": "2026-12-02",
+  "recoveryHours": 48,
+  "routineThresholdPct": 30,
   "muscles": [
     { "key": "CHEST", "label": "가슴", "judged": true,
-      "state": "HIGH", "stateLabel": "회복 중 · 많이 함",
-      "lastTrainedOn": "2026-11-09", "daysSince": 1, "recentSets": 7,
+      "state": "HIGH", "stateLabel": "피로도 높음",
+      "lastTrainedOn": "2026-12-02", "daysSince": 0,
+      "trainedAt": "2026-12-02T07:10:00+09:00", "fatiguePct": 90, "recoveredAt": "2026-12-04T07:10:00+09:00",
+      "recentSets": 5,
       "routineExcluded": true, "routineExclusionReason": "SELF_RECOVERING", "routineExcludedBy": [] },
     { "key": "TRICEPS", "label": "삼두", "judged": true,
-      "state": "RECOVERED", "stateLabel": "회복됨",
-      "lastTrainedOn": "2026-11-07", "daysSince": 3, "recentSets": 0,
+      "state": "LOW", "stateLabel": "거의 회복",
+      "lastTrainedOn": "2026-11-30", "daysSince": 2,
+      "trainedAt": "2026-11-30T20:00:00+09:00", "fatiguePct": 17, "recoveredAt": "2026-12-02T20:00:00+09:00",
+      "recentSets": 3,
       "routineExcluded": true, "routineExclusionReason": "BUNDLE_RECOVERING", "routineExcludedBy": ["CHEST"] },
     { "key": "CORE", "label": "코어", "judged": true,
       "state": "RECOVERED", "stateLabel": "회복됨",
-      "lastTrainedOn": null, "daysSince": null, "recentSets": 0,
+      "lastTrainedOn": null, "daysSince": null, "trainedAt": null, "fatiguePct": 0, "recoveredAt": null,
+      "recentSets": 0,
       "routineExcluded": false, "routineExclusionReason": null, "routineExcludedBy": [] }
   ]
 }
@@ -1793,28 +1799,22 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
 | 필드 | 설명 |
 |---|---|
 | `muscles` | 13개 부위(판정 9 + 표시 전용 4: 종아리·전완·목 앞·목 뒤)가 `MuscleGroup` 순서로 **항상 모두** 온다 |
-| `state` | `HIGH` 회복 중·많이 함 / `MEDIUM` 회복 중 / `LOW` 거의 회복 / `RECOVERED` 회복됨 |
-| `lastTrainedOn` · `daysSince` | 최근 4주(`app.analysis.weeks`) 안의 마지막 운동일과 그날부터 오늘까지 일수(오늘 = 0). 없으면 둘 다 `null` |
-| `recentSets` | 오늘 포함 `recoveryDays`일 동안의 본세트 수 |
-| `recoveryDays` · `heavySets` | 판정에 쓴 값. 화면이 범례·상세 문구를 만들 때 쓴다 |
-| `routineExcluded` | 회복 때문에 오늘 루틴에서 빠지는지. 표시 전용 부위(종아리·전완·목)는 루틴이 원래 고르지 않아 늘 `false` |
-| `routineExclusionReason` | `SELF_RECOVERING` 이 부위가 회복 중 / `BUNDLE_RECOVERING` 같은 묶음의 다른 부위가 회복 중. 안 빠지면 `null` |
-| `routineExcludedBy` | `BUNDLE_RECOVERING`일 때 같은 묶음에서 회복 중인 부위의 `key`(`MuscleGroup` 순서). 그 밖에는 빈 배열 |
+| `trainedAt` | 그 부위를 마지막으로 운동한 시각. 운동한 날(또는 다음 날 새벽 6시 전)에 저장한 세트는 저장 시각, 나중에 입력했거나 가져온 세트는 **그날 18시**로 본다. 피로가 0이면 `null` |
+| `fatiguePct` | 응답 시각에 남은 피로 0\~100. `trainedAt`에 100이고 `recoveryHours` 동안 고르게 줄어 0이 된다(반올림하되 0은 다 지났을 때만). 화면은 `trainedAt`으로 지금 시각에 다시 계산해 1분마다 줄인다 |
+| `recoveredAt` | 피로가 0이 되는 시각(`trainedAt` + `recoveryHours`) |
+| `state` | 그림 색 구간 — `HIGH` 70 이상 / `MEDIUM` 40\~69 / `LOW` 1\~39 / `RECOVERED` 0 |
+| `lastTrainedOn` · `daysSince` | 최근 4주(`app.analysis.weeks`) 안의 마지막 운동일과 그날부터 오늘까지 일수(오늘 = 0). 없으면 둘 다 `null`. 피로가 0이 된 부위의 "마지막 운동"에 쓴다 |
+| `recentSets` | 회복 시간(`recoveryHours`) 안에 한 본세트 수. 피로가 0이면 0 |
+| `recoveryHours` · `routineThresholdPct` | 계산에 쓴 값(48시간, 30%). **루틴 설정**(`app.routine.recovery-hours`·`recovery-threshold-pct`)에서 읽는다 |
+| `routineExcluded` | 회복 때문에 오늘 루틴에서 빠지는지 — 피로가 `routineThresholdPct` 이상 남은 부위와 그 묶음. 표시 전용 부위(종아리·전완·목)는 루틴이 원래 고르지 않아 늘 `false` |
+| `routineExclusionReason` | `SELF_RECOVERING` 이 부위의 피로가 기준 이상 / `BUNDLE_RECOVERING` 같은 묶음의 다른 부위가 기준 이상. 안 빠지면 `null` |
+| `routineExcludedBy` | `BUNDLE_RECOVERING`일 때 같은 묶음에서 기준 이상인 부위의 `key`(`MuscleGroup` 순서). 그 밖에는 빈 배열 |
 
-**판정** (R = `recoveryDays`)
-
-| `state` | 조건 |
-|---|---|
-| `HIGH` | 마지막 운동이 오늘 포함 R일 안이고 `recentSets ≥ heavySets` |
-| `MEDIUM` | 마지막 운동이 오늘 포함 R일 안이고 `recentSets < heavySets` |
-| `LOW` | 마지막 운동이 정확히 R일 전 |
-| `RECOVERED` | 그보다 오래됐거나 4주 안에 기록 없음. R = 0이면 전부 |
-
-> 세트 조건은 8.2와 같다 — 워밍업 제외, `performed_on` 기준, 주동근만, `delt_region` 없는 어깨 종목 제외. `recoveryDays`·`heavySets`는 분석 설정이 아니라 **루틴 설정**(`app.routine.recovery-days`·`per-muscle-max-sets`)에서 읽는다. "회복 중"은 오늘의 루틴이 부위를 빼는 판정과 같은 함수다.
+> 세트 조건은 8.2와 같다 — 워밍업·GTG 제외, 주동근만, `delt_region` 없는 어깨 종목 제외. 2026-12-01까지는 날짜만 보고 4단계(오늘 포함 2일 안 + 6세트 이상이면 "많이 함")로 나눴다. 운동량(세트 수·무게)은 아직 넣지 않는다(D-27 "다시 볼 때").
 
 **오늘 루틴에서 빠지는지** (2026-11-12 추가)
 
-루틴은 회복 중인 부위뿐 아니라 그 부위의 묶음(하체·밀기·당기기 — 「루틴생성_로직_설계서」 2.2·2.4)을 통째로 뺀다. 그래서 회복된 삼두도 가슴이 회복 중이면 빠진다. 이 규칙을 `routine.domain.RoutineExclusion.of` 하나에 두고 루틴(`SlotPlanner`)과 이 API가 같이 부른다 — 지도가 회복됐다는 부위를 루틴이 말없이 빼는 일이 없게.
+루틴은 피로가 기준(30%) 이상 남은 부위뿐 아니라 그 부위의 묶음(하체·밀기·당기기 — 「루틴생성_로직_설계서」 2.2·2.4)을 통째로 뺀다. 그래서 회복된 삼두도 가슴이 회복 중이면 빠진다. 이 규칙을 `routine.domain.RoutineExclusion.of` 하나에 두고 루틴(`SlotPlanner`)과 이 API가 같이 부른다 — 지도가 회복됐다는 부위를 루틴이 말없이 빼는 일이 없게.
 
 | 부위 | `routineExcluded` | `routineExclusionReason` |
 |---|---|---|
@@ -2250,7 +2250,7 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
 | `target-weekly-sets` | 10 | 부위당 주간 목표 세트 (권장 구간의 아래 끝) |
 | `per-muscle-min-sets` · `per-muscle-max-sets` | 3 · 6 | 하루 한 부위 세트 범위 |
 | `daily-min-sets` · `daily-max-sets` | 12 · 18 | 하루 총 세트 범위 |
-| `recovery-days` | 2 | 이 날수 안에 한 부위는 뺀다 (오늘·어제) |
+| `recovery-hours` · `recovery-threshold-pct` | 48 · 30 | 마지막으로 운동한 시각부터 48시간 동안 피로가 100% → 0%로 준다. 30% 이상 남은 부위와 그 묶음은 뺀다(2026-12-02, D-27. 그 전에는 `recovery-days` 2 — 오늘·어제) |
 | `default-days-per-week` | 5 | 기록이 적을 때 쓰는 주당 운동 일수. 기록이 있으면 꽉 찬 주 동안 운동한 날 ÷ 주 수를 반올림한다(설계서 1.2) |
 | `min-known-days` | 3 | 운동한 날이 이보다 적으면 주당 일수를 기본값으로 |
 | `candidates-per-muscle` | 5 | 부위당 후보 종목 |

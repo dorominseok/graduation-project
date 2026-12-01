@@ -1,6 +1,7 @@
 package com.fitness.backend.routine;
 
 import com.fitness.backend.routine.domain.RoutinePolicy;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.math.BigDecimal;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -20,7 +21,10 @@ public record RoutineProperties(
         @Min(1) int perMuscleMaxSets,
         @Min(1) int dailyMinSets,
         @Min(1) int dailyMaxSets,
-        @Min(0) int recoveryDays,
+        /** 마지막으로 운동한 시각부터 피로가 100% → 0%로 주는 시간(결정 기록 D-27) */
+        @Min(0) int recoveryHours,
+        /** 피로가 이만큼(%) 남은 부위와 그 묶음은 오늘 루틴에서 뺀다 */
+        @Min(1) @Max(100) int recoveryThresholdPct,
         @Min(1) int defaultDaysPerWeek,
         @Min(0) int minKnownDays,
         @Min(1) int candidatesPerMuscle,
@@ -32,6 +36,7 @@ public record RoutineProperties(
     /** 과다 경계는 분석 설정에서 받는다 — 판정과 루틴 검증(R2)이 같은 값을 써야 한다 */
     public RoutinePolicy policy(BigDecimal optimalThrough) {
         return new RoutinePolicy(targetWeeklySets, perMuscleMinSets, perMuscleMaxSets,
-                dailyMinSets, dailyMaxSets, recoveryDays, defaultDaysPerWeek, minKnownDays, optimalThrough);
+                dailyMinSets, dailyMaxSets, recoveryHours, recoveryThresholdPct, defaultDaysPerWeek, minKnownDays,
+                optimalThrough);
     }
 }

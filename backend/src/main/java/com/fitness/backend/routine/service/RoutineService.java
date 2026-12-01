@@ -1,5 +1,7 @@
 package com.fitness.backend.routine.service;
 
+import com.fitness.backend.analysis.domain.RecoveryEvaluation;
+import com.fitness.backend.analysis.service.TrainingTimes;
 import com.fitness.backend.analysis.domain.BalanceSide;
 import com.fitness.backend.analysis.domain.BalanceVerdict;
 import com.fitness.backend.analysis.domain.MuscleGroup;
@@ -92,6 +94,7 @@ public class RoutineService {
     private final UserFavoriteExerciseRepository favoriteRepository;
     private final WorkoutSessionRepository sessionRepository;
     private final AnalysisService analysisService;
+    private final TrainingTimes trainingTimes;
     private final AnalysisProperties analysisProperties;
     private final RoutineProperties properties;
     /** {@code app.llm.enabled=true}일 때만 있다 */
@@ -106,6 +109,7 @@ public class RoutineService {
                           UserFavoriteExerciseRepository favoriteRepository,
                           WorkoutSessionRepository sessionRepository,
                           AnalysisService analysisService,
+                          TrainingTimes trainingTimes,
                           AnalysisProperties analysisProperties,
                           RoutineProperties properties,
                           Optional<LlmRoutineComposer> llm,
@@ -118,6 +122,7 @@ public class RoutineService {
         this.favoriteRepository = favoriteRepository;
         this.sessionRepository = sessionRepository;
         this.analysisService = analysisService;
+        this.trainingTimes = trainingTimes;
         this.analysisProperties = analysisProperties;
         this.properties = properties;
         this.llm = llm;
@@ -243,10 +248,15 @@ public class RoutineService {
         Set<MuscleGroup> lesser = RoutineCheck.lesserOnly(imbalances);
         Set<MuscleGroup> bigger = RoutineCheck.biggerOnly(imbalances);
         Map<MuscleGroup, LocalDate> lastTrained = lastTrained(userId, today);
+        // 피로가 기준(30%) 이상 남은 부위 — 회복 지도와 같은 함수로 지금 시각에 정한다(결정 기록 D-27)
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        Map<MuscleGroup, TrainingTimes.Recent> recent = trainingTimes.recent(userId, now, policy.recoveryHours());
         List<MuscleState> states = volume.tiers().stream()
                 .flatMap(tier -> tier.children().stream())
                 .map((ChildResponse c) -> new MuscleState(c.key(), c.weeklySets(), c.verdict(),
-                        lastTrained.get(c.key()), lesser.contains(c.key()), bigger.contains(c.key())))
+                        lastTrained.get(c.key()), lesser.contains(c.key()), bigger.contains(c.key()),
+                        recent.containsKey(c.key()) && RecoveryEvaluation.recovering(recent.get(c.key()).trainedAt(),
+                                now, policy.recoveryHours(), policy.recoveryThresholdPct())))
                 .toList();
         SlotPlanner.Plan plan = SlotPlanner.decide(states, volume.frequency().daysPerWeek(), today, policy);
         return new Planning(plan, imbalances);
