@@ -1,5 +1,6 @@
 package com.fitness.backend.user.domain;
 
+import java.math.BigDecimal;
 import com.fitness.backend.common.entity.BaseTimeEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -45,6 +46,10 @@ public class User extends BaseTimeEntity {
     @Column(nullable = false, length = 50)
     private String nickname;
 
+    /** 마지막으로 적은 몸무게(V25, 결정 기록 D-26). 맨몸 종목 카드의 체중 칸을 채운다. 적은 적이 없으면 null */
+    @Column(name = "body_weight_kg", precision = 5, scale = 2)
+    private BigDecimal bodyWeightKg;
+
     private User(String email, String passwordHash, String nickname) {
         this.email = email;
         this.passwordHash = passwordHash;
@@ -74,6 +79,13 @@ public class User extends BaseTimeEntity {
 
     public boolean hasPassword() {
         return passwordHash != null;
+    }
+
+    /** 몸무게. {@code null}은 "바꾸지 않음"이다 */
+    public void updateBodyWeight(BigDecimal bodyWeightKg) {
+        if (bodyWeightKg != null) {
+            this.bodyWeightKg = bodyWeightKg;
+        }
     }
 
     /** 프로필 부분 수정. {@code null}은 "바꾸지 않음"이다. */

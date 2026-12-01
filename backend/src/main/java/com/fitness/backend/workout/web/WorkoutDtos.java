@@ -4,6 +4,7 @@ import com.fitness.backend.exercise.domain.MeasureType;
 import com.fitness.backend.workout.domain.WorkoutSession;
 import com.fitness.backend.workout.domain.WorkoutSet;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
@@ -76,7 +77,12 @@ public final class WorkoutDtos {
             @Min(value = 2, message = "2 이상이어야 합니다.") Integer targetReps,
             /** 하루 기록 안의 회차(V23, 결정 기록 D-22). 생략하면 1회차, 0은 GTG(V24, D-23) */
             @Min(value = 0, message = "0 이상이어야 합니다.")
-            @Max(value = MAX_ROUND, message = MAX_ROUND + " 이하여야 합니다.") Integer round) {
+            @Max(value = MAX_ROUND, message = MAX_ROUND + " 이하여야 합니다.") Integer round,
+            /** 그때의 몸무게(V25, 결정 기록 D-26). 맨몸·중량 맨몸·어시스트 종목만 담고, 다른 종목에 오면 버린다 */
+            @DecimalMin(value = "20", message = "20 이상이어야 합니다.")
+            @DecimalMax(value = "300", message = "300 이하여야 합니다.")
+            @Digits(integer = 3, fraction = 2, message = "소수점 두 자리까지 입력할 수 있습니다.")
+            BigDecimal bodyWeightKg) {
 
         public boolean warmupOrDefault() {
             return Boolean.TRUE.equals(isWarmup);
@@ -103,12 +109,14 @@ public final class WorkoutDtos {
                               Integer durationSec,
                               boolean isWarmup,
                               Short targetReps,
+                              BigDecimal bodyWeightKg,
                               OffsetDateTime recordedAt) {
 
         public static SetResponse of(WorkoutSet s, String exerciseName) {
             return new SetResponse(s.getId(), s.getSessionId(), s.getClientSetId(),
                     s.getExerciseId(), exerciseName, s.getRoundNo(), s.getSetNo(), s.getWeightKg(),
-                    s.getReps(), s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getRecordedAt());
+                    s.getReps(), s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg(),
+                    s.getRecordedAt());
         }
     }
 
@@ -135,11 +143,13 @@ public final class WorkoutDtos {
                              Integer durationSec,
                              boolean isWarmup,
                              Short targetReps,
+                             BigDecimal bodyWeightKg,
                              OffsetDateTime recordedAt) {
 
         public static SetInGroup of(WorkoutSet s) {
             return new SetInGroup(s.getId(), s.getClientSetId(), s.getSetNo(), s.getWeightKg(),
-                    s.getReps(), s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getRecordedAt());
+                    s.getReps(), s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg(),
+                    s.getRecordedAt());
         }
     }
 
@@ -269,7 +279,12 @@ public final class WorkoutDtos {
             @Min(value = 1, message = "1 이상이어야 합니다.") Integer durationSec,
             Boolean isWarmup,
             @Max(value = Short.MAX_VALUE, message = "32767 이하여야 합니다.")
-            @Min(value = 0, message = "0 이상이어야 합니다.") Integer targetReps) {
+            @Min(value = 0, message = "0 이상이어야 합니다.") Integer targetReps,
+            /** 그때의 몸무게. 맨몸·중량 맨몸·어시스트 종목만 — 카드의 체중 칸을 고치면 그 카드의 세트를 함께 고친다 */
+            @DecimalMin(value = "20", message = "20 이상이어야 합니다.")
+            @DecimalMax(value = "300", message = "300 이하여야 합니다.")
+            @Digits(integer = 3, fraction = 2, message = "소수점 두 자리까지 입력할 수 있습니다.")
+            BigDecimal bodyWeightKg) {
     }
 
     /** 히스토리 목록의 종목 참조. "최근 사용" 탭과 종목 상세 이동이 {@code id}를 쓴다 */
@@ -315,11 +330,12 @@ public final class WorkoutDtos {
                                      Short reps,
                                      Integer durationSec,
                                      boolean isWarmup,
-                                     Short targetReps) {
+                                     Short targetReps,
+                                     BigDecimal bodyWeightKg) {
 
         public static LastPerformanceSet of(WorkoutSet s) {
             return new LastPerformanceSet(s.getSetNo(), s.getWeightKg(), s.getReps(),
-                    s.getDurationSec(), s.isWarmup(), s.getTargetReps());
+                    s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg());
         }
     }
 

@@ -29,6 +29,7 @@ export const MEASURE_CHIP_LABEL: Record<string, string> = {
   WEIGHT_REPS: '중량+횟수',
   BODYWEIGHT_REPS: '횟수만',
   WEIGHTED_BODYWEIGHT: '추가중량+횟수',
+  ASSISTED_BODYWEIGHT: '보조무게+횟수',
   TIME: '시간',
 }
 
@@ -37,6 +38,7 @@ export const MEASURE_LABEL: Record<string, string> = {
   WEIGHT_REPS: '무게 × 횟수',
   BODYWEIGHT_REPS: '맨몸 × 횟수',
   WEIGHTED_BODYWEIGHT: '중량 추가 × 횟수',
+  ASSISTED_BODYWEIGHT: '보조 무게 × 횟수 (몸무게 − 보조)',
   TIME: '시간',
 }
 

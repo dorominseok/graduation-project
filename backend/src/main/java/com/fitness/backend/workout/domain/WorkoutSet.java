@@ -77,6 +77,13 @@ public class WorkoutSet {
     @Column(name = "target_reps")
     private Short targetReps;
 
+    /**
+     * 그때의 몸무게(V25, 결정 기록 D-26). 맨몸·중량 맨몸·어시스트 종목만 — 실제로 든 무게는 몸무게, 몸무게 + 추가 중량,
+     * 몸무게 − 보조 무게다. 몸무게를 적지 않았으면 null
+     */
+    @Column(name = "body_weight_kg", precision = 5, scale = 2)
+    private BigDecimal bodyWeightKg;
+
     @Column(name = "recorded_at", nullable = false)
     private OffsetDateTime recordedAt;
 
@@ -137,6 +144,13 @@ public class WorkoutSet {
         }
         if (this.isWarmup) {
             this.targetReps = null;
+        }
+    }
+
+    /** 몸무게를 고친다. {@code null}은 "바꾸지 않음"이다 */
+    public void changeBodyWeight(BigDecimal bodyWeightKg) {
+        if (bodyWeightKg != null) {
+            this.bodyWeightKg = bodyWeightKg;
         }
     }
 

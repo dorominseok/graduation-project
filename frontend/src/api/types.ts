@@ -49,11 +49,14 @@ export interface MeResponse {
   nickname: string
   loginMethods: LoginMethods
   createdAt: string
+  /** 마지막으로 적은 몸무게(결정 기록 D-26). 맨몸 종목 카드의 체중 칸을 채운다 */
+  bodyWeightKg: number | null
 }
 
-/** 프로필 부분 수정 요청. 바꿀 수 있는 항목은 닉네임뿐이다. */
+/** 프로필 부분 수정 요청. 닉네임과 몸무게(20~300kg) */
 export interface UpdateMeRequest {
   nickname?: string
+  bodyWeightKg?: number
 }
 
 /**
@@ -75,7 +78,7 @@ export type BodyPart = 'CHEST' | 'BACK' | 'LEGS' | 'SHOULDERS' | 'ARMS' | 'CORE'
 export type Equipment = 'BARBELL' | 'DUMBBELL' | 'MACHINE' | 'CABLE' | 'BODYWEIGHT' | 'PULLUP_BAR'
 
 /** 세트에 무엇을 입력받을지 정한다. */
-export type MeasureType = 'WEIGHT_REPS' | 'BODYWEIGHT_REPS' | 'WEIGHTED_BODYWEIGHT' | 'TIME'
+export type MeasureType = 'WEIGHT_REPS' | 'BODYWEIGHT_REPS' | 'WEIGHTED_BODYWEIGHT' | 'ASSISTED_BODYWEIGHT' | 'TIME'
 
 export type PushPull = 'PUSH' | 'PULL' | 'NONE'
 
@@ -176,6 +179,8 @@ export interface SetInGroup {
   isWarmup: boolean
   /** 실패 세트의 목표 횟수(V21). reps는 해낸 횟수. 메인·워밍업은 null */
   targetReps: number | null
+  /** 그때의 몸무게(맨몸·중량 맨몸·어시스트 종목, 결정 기록 D-26). 적지 않았으면 null */
+  bodyWeightKg: number | null
   recordedAt: string
 }
 
@@ -247,6 +252,8 @@ export interface WorkoutSet {
   isWarmup: boolean
   /** 실패 세트의 목표 횟수(V21). reps는 해낸 횟수. 메인·워밍업은 null */
   targetReps: number | null
+  /** 그때의 몸무게(맨몸·중량 맨몸·어시스트 종목, 결정 기록 D-26). 적지 않았으면 null */
+  bodyWeightKg: number | null
   recordedAt: string
 }
 
@@ -272,6 +279,8 @@ export interface CreateSetRequest {
   targetReps?: number | null
   /** 하루 기록 안의 회차(1~20). 생략하면 1회차 */
   round?: number
+  /** 그때의 몸무게. 맨몸·중량 맨몸·어시스트 종목만 담긴다(다른 종목은 서버가 버린다) */
+  bodyWeightKg?: number | null
   setNo?: number | null
 }
 
@@ -283,6 +292,8 @@ export interface UpdateSetRequest {
   isWarmup?: boolean
   /** 실패 세트의 목표 횟수. 0이면 실패를 지운다(메인 세트로). 워밍업이 되면 서버가 저절로 지운다 */
   targetReps?: number
+  /** 그때의 몸무게(맨몸·어시스트 종목) — 카드의 체중 칸을 고치면 그 카드의 세트를 함께 고친다 */
+  bodyWeightKg?: number
 }
 
 /**
@@ -331,6 +342,8 @@ export interface LastPerformance {
     isWarmup: boolean
     /** 실패 세트의 목표 횟수(V21). reps는 해낸 횟수. 메인·워밍업은 null */
     targetReps: number | null
+    /** 그때의 몸무게(맨몸·어시스트 종목). 없으면 null */
+    bodyWeightKg: number | null
   }[]
 }
 

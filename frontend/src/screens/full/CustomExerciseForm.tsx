@@ -19,6 +19,7 @@ const MEASURE_CHOICES: { value: MeasureType; label: string }[] = [
   { value: 'WEIGHT_REPS', label: '무게 × 횟수' },
   { value: 'BODYWEIGHT_REPS', label: '횟수만' },
   { value: 'WEIGHTED_BODYWEIGHT', label: '맨몸 + 추가 무게' },
+  { value: 'ASSISTED_BODYWEIGHT', label: '보조 무게 (어시스트 머신)' },
   { value: 'TIME', label: '시간' },
 ]
 

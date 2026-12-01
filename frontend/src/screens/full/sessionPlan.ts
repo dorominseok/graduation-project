@@ -27,6 +27,11 @@ export interface SetRow {
   restSec: number
   /** 저장된 세트의 서버 id. null이면 아직 계획 행이다 */
   savedId: number | null
+  /**
+   * 그때의 몸무게(맨몸·중량 맨몸·어시스트 종목, 결정 기록 D-26). 계획 행은 비워 두고 체크할 때 카드의 체중(저장된 세트의 몸무게,
+   * 없으면 프로필의 마지막 몸무게)을 담는다. 카드의 체중 칸을 고치면 그 카드의 줄이 모두 바뀐다
+   */
+  bodyWeightKg: number | null
 }
 
 /**
@@ -44,6 +49,16 @@ export interface ExerciseCard {
 }
 
 export const DEFAULT_REST_SEC = 90
+
+/** 몸무게가 무게에 들어가는 종목 — 맨몸, 중량 맨몸(몸무게 + 추가), 어시스트(몸무게 − 보조). 카드에 체중 칸이 있다 */
+export function usesBodyWeight(measureType: MeasureType): boolean {
+  return measureType === 'BODYWEIGHT_REPS' || measureType === 'WEIGHTED_BODYWEIGHT' || measureType === 'ASSISTED_BODYWEIGHT'
+}
+
+/** 카드의 체중 — 그 카드 줄에 적힌 몸무게, 없으면 프로필의 마지막 몸무게 */
+export function cardBodyWeight(card: ExerciseCard, profileBodyWeight: number | null | undefined): number | null {
+  return card.rows.find((row) => row.bodyWeightKg != null)?.bodyWeightKg ?? profileBodyWeight ?? null
+}
 
 /** 하루에 나눌 수 있는 회차 수. 서버(V23)와 같다 */
 export const MAX_ROUND = 20
@@ -84,6 +99,7 @@ export function emptyRow(): SetRow {
     targetReps: null,
     restSec: DEFAULT_REST_SEC,
     savedId: null,
+    bodyWeightKg: null,
   }
 }
 
@@ -101,6 +117,7 @@ export function rowsFromLast(sets: LastPerformance['sets']): SetRow[] {
     targetReps: null,
     restSec: DEFAULT_REST_SEC,
     savedId: null,
+    bodyWeightKg: null,
   }))
 }
 
@@ -131,6 +148,7 @@ export function savedCards(session: WorkoutSession): ExerciseCard[] {
       targetReps: set.targetReps,
       restSec: DEFAULT_REST_SEC,
       savedId: set.id,
+      bodyWeightKg: set.bodyWeightKg ?? null,
     })),
   }))
 }
@@ -211,7 +229,8 @@ export function loadDraft(userId: number, performedOn: string): Draft | null {
       cards: draft.cards.map((card) => ({
         ...card,
         round: card.round ?? 1,
-        rows: card.rows.map((row) => ({ ...row, targetReps: row.targetReps ?? null })),
+        // 몸무게(D-26) 전에 남긴 것에는 몸무게가 없다
+        rows: card.rows.map((row) => ({ ...row, targetReps: row.targetReps ?? null, bodyWeightKg: row.bodyWeightKg ?? null })),
       })),
     }
   } catch {

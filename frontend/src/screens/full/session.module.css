@@ -852,6 +852,29 @@
   color: var(--accent);
 }
 
+/* 맨몸·어시스트 종목 카드의 체중 칸(결정 기록 D-26) — 세트 목록 위에 한 줄 */
+.bodyWeightRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-10);
+  padding: var(--space-10) var(--space-14);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+}
+
+.bodyWeightRow .fieldValue {
+  flex: none;
+  width: 96px;
+}
+
+.bodyWeightHint {
+  min-width: 0;
+  font-size: var(--font-3xs);
+  color: var(--text-tertiary);
+}
+
 /* ── 유리 테마 (재질은 glass.css. 기본 테마에서는 아래 규칙이 하나도 걸리지 않는다) */
 
 .header {
@@ -883,6 +906,10 @@
 }
 
 .setList {
+  composes: g-card from global;
+}
+
+.bodyWeightRow {
   composes: g-card from global;
 }
 
