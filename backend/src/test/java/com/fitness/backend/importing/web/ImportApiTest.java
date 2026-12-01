@@ -107,7 +107,8 @@ class ImportApiTest {
         // 세트는 글 그대로(맨몸 kg 포함), 담을 수 있는 기록 방식
         assertThat(((Number) JsonPath.read(body, "$.days[0].exercises[1].sets[0].weightKg")).intValue()).isEqualTo(81);
         assertThat((List<String>) JsonPath.read(body, "$.days[0].exercises[1].allowedMeasureTypes"))
-                .containsExactly("WEIGHT_REPS", "BODYWEIGHT_REPS", "WEIGHTED_BODYWEIGHT");
+                // 어시스트 머신은 kg를 보조 무게로 담는다(결정 기록 D-26)
+                .containsExactly("WEIGHT_REPS", "BODYWEIGHT_REPS", "WEIGHTED_BODYWEIGHT", "ASSISTED_BODYWEIGHT");
         assertThat((List<String>) JsonPath.read(body, "$.days[1].exercises[0].allowedMeasureTypes"))
                 .containsExactly("TIME");
         assertThat((List<String>) JsonPath.read(body, "$.days[1].exercises[2].sets[*].kind"))

@@ -57,6 +57,7 @@ public class UserService {
     public User update(Long userId, UserDtos.UpdateMeRequest request) {
         User user = get(userId);
         user.updateNickname(request.nickname());
+        user.updateBodyWeight(request.bodyWeightKg());
         return user;
     }
 

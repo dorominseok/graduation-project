@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { TouchEvent as ReactTouchEvent } from 'react'
 import { BottomSheet, RestBar, SegmentedTabs, useRestTimer, useToast } from '../../components'
-import { isApiError, routineApi, statsApi, workoutApi } from '../../api'
+import { authApi, isApiError, routineApi, statsApi, workoutApi } from '../../api'
 import type { Exercise, MeasureType, MuscleGroupKey, Routine, SessionIntensity, WorkoutSession } from '../../api'
 import { useAuth } from '../../auth'
 import { formatDuration, formatRest } from '../../app/dates'
@@ -16,6 +16,7 @@ import { describeSet, trimNumber } from './setFormat'
 import {
   buildCards,
   byRound,
+  cardBodyWeight,
   emptyRow,
   GTG_ROUND,
   MAX_ROUND,
@@ -27,6 +28,7 @@ import {
   rowsFromLast,
   saveDraft,
   savedCards,
+  usesBodyWeight,
 } from './sessionPlan'
 import type { ExerciseCard, SetRow } from './sessionPlan'
 import { useDragReorder } from './useDragReorder'
@@ -128,7 +130,7 @@ export function SessionScreen() {
   // 경로에 id가 있으면 지난 기록을 여는 것이고, 없으면 오늘 운동이다.
   const { sessionId: sessionIdParam } = useParams()
   const { showToast } = useToast()
-  const { user } = useAuth()
+  const { user, applyUser } = useAuth()
   const userId = user?.userId ?? null
 
   // 어느 종목을 펼쳐 보고 있는지. 화면을 갈아끼우지 않고 URL만 바꾸므로
@@ -460,7 +462,14 @@ export function SessionScreen() {
   const sendPatch = (
     targetSessionId: number,
     row: SetRow,
-    body: { weightKg?: number; reps?: number; durationSec?: number; isWarmup?: boolean; targetReps?: number },
+    body: {
+      weightKg?: number
+      reps?: number
+      durationSec?: number
+      isWarmup?: boolean
+      targetReps?: number
+      bodyWeightKg?: number
+    },
     revert: (current: SetRow) => Partial<SetRow>,
     affectsStats: boolean,
   ) => {
@@ -550,8 +559,10 @@ export function SessionScreen() {
         isWarmup: row.isWarmup,
         targetReps: row.isWarmup ? null : row.targetReps,
         round: card.round,
+        // 맨몸·어시스트 종목은 그때 몸무게를 함께(결정 기록 D-26). 적은 적이 없으면 비운다
+        bodyWeightKg: usesBodyWeight(card.measureType) ? cardBodyWeight(card, user?.bodyWeightKg) : null,
       })
-      updateRowById(row.clientSetId, () => ({ savedId: saved.id }))
+      updateRowById(row.clientSetId, () => ({ savedId: saved.id, bodyWeightKg: saved.bodyWeightKg ?? null }))
       bumpStats()
       setFlashId(row.clientSetId)
       setExpandedId(null)
@@ -622,6 +633,33 @@ export function SessionScreen() {
   const patchTarget = (cardIndex: number, rowIndex: number, value: number) => {
     const row = cards[cardIndex].rows[rowIndex]
     patchRow(cardIndex, rowIndex, { targetReps: Math.max((row.reps ?? 0) + 1, 2, value) })
+  }
+
+  /**
+   * 카드의 체중 칸(결정 기록 D-26). 그 카드의 줄을 모두 바꾸고 이미 체크한 세트는 서버도 고친다. 프로필에도 남겨 다음 카드를
+   * 채운다 — 몸무게는 운동 중에 잘 바뀌지 않아 줄마다 적지 않는다
+   */
+  const changeBodyWeight = (cardIndex: number, value: number) => {
+    if (value < 20 || value > 300) {
+      showToast({ message: '체중은 20~300kg으로 적어 주세요', tone: 'danger' })
+      return
+    }
+    const card = cards[cardIndex]
+    setCards((prev) =>
+      prev.map((c, ci) => (ci !== cardIndex ? c : { ...c, rows: c.rows.map((row) => ({ ...row, bodyWeightKg: value })) })),
+    )
+    if (session) {
+      for (const row of card.rows) {
+        if (row.savedId === null) continue
+        sendPatch(session.id, row, { bodyWeightKg: value }, () => ({ bodyWeightKg: row.bodyWeightKg }), false)
+      }
+    }
+    if (value !== user?.bodyWeightKg) {
+      authApi
+        .updateMe({ bodyWeightKg: value })
+        .then(applyUser)
+        .catch(fail)
+    }
   }
 
   /** 실패 세트의 해낸 횟수는 목표보다 적게 — 목표에 닿으면 실패가 아니다 */
@@ -875,8 +913,24 @@ export function SessionScreen() {
     const fields = fieldsOf(opened.measureType)
     const primaryField = fields[0]
     const hasReps = fields.includes('reps') && fields.length > 1
+    // 맨몸·중량 맨몸·어시스트는 카드의 체중으로 실제로 든 무게를 낸다(결정 기록 D-26)
+    const bodyWeight = usesBodyWeight(opened.measureType) ? cardBodyWeight(opened, user?.bodyWeightKg) : null
+    const isAssisted = opened.measureType === 'ASSISTED_BODYWEIGHT'
+    /** 그 줄에서 실제로 든 무게. 모르면 null(체중을 적지 않은 맨몸·어시스트) */
+    const loadOf = (row: SetRow): number | null => {
+      const bw = row.bodyWeightKg ?? bodyWeight
+      if (opened.measureType === 'WEIGHT_REPS') return row.weightKg
+      if (opened.measureType === 'WEIGHTED_BODYWEIGHT') return bw != null ? bw + (row.weightKg ?? 0) : row.weightKg
+      if (opened.measureType === 'BODYWEIGHT_REPS') return bw
+      if (isAssisted) return bw != null ? Math.max(0, bw - (row.weightKg ?? 0)) : null
+      return null
+    }
     const showStats =
-      opened.measureType === 'WEIGHT_REPS' || opened.measureType === 'WEIGHTED_BODYWEIGHT'
+      opened.measureType === 'WEIGHT_REPS' ||
+      opened.measureType === 'WEIGHTED_BODYWEIGHT' ||
+      (usesBodyWeight(opened.measureType) && bodyWeight != null)
+    /** 무게 칸 이름 — 어시스트 머신은 보조 무게다 */
+    const labelOf = (field: Field) => (field === 'weightKg' && isAssisted ? '보조' : FIELD_LABEL[field])
     const step = primaryField === 'weightKg' ? STEP_WEIGHT : 1
     // ‹ ›와 옆으로 밀기는 같은 회차 안의 카드로만 넘긴다 — 목록의 회차 탭 하나가 한 장이다
     const roundCards = cards.filter((card) => card.round === opened.round)
@@ -885,17 +939,16 @@ export function SessionScreen() {
     const nextCard = roundPos < roundCards.length - 1 ? roundCards[roundPos + 1] : null
 
     const savedRows = opened.rows.filter((row) => row.savedId !== null)
-    const savedWeights = savedRows
-      .map((row) => row.weightKg)
-      .filter((weight): weight is number => weight != null)
+    const savedWeights = savedRows.map(loadOf).filter((weight): weight is number => weight != null)
     const savedMaxWeight = savedWeights.length > 0 ? Math.max(...savedWeights) : null
     const savedWorking = savedRows.filter((row) => !row.isWarmup)
     const savedVolume =
       savedWorking.length > 0
-        ? savedWorking.reduce((sum, row) => sum + (row.weightKg ?? 0) * (row.reps ?? 0), 0)
+        ? savedWorking.reduce((sum, row) => sum + (loadOf(row) ?? 0) * (row.reps ?? 0), 0)
         : null
-    // 중량 딥스 같은 종목의 무게는 몸무게가 아니라 매단 무게라 1RM을 내지 않는다
-    const isAddedWeight = opened.measureType === 'WEIGHTED_BODYWEIGHT'
+    // 중량 딥스 같은 종목은 체중을 모르면 매단 무게만 안다(+로 적는다). 1RM은 중량 종목만 낸다
+    const isAddedWeight = opened.measureType === 'WEIGHTED_BODYWEIGHT' && bodyWeight == null
+    const withBodyWeight = usesBodyWeight(opened.measureType) && bodyWeight != null
     // 다른 세션의 응답이 남아 있을 수 있어 세션 번호까지 맞춰 본다. 1RM은 그날 그 종목 기준이라, 아직 체크한 세트가 없는
     // 카드(같은 종목의 다음 회차 등)에는 띄우지 않는다 — 최대 무게·볼륨은 비어 있는데 1RM만 있으면 어긋나 보인다
     const isGtgCard = opened.round === GTG_ROUND
@@ -993,13 +1046,13 @@ export function SessionScreen() {
                       ? '—'
                       : `${isAddedWeight ? '+' : ''}${trimNumber(savedMaxWeight)}`,
                   unit: savedMaxWeight == null ? '' : 'kg',
-                  note: isAddedWeight ? '추가 중량 기준' : '이번 기록',
+                  note: withBodyWeight ? '체중 포함' : isAddedWeight ? '추가 중량 기준' : '이번 기록',
                 },
                 {
                   label: '최대 1RM',
                   value: openedOneRm == null ? '—' : String(openedOneRm),
                   unit: openedOneRm == null ? '' : 'kg',
-                  note: isAddedWeight ? '중량 종목만 추정' : '12회 이하 세트 기준',
+                  note: opened.measureType === 'WEIGHT_REPS' ? '12회 이하 세트 기준' : '중량 종목만 추정',
                 },
                 {
                   label: '볼륨',
@@ -1033,6 +1086,20 @@ export function SessionScreen() {
             key={`sets-${opened.exerciseId}`}
             className={`${styles.setScroll} ${restShowing ? styles.scrollWithRest : ''} ${slideClass}`}
           >
+            {usesBodyWeight(opened.measureType) && (
+              <div className={styles.bodyWeightRow}>
+                <span className={styles.fieldLabel}>체중</span>
+                <NumberField
+                  className={styles.fieldValue}
+                  value={bodyWeight}
+                  allowDecimal
+                  onCommit={(value) => changeBodyWeight(openedIndex, value)}
+                  aria-label="체중"
+                />
+                <span className={styles.fieldUnit}>kg</span>
+                {bodyWeight == null && <span className={styles.bodyWeightHint}>적으면 무게·볼륨에 들어가요</span>}
+              </div>
+            )}
             <div className={styles.setList}>
               {opened.rows.map((row, rowIndex) => {
                 const done = row.savedId !== null
@@ -1152,10 +1219,13 @@ export function SessionScreen() {
                                   </>
                                 ) : (
                                   `${
-                                      field === 'weightKg' &&
-                                      opened.measureType === 'WEIGHTED_BODYWEIGHT'
-                                        ? '+'
-                                        : ''
+                                      field !== 'weightKg'
+                                        ? ''
+                                        : opened.measureType === 'WEIGHTED_BODYWEIGHT'
+                                          ? '+'
+                                          : isAssisted
+                                            ? '−'
+                                            : ''
                                     }${trimNumber(row[field] as number)}`
                                 )}
                               </span>
@@ -1208,15 +1278,17 @@ export function SessionScreen() {
                         {/* GTG는 쉬는 시간을 재지 않아 적지 않는다 */}
                         {!isGtgCard && <span>휴식 {formatRest(row.restSec)}</span>}
                         {row.isWarmup && <span className={styles.subWarmup}>워밍업 · 분석 제외</span>}
+                        {/* 어시스트는 몸무게 − 보조 무게가 받은 부하다. 문구는 사용자가 의견을 묻는 중("실제"·"든 무게"·계산식을 거쳐 2026-12-02 "부하") */}
+                        {isAssisted && row.weightKg != null && loadOf(row) != null && (
+                          <span>부하 {trimNumber(loadOf(row) as number)}kg</span>
+                        )}
                       </div>
                     </div>
 
                     {expanded && (
                       <div className={styles.panel}>
                         <div className={styles.fieldRow}>
-                          <span className={styles.fieldLabel}>
-                            {FIELD_LABEL[primaryField]}
-                          </span>
+                          <span className={styles.fieldLabel}>{labelOf(primaryField)}</span>
                           {/* 누르면 휴대폰의 기본 키보드가 뜬다. 중량은 소수점 있는 숫자 키보드 */}
                           <NumberField
                             className={styles.fieldValue}
@@ -1225,7 +1297,7 @@ export function SessionScreen() {
                             onCommit={(value) =>
                               patchValue(openedIndex, rowIndex, primaryField, clampField(row, primaryField, value))
                             }
-                            aria-label={FIELD_LABEL[primaryField]}
+                            aria-label={labelOf(primaryField)}
                           />
                           <span className={styles.fieldUnit}>{FIELD_UNIT[primaryField]}</span>
                           <button
@@ -1426,7 +1498,7 @@ export function SessionScreen() {
 
           <div className={styles.panel}>
             <div className={styles.fieldRow}>
-              <span className={styles.fieldLabel}>{FIELD_LABEL[primaryField]}</span>
+              <span className={styles.fieldLabel}>{labelOf(primaryField)}</span>
               <span className={styles.restValue}>{trimNumber(batchPrimary)}</span>
               <span className={styles.fieldUnit}>{FIELD_UNIT[primaryField]}</span>
               <button
@@ -1627,7 +1699,7 @@ export function SessionScreen() {
                         <span className={`${styles.typeTag} ${styles.routineTag}`}>루틴</span>
                       ) : (
                         <span className={styles.typeTag}>
-                          {card.measureType === 'BODYWEIGHT_REPS'
+                          {card.measureType === 'BODYWEIGHT_REPS' || card.measureType === 'ASSISTED_BODYWEIGHT'
                             ? '체중'
                             : card.measureType === 'TIME'
                               ? '시간'

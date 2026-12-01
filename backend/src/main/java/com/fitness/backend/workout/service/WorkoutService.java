@@ -161,10 +161,11 @@ public class WorkoutService {
         // 같은 키가 거의 동시에 둘 들어오면 위의 조회는 둘 다 "없음"을 본다. UNIQUE 제약이 최종 방어선이고,
         // 충돌한 쪽은 넣지 않고 먼저 저장된 세트를 돌려준다.
         boolean created = setRepository.insertIfAbsent(sessionId, request.exerciseId(), round, setNo,
-                measureType.requiresWeight() ? request.weightKg() : null,
+                measureType.acceptsWeight() ? request.weightKg() : null,
                 measureType.requiresReps() ? toShort(request.reps()) : null,
                 measureType.requiresDuration() ? request.durationSec() : null,
-                request.warmupOrDefault(), toShort(request.targetReps()), OffsetDateTime.now(clock),
+                request.warmupOrDefault(), toShort(request.targetReps()),
+                measureType.usesBodyWeight() ? request.bodyWeightKg() : null, OffsetDateTime.now(clock),
                 request.clientSetId()) == 1;
         WorkoutSet saved = setRepository.findBySessionIdAndClientSetId(sessionId, request.clientSetId())
                 .orElseThrow(() -> new IllegalStateException("방금 저장한 세트가 없다"));
@@ -217,10 +218,10 @@ public class WorkoutService {
             boolean failFits = set.targetReps() != null && measureType.requiresReps() && !set.warmup()
                     && set.reps() != null && set.targetReps() > set.reps();
             added += setRepository.insertIfAbsent(session.getId(), exercise.getId(), round, setNo,
-                    measureType.requiresWeight() ? set.weightKg() : null,
+                    measureType.acceptsWeight() ? set.weightKg() : null,
                     measureType.requiresReps() ? toShort(set.reps()) : null,
                     measureType.requiresDuration() ? set.durationSec() : null,
-                    set.warmup(), failFits ? toShort(set.targetReps()) : null, start.plusSeconds(i), set.clientSetId());
+                    set.warmup(), failFits ? toShort(set.targetReps()) : null, null, start.plusSeconds(i), set.clientSetId());
         }
 
         if (existing.isEmpty() && added > 0 && minutes != null && minutes > 0) {
@@ -424,10 +425,13 @@ public class WorkoutService {
         if (!warmup && target != null && (reps == null || reps >= target)) {
             throw new ApiException(ErrorCode.INVALID_MEASURE_INPUT, "실패 세트는 해낸 횟수가 목표보다 적어야 합니다.");
         }
-        set.modify(measureType.requiresWeight() ? request.weightKg() : null,
+        set.modify(measureType.acceptsWeight() ? request.weightKg() : null,
                 measureType.requiresReps() ? toShort(request.reps()) : null,
                 measureType.requiresDuration() ? request.durationSec() : null,
                 request.isWarmup(), request.targetReps());
+        if (measureType.usesBodyWeight()) {
+            set.changeBodyWeight(request.bodyWeightKg());
+        }
         return SetResponse.of(set, exercise.getNameKo());
     }
 

@@ -125,7 +125,7 @@ name_ko,name_en,body_part,primary_muscle,push_pull,measure_type,equipment,delt_r
 와이드 푸시업,Push-Up Wide,CHEST,chest,PUSH,BODYWEIGHT_REPS,BODYWEIGHT,,푸시업,,
 풀업,Pullups,BACK,lats,PULL,BODYWEIGHT_REPS,PULLUP_BAR,,풀업,,1
 패러럴그립 풀업,V-Bar Pullup,BACK,lats,PULL,BODYWEIGHT_REPS,PULLUP_BAR,,풀업,,
-어시스트 풀업 머신,Assisted Pull-Up Machine,BACK,lats,PULL,BODYWEIGHT_REPS,MACHINE,,풀업,,1
+어시스트 풀업 머신,Assisted Pull-Up Machine,BACK,lats,PULL,ASSISTED_BODYWEIGHT,MACHINE,,풀업,,1
 밴드 어시스트 풀업,Band Assisted Pull-Up,BACK,lats,PULL,BODYWEIGHT_REPS,PULLUP_BAR,,풀업,,
 중량 친업,Weighted Chin-Up,BACK,lats,PULL,WEIGHTED_BODYWEIGHT,PULLUP_BAR,,풀업,,
 스캐풀러 풀업,Scapular Pull-Up,BACK,traps,PULL,BODYWEIGHT_REPS,PULLUP_BAR,,풀업,,
@@ -244,7 +244,7 @@ V바 푸시다운,Triceps Pushdown - V-Bar Attachment,ARMS,triceps,PUSH,WEIGHT_R
 JM 프레스,JM Press,ARMS,triceps,PUSH,WEIGHT_REPS,BARBELL,,클로즈그립 프레스,,
 다이아몬드 푸시업,Push-Ups - Close Triceps Position,ARMS,triceps,PUSH,BODYWEIGHT_REPS,BODYWEIGHT,,클로즈그립 프레스,,
 중량 딥스,Weighted Dips,CHEST,chest,PUSH,WEIGHTED_BODYWEIGHT,PULLUP_BAR,,딥스,,
-어시스트 딥스 머신,Assisted Dip Machine,CHEST,chest,PUSH,BODYWEIGHT_REPS,MACHINE,,딥스,,
+어시스트 딥스 머신,Assisted Dip Machine,CHEST,chest,PUSH,ASSISTED_BODYWEIGHT,MACHINE,,딥스,,
 리버스 리스트컬,Palms-Down Dumbbell Wrist Curl Over A Bench,ARMS,forearms,PULL,WEIGHT_REPS,DUMBBELL,,리스트컬,,
 크런치,Crunches,CORE,abdominals,PULL,BODYWEIGHT_REPS,BODYWEIGHT,,크런치,,1
 리버스 크런치,Reverse Crunch,CORE,abdominals,PULL,BODYWEIGHT_REPS,BODYWEIGHT,,크런치,,

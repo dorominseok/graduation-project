@@ -15,7 +15,8 @@ public record RepRange(int min, int max) {
 
     public static RepRange of(MeasureType measureType) {
         return switch (measureType) {
-            case WEIGHT_REPS, WEIGHTED_BODYWEIGHT -> new RepRange(8, 12);
+            // 어시스트 머신은 보조 무게를 줄여 가는 근력 운동이라 중량 종목과 같다(결정 기록 D-26)
+            case WEIGHT_REPS, WEIGHTED_BODYWEIGHT, ASSISTED_BODYWEIGHT -> new RepRange(8, 12);
             case BODYWEIGHT_REPS -> new RepRange(10, 15);
             case TIME -> new RepRange(30, 60);
         };

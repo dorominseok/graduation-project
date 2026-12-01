@@ -158,6 +158,7 @@ public final class ExerciseMatcher {
         }
         if (sets.stream().allMatch(set -> set.reps() != null)) {
             types.add(MeasureType.BODYWEIGHT_REPS);
+            types.add(MeasureType.ASSISTED_BODYWEIGHT);
         }
         if (sets.stream().allMatch(set -> set.durationSec() != null)) {
             types.add(MeasureType.TIME);

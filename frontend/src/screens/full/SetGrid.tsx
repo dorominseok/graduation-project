@@ -33,13 +33,17 @@ export function SetGrid({ measureType, sets }: { measureType: MeasureType; sets:
 
 /** 세트 한 칸. 종목의 측정 방식이 쓰지 않는 줄은 그리지 않는다 */
 function SetCell({ label, measureType, set }: { label: string; measureType: MeasureType; set: GridSet }) {
-  const weighted = measureType === 'WEIGHT_REPS' || measureType === 'WEIGHTED_BODYWEIGHT'
+  // 어시스트는 보조 무게(−). 적지 않은 세트(다른 앱에서 가져온 횟수만)는 무게 줄이 없다
+  const weighted =
+    measureType === 'WEIGHT_REPS' ||
+    measureType === 'WEIGHTED_BODYWEIGHT' ||
+    (measureType === 'ASSISTED_BODYWEIGHT' && set.weightKg != null)
   return (
     <div className={`${styles.cell} ${set.isWarmup ? styles.warmup : ''} ${set.targetReps != null ? styles.fail : ''}`}>
       <span className={styles.label}>{label}</span>
       {weighted && (
         <span className={styles.value}>
-          {measureType === 'WEIGHTED_BODYWEIGHT' ? '+' : ''}
+          {measureType === 'WEIGHTED_BODYWEIGHT' ? '+' : measureType === 'ASSISTED_BODYWEIGHT' ? '−' : ''}
           {trimNumber(set.weightKg ?? 0)}
           <span className={styles.unit}>kg</span>
         </span>

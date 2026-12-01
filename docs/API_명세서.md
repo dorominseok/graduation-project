@@ -20,6 +20,7 @@
 > 추가: 내 종목(5.9, 2026-11-18, 「내종목_설계서」) — 만들기·고치기·지우기. 5.1·5.2·5.3·5.7 보이는 범위와 `mine`, 1.5 새 오류 코드 2개, 4.7 탈퇴, 6.4·7.1·11.5·11.6. 엔드포인트 58→61개
 > 추가: 기록 가져오기(13장, 2026-11-19, 「기록가져오기_설계서」) — 다른 앱(바디캘린더) 기록 글 미리보기·저장. 1.5 새 오류 코드 `IMPORT_FORMAT_UNKNOWN`, 4.7 탈퇴, 부록 A. 엔드포인트 61→63개
 > 개정: 2026-11-20 사용자 요청 — 기록의 종목 순서를 끌어서 바꾼다(V18 `exercise_order`). 6.5·6.6 정렬, 6.9 `exerciseOrder`, 6.13, 9.2. 엔드포인트 수는 그대로
+> 개정: 2026-12-02 사용자 요청(친구 피드백) — 몸무게(V25, 결정 기록 D-26). 4.5·4.6 `bodyWeightKg`, 5.1 `ASSISTED_BODYWEIGHT`(보조 무게 + 횟수), 5.5·6.4·6.5·6.11 세트의 `bodyWeightKg`. 엔드포인트 수는 그대로
 > 개정: 2026-11-28 사용자 요청 — GTG(회차 0, V24, 결정 기록 D-23). 5.5 `?gtg`, 6.4 `round` 0~20, 6.5 GTG 카드는 맨 뒤·운동 시간 제외·`rounds[]`의 GTG는 시각·시간 `null`, 6.13 `?round=0`, 8.2 GTG 제외(회복·균형·1RM 추이·그날 강도·루틴도), 11장 `doneSets`. 엔드포인트 수는 그대로
 > 개정: 2026-11-28 사용자 요청 — 하루 기록 안의 회차(V23 `round_no`·`card_order`, 결정 기록 D-22). 6.4 `round`, 6.5 `exercises[].round`·`cardOrder`·`rounds`, 6.9 `cardOrder`, 6.13 `?round`, 10장 멤버의 하루 기록, 13장 같은 날 가져오기. 엔드포인트 수는 그대로
 > 개정: 2026-11-20 사용자 요청 — 기록 화면의 "운동 일지 보기"(그룹 멤버의 하루 기록과 같은 모양으로 내 기록). 6.5 `exercises[].exerciseNameEn`
@@ -545,16 +546,18 @@ Authorization: Bearer {accessToken}
     "password": true,
     "google": false
   },
-  "createdAt": "2026-09-01T09:12:00+09:00"
+  "createdAt": "2026-09-01T09:12:00+09:00",
+  "bodyWeightKg": 72.0
 }
 ```
 
+- `bodyWeightKg`는 마지막으로 적은 몸무게다(2026-12-02, V25, 결정 기록 D-26). 맨몸·어시스트 종목 카드의 체중 칸을 채운다. 적은 적이 없으면 `null`.
 - `loginMethods`는 이 계정으로 로그인하는 방법이다(LOG-37). 구글로만 가입하면 `password: false`이고, 화면은 비밀번호 변경을 숨기고 탈퇴 확인을 구글로 받는다(4.7). 이메일로 가입한 뒤 같은 이메일의 구글로 들어오면 둘 다 `true`다.
 - 훈련 목표(`profile.goal`)는 2026-11-06에 지웠다(LOG-46). 응답에 `profile` 객체가 없다.
 
 ### 4.6 PATCH /users/me
 
-부분 수정. 바꿀 수 있는 항목은 `nickname`뿐이고, 보내지 않으면 그대로 둔다.
+부분 수정. 바꿀 수 있는 항목은 `nickname`과 `bodyWeightKg`이고, 보내지 않으면 그대로 둔다.
 
 **요청 (예)**
 
@@ -567,12 +570,13 @@ Authorization: Bearer {accessToken}
 | 필드 | 규칙 |
 |---|---|
 | `nickname` | 1\~50자. 공백만으로는 안 된다(가입과 같다) |
+| `bodyWeightKg` | 20\~300(소수 둘째 자리까지). 기록 화면의 체중 칸이 보낸다(D-26). 지우는 방법은 없다 |
 
 **응답 `200 OK`** — 4.5와 동일한 전체 프로필.
 
 > 훈련 목표(`profile.goal`)는 2026-11-06에 지웠다(LOG-46, `V12`). 루틴이 반복 범위를 측정 유형으로 정하게 되면서(2026-09-20) 쓰는 곳이 없었고, 화면도 `nickname`만 보냈다(LOG-45).
 
-> UC-01-03·계획서의 프로필 항목("키/체중/경력/목표") 가운데 경력은 LOG-11, 키·체중은 LOG-14, 훈련 목표는 LOG-46에서 뺐다. 근거는 2.4-(2) — 어떤 로직도 참조하지 않고, 프로필 컬럼은 나중에 추가해도 비용이 같다.
+> UC-01-03·계획서의 프로필 항목("키/체중/경력/목표") 가운데 경력은 LOG-11, 키·체중은 LOG-14, 훈련 목표는 LOG-46에서 뺐다. 체중은 2026-12-02에 다시 받는다(D-26 — 맨몸·어시스트 종목의 실제 무게, 세트마다 그때 값을 따로 둔다). 근거는 2.4-(2) — 어떤 로직도 참조하지 않고, 프로필 컬럼은 나중에 추가해도 비용이 같다.
 
 > **정정 (2026-09-14, LOG-21)**: 비밀번호 변경은 `PATCH /users/me/password`로 **9월 범위에 추가**한다(4.8). 이메일 변경은 계속 제외한다 — 이메일은 로그인 식별자라 바꾸려면 중복 검사와 기존 세션 처리가 따라붙는데, 지인 10명 검증에서 이메일을 바꿀 이유가 없다.
 
@@ -733,7 +737,7 @@ Authorization: Bearer {accessToken}
 | `bodyPart` | enum | `CHEST` `BACK` `LEGS` `SHOULDERS` `ARMS` `CORE` (저장·검색·차트용 6종) |
 | `primaryMuscle` | string \| null | 주동근 원자값 (`chest`, `lats`, `triceps` …). 판정 부위 산출 근거 (8.1) |
 | `pushPull` | enum | `PUSH` `PULL` `NONE` |
-| `measureType` | enum | `WEIGHT_REPS` `BODYWEIGHT_REPS` `WEIGHTED_BODYWEIGHT` `TIME` |
+| `measureType` | enum | `WEIGHT_REPS` `BODYWEIGHT_REPS` `WEIGHTED_BODYWEIGHT` `ASSISTED_BODYWEIGHT` `TIME` |
 | `equipment` | enum | `BARBELL` `DUMBBELL` `MACHINE` `CABLE` `BODYWEIGHT` `PULLUP_BAR` |
 | `deltRegion` | enum \| null | `FRONT` \| `REAR`. `primaryMuscle = shoulders`인 13종목만 값을 갖고 그 외는 `null` (`V3`, 8.1). 어깨 앞·뒤 판정 분리의 근거 컬럼 |
 | `mine` | boolean | 내가 만든 종목인가(5.9). 남의 내 종목은 내려가지 않으므로 `true`면 언제나 요청한 사람의 것 |
@@ -745,6 +749,7 @@ Authorization: Bearer {accessToken}
 | `WEIGHT_REPS` | `weightKg`, `reps` | 벤치프레스, 스쿼트 | 대상 |
 | `BODYWEIGHT_REPS` | `reps` | 푸시업, 크런치 | 제외 |
 | `WEIGHTED_BODYWEIGHT` | `weightKg`(추가 중량), `reps` | 중량 딥스 | 제외 |
+| `ASSISTED_BODYWEIGHT` | `reps` (`weightKg`는 보조 무게, 선택) | 어시스트 풀업·딥스 머신 | 제외 |
 | `TIME` | `durationSec` | 플랭크 | 제외 |
 
 ### 5.2 GET /exercises
@@ -1125,6 +1130,7 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
 | `durationSec` | `TIME` 종목만 필수. 1 이상 |
 | `isWarmup` | 기본 `false`. `true`면 볼륨 집계 제외(8.2), 강도(%)에는 표시(7.2) |
 | `targetReps` | 선택. **실패 세트의 목표 횟수**(2026-11-28, V21) — `reps`는 해낸 횟수다(10회 목표에 9회 → `reps 9`, `targetReps 10`). 횟수로 재는 종목만(`TIME`이면 `400`), 워밍업이 아니고(`400`), `reps`보다 커야 한다(`400 INVALID_MEASURE_INPUT`). 2 이상. 분석은 해낸 횟수의 본세트로 센다(볼륨·세트 수·1RM). 응답의 세트 객체에는 늘 실린다 — 메인·워밍업은 `null` |
+| `bodyWeightKg` | 선택, 20\~300. 그 세트를 할 때의 몸무게(2026-12-02, V25, D-26). **맨몸·중량 맨몸·어시스트 종목만 담고** 다른 종목에 오면 버린다. 실제로 든 무게는 몸무게(맨몸), 몸무게 + `weightKg`(중량 맨몸), 몸무게 − `weightKg`(어시스트)다. 응답의 세트 객체(6.5 `exercises[].sets[]`, 5.5 포함)에도 실린다 — 그룹 멤버의 하루 기록(10장)에는 싣지 않는다 |
 | `round` | 선택, 0~20(벗어나면 `400`). **`0`은 그날의 GTG**(V24, D-23) — 운동 시간·분석에 넣지 않는다(6.5, 8.2). **하루 기록 안의 회차**(2026-11-28, V23, 결정 기록 D-22) — 오전·오후처럼 같은 날 다시 운동하면 화면이 2회차로 보낸다. 생략하면 1회차. 같은 종목도 회차가 다르면 카드가 따로다(6.5). 응답의 세트 객체에도 실린다 |
 | ~~`setNo`~~ | **요청에서 받지 않는다**(LOG-26). 서버가 `해당 세션 내 같은 (exerciseId, round) 세트 수 + 1`로 부여한다. 클라이언트가 정하게 두면 같은 번호를 두 번 보내 1세트가 두 줄이 되고, 화면이 세트를 셀 근거가 없어진다 |
 
@@ -1337,6 +1343,7 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
 ```
 
 - `measureType` 검증은 6.4와 동일.
+- `bodyWeightKg`(2026-12-02, D-26): 맨몸·중량 맨몸·어시스트 종목만 고친다. 기록 화면은 카드의 체중 칸을 고치면 그 카드의 체크한 세트를 하나씩 이것으로 맞춘다.
 - `targetReps`(실패 세트의 목표, 2026-11-28): 숫자면 실패 세트로, **`0`이면 실패를 지운다**(메인 세트로). 보내지 않으면 그대로. `isWarmup: true`가 되면 서버가 목표를 저절로 지운다(워밍업과 실패를 같이 주면 `400`). 고친 뒤 해낸 횟수(`reps`)가 목표 이상이면 `400 INVALID_MEASURE_INPUT` — 바꾸기 전 값은 그대로 남는다.
 
 **응답 `200 OK`** — 6.4의 세트 객체.
@@ -2460,7 +2467,7 @@ LLM 설정은 `app.llm.*`(`enabled`, `model`, `timeout-ms`, `temperature`, `max-
 |---|---|
 | `exercise.bodyPart` | `CHEST`, `BACK`, `LEGS`, `SHOULDERS`, `ARMS`, `CORE`, `NECK`(V19) |
 | `exercise.pushPull` | `PUSH`, `PULL`, `NONE` |
-| `exercise.measureType` | `WEIGHT_REPS`, `BODYWEIGHT_REPS`, `WEIGHTED_BODYWEIGHT`, `TIME` |
+| `exercise.measureType` | `WEIGHT_REPS`, `BODYWEIGHT_REPS`, `WEIGHTED_BODYWEIGHT`, `ASSISTED_BODYWEIGHT`, `TIME` |
 | `exercise.equipment` | `BARBELL`, `DUMBBELL`, `MACHINE`, `CABLE`, `BODYWEIGHT`, `PULLUP_BAR` |
 | `exercise.deltRegion` | `FRONT`, `REAR`, `null` (`primaryMuscle = shoulders`인 종목만 값) |
 | 판정 부위 상위 (`tier.key`) | `CHEST`, `BACK`, `SHOULDERS`, `ARMS`, `LEGS`, `CORE` |

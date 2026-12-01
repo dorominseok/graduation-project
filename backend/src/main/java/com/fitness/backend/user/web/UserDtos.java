@@ -2,9 +2,13 @@ package com.fitness.backend.user.web;
 
 import com.fitness.backend.common.validation.MaxUtf8Bytes;
 import com.fitness.backend.user.domain.User;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
 /** 프로필 API의 요청·응답. */
@@ -13,14 +17,14 @@ public final class UserDtos {
     private UserDtos() {
     }
 
-    /** 프로필 응답. 계정 정보와 로그인 방법만 준다. */
+    /** 프로필 응답. 계정 정보와 로그인 방법, 마지막으로 적은 몸무게(없으면 null, 결정 기록 D-26) */
     public record MeResponse(Long userId, String email, String nickname,
-                             LoginMethods loginMethods, OffsetDateTime createdAt) {
+                             LoginMethods loginMethods, OffsetDateTime createdAt, BigDecimal bodyWeightKg) {
 
         public static MeResponse from(User user) {
             return new MeResponse(user.getId(), user.getEmail(), user.getNickname(),
                     new LoginMethods(user.hasPassword(), user.getGoogleId() != null),
-                    user.getCreatedAt());
+                    user.getCreatedAt(), user.getBodyWeightKg());
         }
     }
 
@@ -31,10 +35,16 @@ public final class UserDtos {
     public record LoginMethods(boolean password, boolean google) {
     }
 
-    /** 부분 수정. 바꿀 수 있는 항목은 닉네임뿐이고, 보내지 않으면 그대로 둔다. 보낸다면 가입처럼 공백만은 안 된다. */
+    /**
+     * 부분 수정. 닉네임과 몸무게를 바꾼다. 보내지 않으면 그대로 둔다. 닉네임은 가입처럼 공백만은 안 되고, 몸무게는 20~300kg
+     * (기록 화면 맨몸 종목 카드의 체중 칸이 보낸다, 결정 기록 D-26).
+     */
     public record UpdateMeRequest(
             @Pattern(regexp = "(?s).*\\S.*", message = "공백만으로는 지을 수 없습니다.")
-            @Size(min = 1, max = 50, message = "1자 이상 50자 이하여야 합니다.") String nickname) {
+            @Size(min = 1, max = 50, message = "1자 이상 50자 이하여야 합니다.") String nickname,
+            @DecimalMin(value = "20", message = "20 이상이어야 합니다.")
+            @DecimalMax(value = "300", message = "300 이하여야 합니다.")
+            @Digits(integer = 3, fraction = 2, message = "소수점 두 자리까지 입력할 수 있습니다.") BigDecimal bodyWeightKg) {
     }
 
     /**
