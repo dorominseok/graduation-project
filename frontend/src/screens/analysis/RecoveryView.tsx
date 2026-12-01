@@ -106,8 +106,8 @@ function Swatch({ state }: { state: RecoveryState }) {
  * <p>마지막으로 운동한 시각에 피로 100%, 회복 시간(48시간) 동안 고르게 줄어 0%가 된다. 서버가 운동 시각을 주고 화면이 지금 시각으로
  * 계산해, 열어 둔 동안에도 1분마다 줄어든다. 오늘 루틴에서 빠지는지는 서버가 루틴과 같은 함수로 정한다.
  *
- * <p>그림의 팔 부위는 손가락보다 작다. 그래서 피로가 남은 부위는 그림 아래에 이름으로도 두고, 이름을 눌러도 같은 부위가 골라진다.
- * 그림의 색을 글로 옮긴 것이기도 하다.
+ * <p>그림의 팔 부위는 손가락보다 작다. 그래서 피로도가 남은 부위는 그림 아래 카드에 한 줄씩(이름 · 막대 · %) 두고, 줄을 눌러도
+ * 같은 부위가 골라진다. 그림의 색을 글로 옮긴 것이기도 하다.
  */
 export function RecoveryView() {
   const navigate = useNavigate()
@@ -282,25 +282,29 @@ export function RecoveryView() {
       </section>
 
       {/* 그림의 색을 글로도 적는다. 이름을 누르면 그림에서 누른 것과 같다 */}
-      <section className={styles.names} aria-label="피로가 남은 부위">
+      {/* 피로도가 남은 부위 — 많이 남은 순. 그림의 색을 글로도 옮긴 것이고, 줄을 누르면 그림에서 누른 것과 같다.
+          위 카드의 막대와 같은 모양·색이라 유리 화면에 어울린다(사용자 선택, 칩과 네모 색 견본 대신) */}
+      <section className={styles.tiredCard} aria-label="피로가 남은 부위">
+        <div className={styles.tiredTitle}>피로도</div>
         {tired.length > 0 ? (
-          <div className={styles.nameRow}>
-            <span className={styles.nameRowLabel}>피로도</span>
-            <span className={styles.nameList}>
-              {tired.map((m) => (
+          <ul className={styles.tiredList}>
+            {tired.map((m) => (
+              <li key={m.key}>
                 <button
-                  key={m.key}
                   type="button"
-                  className={`${styles.name} ${m.key === selectedKey ? styles.nameOn : ''}`}
+                  className={`${styles.tiredRow} ${m.key === selectedKey ? styles.tiredRowOn : ''}`}
                   aria-pressed={m.key === selectedKey}
                   onClick={() => setPicked(m.key)}
                 >
-                  <Swatch state={m.state} />
-                  {m.label} {m.live}%
+                  <span className={styles.tiredName}>{m.label}</span>
+                  <span className={styles.tiredBar} aria-hidden="true">
+                    <span className={`${styles.barFill} ${SWATCH_CLASS[m.state]}`} style={{ width: `${m.live}%` }} />
+                  </span>
+                  <span className={styles.tiredPct}>{m.live}%</span>
                 </button>
-              ))}
-            </span>
-          </div>
+              </li>
+            ))}
+          </ul>
         ) : (
           <div className={styles.namesNone}>피로가 남은 부위가 없어요</div>
         )}

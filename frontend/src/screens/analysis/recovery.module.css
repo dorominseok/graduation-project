@@ -145,58 +145,76 @@
   }
 }
 
-/* ── 색이 칠해진 부위 이름 */
+/* ── 피로도가 남은 부위 — 카드 안에 한 줄씩, 위 카드의 피로도 막대와 같은 막대로(결정 기록 D-27) */
 
-.names {
+.tiredCard {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: 2px;
+  padding: var(--space-12) var(--space-8) var(--space-8);
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-xl);
 }
 
-.nameRow {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-10);
-}
-
-/* 두 줄의 이름이 같은 자리에서 시작하게 폭을 잡아 둔다 */
-.nameRowLabel {
-  flex-shrink: 0;
-  width: 56px;
-  line-height: 34px;
+.tiredTitle {
+  padding: 0 var(--space-8) var(--space-4);
   font-size: var(--font-xs);
   font-weight: var(--weight-bold);
   color: var(--text-secondary);
 }
 
-.nameList {
+.tiredList {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-6);
-  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
-.name {
-  display: flex;
+/* 줄 전체가 단추다 — 그림의 팔 부위는 손가락보다 작아서 여기를 눌러도 같은 부위가 골라진다 */
+.tiredRow {
+  display: grid;
+  grid-template-columns: 76px 1fr 44px;
   align-items: center;
-  gap: var(--space-6);
-  height: 34px;
-  padding: 0 var(--space-12);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--card-border);
-  background: var(--card-bg);
+  gap: var(--space-10);
+  width: 100%;
+  padding: var(--space-8);
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: left;
+  font-size: var(--font-sm);
   color: var(--text-primary);
-  font-size: var(--font-xs);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
 }
 
-.nameOn {
-  border-color: var(--text-primary);
+.tiredRowOn {
+  background: var(--chip-bg);
+}
+
+.tiredName {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-medium);
+}
+
+.tiredBar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--chip-bg);
+  overflow: hidden;
+}
+
+.tiredPct {
+  text-align: right;
   font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
 }
 
 .namesNone {
+  padding: var(--space-4) var(--space-8);
   font-size: var(--font-sm);
   color: var(--text-secondary);
 }
@@ -307,11 +325,13 @@
   composes: g-card from global;
 }
 
-.name {
-  composes: g-thin from global;
+.tiredCard {
+  composes: g-card from global;
 }
 
-:global(:root[data-theme='glass']) .nameOn {
-  border-color: var(--text-secondary);
-  background: rgb(255 255 255 / 0.86);
+/* 고른 줄은 유리 위에 한 겹 더 떠오른다 */
+:global(:root[data-theme='glass']) .tiredRowOn {
+  background: rgb(255 255 255 / 0.7);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.9), 0 1px 4px oklch(30% 0.04 260 / 0.08);
 }
+
