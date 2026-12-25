@@ -202,4 +202,50 @@ class BodyCalendarParserTest {
                 .containsExactly(tuple(D1, null, 0), tuple(D1, ParsedLog.Repeat.SAME, 0),
                         tuple(D1, ParsedLog.Repeat.OTHER, 0), tuple(D2, null, 0));
     }
+
+    @Test
+    @DisplayName("일지 제목을 인용한 메모에서는 나누지 않는다 — 뒤에 말이 이어지거나, 앞이 세트의 끝이 아니거나, 줄 처음이거나")
+    void quotedTitles() {
+        for (String memo : List.of("메모: %s 바디캘린더 2번째 운동 일지 참고", "메모: %s 바디캘린더 2번째 운동 일지",
+                "메모:%s 바디캘린더 2번째 운동 일지", "어제(%s 바디캘린더 운동 일지)보다 힘듦", "%s 바디캘린더 2번째 운동 일지 참고",
+                "%s 바디캘린더에서 봄", "3세트 40kg 10회 메모 %s 바디캘린더 2번째 운동 일지",
+                "3세트 40kg 10회 %s 바디캘린더 2번째 운동 일지보다 가벼움", "%s 다시")) {
+            String text = BodyCalendarSamples.one(D2, "벤치 프레스: 바벨", "1세트 40kg 10회", "2세트 40kg 10회",
+                    memo.formatted(D1)) + "\n덤벨 컬\n1세트 10kg 12회\n";
+            assertThat(BodyCalendarParser.parse(text).days()).as(memo).singleElement().satisfies(day -> {
+                assertThat(day.date()).isEqualTo(D2);
+                assertThat(day.exercises()).extracting(ParsedExercise::source).containsExactly("벤치 프레스: 바벨", "덤벨 컬");
+                assertThat(day.exercises().get(0).sets()).hasSize(2);
+            });
+        }
+        // 요약 줄 앞의 메모
+        String text = D2 + " 바디캘린더 3번째 운동 일지\n메모: " + D1 + " 바디캘린더 2번째 운동 일지\n자유 운동 40분\n\n덤벨 컬\n1세트 10kg 12회";
+        assertThat(BodyCalendarParser.parse(text).days()).extracting(ParsedDay::date).containsExactly(D2);
+    }
+
+    @Test
+    @DisplayName("줄바꿈 없이 붙은 일지는 앞 일지가 무엇으로 끝나든 나눈다")
+    void gluedAfterAnyEnding() {
+        String next = D2 + " 바디캘린더 473번째 운동 일지\n\n이두1\n\n자유 운동 20분 1세트 120kg\n\n덤벨 컬\n1세트 10kg 12회\n";
+        for (String end : List.of("2세트 40kg 10회", "2세트 40kg 8/10회", "실패 35kg 0/10회", "드랍 40kg 10회", "2세트 30회",
+                "2세트 02:00", "2세트 1:02:00", "2세트 90lb 10회", "런닝: 트레드밀\n1구간 9.0km/h 04:30 1", "푸시다운", "푸시다운\n힘들었음")) {
+            for (String gap : List.of("", " ")) {
+                if (gap.isEmpty() || end.endsWith("회") || end.endsWith("0") || end.endsWith("1")) {
+                    List<ParsedDay> days = BodyCalendarParser.parse(
+                            BodyCalendarSamples.one(D1, "벤치 프레스: 바벨", "1세트 40kg 10회", end).strip() + gap + next).days();
+                    assertThat(days).as(end + gap).extracting(ParsedDay::date, ParsedDay::sourceWorkoutId, ParsedDay::minutes)
+                            .containsExactly(tuple(D1, "1", null), tuple(D2, "473", 20));
+                    assertThat(days.get(1).exercises()).extracting(ParsedExercise::source).containsExactly("덤벨 컬");
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("날짜 줄 뒤에 다른 말이 붙은 글도 바로 아래 요약 줄이 있으면 일지로 읽는다")
+    void titleWithTail() {
+        String text = D1 + " 바디캘린더 3번째 운동 일지 (공유)\n\n이두1\n\n자유 운동 20분\n\n덤벨 컬\n1세트 10kg 12회";
+        assertThat(BodyCalendarParser.parse(text).days()).extracting(ParsedDay::date, ParsedDay::sourceWorkoutId)
+                .containsExactly(tuple(D1, "3"));
+    }
 }

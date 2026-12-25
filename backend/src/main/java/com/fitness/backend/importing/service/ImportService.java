@@ -187,6 +187,8 @@ public class ImportService {
                     case DIFFERENT -> "전에 가져온 기록과 내용이 달라요";
                     case PARTIAL -> "전에 가져온 기록과 일부만 같아요";
                     case IDENTICAL -> "이날 똑같은 기록이 이미 있어요";
+                    case TIME -> "전에 가져온 기록과 운동 시간이 달라요";
+                    case UNCLEAR -> "똑같은 기록이 이미 있는데 어느 것인지 알 수 없어요";
                 }))
                 .toList());
     }
@@ -219,25 +221,15 @@ public class ImportService {
      * 같은 날짜가 두 번 나오면 한 날로 합쳐 "몇 번째"를 이어 셌으므로, 이어 센 것과 일지마다 따로 센 것 둘이다. 번호 없는
      * 일지는 D-31까지 그렇게 합쳤으므로 이어 센 것도 후보다.
      *
-     * <p>번호 없는 똑같은 일지를 여럿 추가하면 "새 회차로 추가" 번호에 몇 번째인지도 넣는다 — 같은 글을 다시 보내면 저마다 제
-     * 회차를 찾는다. 건너뛰는 것은 세지 않고, 추가하는 일지의 회차를 자기 것으로 찾지 않게 따로 표시한다.
+     * <p>번호 없는 똑같은 일지를 여럿 추가하면 "새 회차로 추가" 번호에 몇 번째인지도 넣는다. 운동 시간은 넣지 않는다 — 시간만 다른
+     * 일지를 가리는 것은 짝지을 때 한다(D-31).
      */
     private static List<ImportedJournal> journalsOf(Long userId, List<ImportDay> sameDate) {
         Map<String, Integer> seenOnDate = new HashMap<>();
-        Map<String, Integer> sameContent = new HashMap<>();
-        boolean repeated = sameDate.stream().filter(day -> numberOf(day) == null).count() > 1;
         List<ImportedJournal> journals = new ArrayList<>();
         for (ImportDay day : sameDate) {
             String number = numberOf(day);
             String content = uuidV5(contentOf(day)).toString();
-            if (repeated && number == null) {
-                if (day.onConflict() == ImportChoice.SKIP) {
-                    content += "\nskip";
-                } else {
-                    int before = sameContent.merge(content, 1, Integer::sum) - 1;
-                    content += before == 0 ? "" : "\n" + before;
-                }
-            }
             Map<String, Integer> seen = new HashMap<>();
             List<ImportedSet> sets = new ArrayList<>();
             for (ImportExercise exercise : day.exercises()) {
@@ -249,8 +241,9 @@ public class ImportService {
                     String old = setKey(userId, day.date(), key, nth, i);
                     String own = number == null ? old : old + "\nlog:" + number;
                     UUID merged = uuidV5(setKey(userId, day.date(), key, nthOnDate, i));
-                    List<UUID> legacy = number == null ? List.of(merged) : List.of(merged, uuidV5(old));
-                    sets.add(new ImportedSet(new ImportedSetIds(uuidV5(own), uuidV5(own + "\nadd:" + content), legacy),
+                    sets.add(new ImportedSet(new ImportedSetIds(uuidV5(own),
+                            copy -> uuidV5(own + "\nadd:" + content + (copy == 0 ? "" : "\n" + copy)),
+                            List.of(merged, uuidV5(old))),
                             exercise.exerciseId(), set.weightKg(), set.reps(), set.durationSec(), set.kind().warmup(),
                             set.kind() == SetKind.FAIL ? set.targetReps() : null));
                 }

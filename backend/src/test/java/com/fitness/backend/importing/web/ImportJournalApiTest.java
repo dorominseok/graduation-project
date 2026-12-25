@@ -868,7 +868,231 @@ class ImportJournalApiTest {
         assertThat(rawRows()).isEqualTo(before);
     }
 
+    // ── 세트가 똑같은 일지들은 운동 시간으로 가린다
+
+    @Test
+    @DisplayName("번호도 세트도 같고 시간만 다른 일지 — 시간이 같은 회차부터 짝짓는다. 어느 순서로 몇 번을 넣어도 40분·25분")
+    void unnumberedJournalsKeepTheirTimes() throws Exception {
+        String a = unnumbered(timed(1, 40, A));
+        String b = unnumbered(timed(2, 25, A));
+        save(a).andExpect(counts(0, 2, 0));
+        for (String text : List.of(b + a, b + a, a + b, b + a)) {
+            sendAll(text).andExpect(status().isCreated());
+            assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+            assertThat(rows()).hasSize(4);
+        }
+        for (String text : List.of(a, b, unnumbered(journal(1, A)))) {
+            save(text).andExpect(counts(0, 0, 2));
+            assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+        }
+    }
+
+    @Test
+    @DisplayName("시간만 다른 일지 셋을 어떤 순서로 다시 넣어도 회차와 시간이 그대로다")
+    void threeUnnumberedTimesInAnyOrder() throws Exception {
+        String a = unnumbered(timed(1, 40, A));
+        String b = unnumbered(timed(2, 25, A));
+        String c = unnumbered(timed(3, 30, A));
+        for (String text : List.of(a + b + c, c + b + a, b + c + a, b + a + c, c + a + b, a + c + b)) {
+            sendAll(text).andExpect(status().isCreated());
+            assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500", "3:-:1800");
+            assertThat(rows()).hasSize(6);
+        }
+    }
+
+    @Test
+    @DisplayName("시간을 모르던 회차는 다른 회차가 모두 짝지어져 하나만 남았을 때 채운다")
+    void missingTimeIsFilledWhenOnlyOneIsLeft() throws Exception {
+        String blank = unnumbered(journal(1, A));
+        String a = unnumbered(timed(1, 40, A));
+        String b = unnumbered(timed(2, 25, A));
+        sendAll(blank + b).andExpect(status().isCreated());
+        assertThat(roundTimes()).containsExactly("1:-:-", "2:-:1500");
+        for (String text : List.of(b + blank, blank + b, b)) {
+            sendAll(text).andExpect(status().isCreated());
+            assertThat(roundTimes()).containsExactly("1:-:-", "2:-:1500");
+        }
+        for (String text : List.of(b + a, a + b, b + a, b + blank, blank + b)) {
+            sendAll(text).andExpect(status().isCreated());
+            assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+            assertThat(rows()).hasSize(4);
+        }
+    }
+
+    @Test
+    @DisplayName("어느 회차의 시간인지 알 수 없으면 채우지 않고 묻는다")
+    void unclearTimeIsAsked() throws Exception {
+        String blank = unnumbered(journal(1, A));
+        String a = unnumbered(timed(1, 40, A));
+        String b = unnumbered(timed(2, 25, A));
+        String unclear = "똑같은 기록이 이미 있는데 어느 것인지 알 수 없어요";
+
+        // 시간을 모르는 회차가 둘
+        sendAll(blank + blank).andExpect(status().isCreated());
+        List<Map<String, Object>> before = rawRows();
+        for (String text : List.of(a + b, b + a, a)) {
+            sendAll(text).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.errors[0].field").value("days[0]"))
+                    .andExpect(jsonPath("$.errors[0].reason").value(unclear));
+        }
+        ObjectNode request = requestOf(preview(a + b));
+        choose(request, 0, "SKIP");
+        choose(request, 1, "ADD");
+        send(request).andExpect(status().isCreated());
+        assertThat(roundTimes()).containsExactly("1:-:-", "2:-:-");
+        assertThat(rawRows()).isEqualTo(before);
+
+        // 시간을 모르는 회차 하나에 일지가 둘 — 첫 일지가 그 회차라고 하면 둘째만 새 회차로
+        jdbc.update("delete from workout_sessions where user_id = ?", userId);
+        save(blank).andExpect(counts(0, 2, 0));
+        send(allAdded(a + b)).andExpect(status().isConflict());
+        for (int i = 0; i < 2; i++) {
+            send(request).andExpect(status().isCreated());
+            assertThat(roundTimes()).containsExactly("1:-:-", "2:-:1500");
+        }
+
+        // 첫 일지가 새 회차라고 하면 남은 회차는 둘째 일지의 것이다
+        jdbc.update("delete from workout_sessions where user_id = ?", userId);
+        save(blank).andExpect(counts(0, 2, 0));
+        choose(request, 0, "ADD");
+        for (int i = 0; i < 2; i++) {
+            send(request).andExpect(status().isCreated());
+            assertThat(roundTimes()).containsExactly("1:-:1500", "2:-:2400");
+        }
+    }
+
+    @Test
+    @DisplayName("시간을 모르는 회차가 둘이면 시간 없는 일지가 하나를 차지해도 남은 회차의 시간을 짐작하지 않는다")
+    void twoMissingTimesAreNotGuessed() throws Exception {
+        String blank = unnumbered(journal(1, A));
+        String a = unnumbered(timed(1, 40, A));
+        String b = unnumbered(timed(2, 25, A));
+        sendAll(blank + blank).andExpect(status().isCreated());
+        sendAll(b + blank).andExpect(status().isConflict());
+        for (int i = 0; i < 2; i++) {
+            sendAll(blank + b).andExpect(status().isCreated());
+            assertThat(roundTimes()).containsExactly("1:-:-", "2:-:-");
+        }
+        for (int i = 0; i < 2; i++) {
+            sendAll(blank + a + b).andExpect(status().isCreated());
+            assertThat(roundTimes()).containsExactly("1:-:-", "2:-:-", "3:-:1500");
+            assertThat(rows()).hasSize(6);
+        }
+    }
+
+    @Test
+    @DisplayName("같은 요청을 다시 보내도 결과가 같다 — 새 회차로 넣고 남은 일지가 여럿이어도 글에 있는 시간이 하나씩 놓인다")
+    void sameRequestTwiceGivesTheSameResult() throws Exception {
+        String a = unnumbered(timed(1, 40, A));
+        String b = unnumbered(timed(2, 25, A));
+        String c = unnumbered(timed(3, 30, A));
+        save(unnumbered(journal(1, A))).andExpect(counts(0, 2, 0));
+        ObjectNode request = allAdded(a + b + c);
+        send(request).andExpect(status().isConflict());
+        choose(request, 0, "ADD");
+        for (int i = 0; i < 2; i++) {
+            send(request).andExpect(status().isCreated());
+            assertThat(roundTimes()).containsExactly("1:-:1500", "2:-:2400", "3:-:1800");
+            assertThat(rows()).hasSize(6);
+        }
+        sendAll(c + b + a).andExpect(status().isCreated());
+        assertThat(roundTimes()).containsExactly("1:-:1500", "2:-:2400", "3:-:1800");
+    }
+
+    @Test
+    @DisplayName("번호 없이 세트가 같아도 시간이 다르면 같은 일지로 단정하지 않고 묻는다")
+    void otherTimeIsAsked() throws Exception {
+        String a = unnumbered(timed(1, 40, A));
+        String b = unnumbered(timed(2, 25, A));
+        save(a).andExpect(counts(0, 2, 0));
+        save(b).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errors[0].reason").value("전에 가져온 기록과 운동 시간이 달라요"));
+        ObjectNode request = requestOf(preview(b));
+        choose(request, 0, "SKIP");
+        send(request).andExpect(status().isCreated());
+        assertThat(roundTimes()).containsExactly("1:-:2400");
+
+        choose(request, 0, "ADD");
+        for (int i = 0; i < 2; i++) {
+            send(request).andExpect(counts(0, i == 0 ? 2 : 0, i == 0 ? 0 : 2));
+            assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+        }
+        save(b).andExpect(counts(0, 0, 2));
+    }
+
+    @Test
+    @DisplayName("번호를 쓰기 전에 가져온 기록도 시간으로 가린다 — 세트가 같은 두 일지를 어느 순서로 넣어도")
+    void legacyRecordIsFoundByTime() throws Exception {
+        String a = timed(1, 40, A);
+        String b = timed(2, 25, A);
+        for (String text : List.of(a + b, b + a)) {
+            jdbc.update("delete from workout_sessions where user_id = ?", userId);
+            saveWithoutNumbers(a);
+            save(b).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.errors[0].reason").value("전에 가져온 기록과 운동 시간이 달라요"));
+            for (int i = 0; i < 2; i++) {
+                save(text).andExpect(status().isCreated());
+                assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+                assertThat(rows()).hasSize(4);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("시간으로 짝지어도 앱에서 지운 세트를 되살리거나, 직접 기록한 회차·고친 시간을 바꾸지 않는다")
+    void matchingByTimeChangesNothingElse() throws Exception {
+        String a = unnumbered(timed(1, 40, A));
+        String b = unnumbered(timed(2, 25, A));
+        sendAll(a + b).andExpect(status().isCreated());
+        long sessionId = count("select id from workout_sessions where user_id = ?");
+        addManual(sessionId, 3);
+        addManual(sessionId, 3);
+        recordedFrom(3, "19:00");
+        overrideDuration(3000);
+        jdbc.update("delete from workout_sets where round_no = 2 and set_no = 1 and session_id = ?", sessionId);
+        List<Map<String, Object>> before = rawRows();
+        for (String text : List.of(b + a, a + b)) {
+            sendAll(text).andExpect(status().isCreated());
+            assertThat(rawRows()).isEqualTo(before);
+            assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500", "3:19:00:690");
+            assertThat(dayTime()).isEqualTo("-:3000");
+        }
+
+        // API로 50분이라고 고친 것을 V26이 옮긴 꼴
+        jdbc.update("delete from workout_sessions where user_id = ?", userId);
+        save(a).andExpect(counts(0, 2, 0));
+        setMinutes("{1:50}");
+        save(a).andExpect(status().isConflict());
+        assertThat(roundTimes()).containsExactly("1:-:3000");
+    }
+
+    @Test
+    @DisplayName("메모에 인용한 일지 제목은 새 일지가 아니다 — 그 뒤의 운동도 제 날짜에 남는다")
+    void quotedTitleIsNotAJournal() throws Exception {
+        for (String memo : List.of("메모: %s 바디캘린더 2번째 운동 일지 참고", "메모: %s 바디캘린더 2번째 운동 일지")) {
+            jdbc.update("delete from workout_sessions where user_id = ?", userId);
+            String text = journal(1, A) + "\n" + memo.formatted(day.minusDays(1)) + "\n\n푸시다운\n1세트 20kg 12회\n";
+            save(text).andExpect(status().isCreated()).andExpect(jsonPath("$.days.length()").value(1));
+            assertThat(jdbc.queryForList("select performed_on::text from workout_sessions where user_id = ?", String.class,
+                    userId)).containsExactly(day.toString());
+            assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "1:1:20x12");
+        }
+    }
+
     // ── 도우미
+
+    /** 번호 없는 일지가 또 나오면 모두 "새 회차로 추가"를 고른 요청 */
+    private ObjectNode allAdded(String text) throws Exception {
+        ObjectNode request = requestOf(preview(text));
+        for (int i = 1; i < request.get("days").size(); i++) {
+            choose(request, i, "ADD");
+        }
+        return request;
+    }
+
+    private ResultActions sendAll(String text) throws Exception {
+        return send(allAdded(text));
+    }
 
     private static String unnumbered(String journal) {
         return journal.replaceFirst(" \\d+번째", "");

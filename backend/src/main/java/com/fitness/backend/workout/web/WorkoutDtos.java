@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.IntFunction;
 
 /** 운동 기록 API의 요청·응답. */
 public final class WorkoutDtos {
@@ -239,8 +240,9 @@ public final class WorkoutDtos {
             return ids.own();
         }
 
-        public UUID addedId() {
-            return ids.added();
+        /** 저장할 {@code clientSetId}. {@code addedCopy}가 null이면 제 번호, 아니면 "새 회차로 추가" 번호의 그 번째 */
+        public UUID idToSave(Integer addedCopy) {
+            return addedCopy == null ? ids.own() : ids.added().apply(addedCopy);
         }
 
         // 그 기록 방식의 종목에 저장되는 값. 저장할 때와 이미 있는 세트와 견줄 때 같은 규칙을 쓴다
@@ -267,12 +269,13 @@ public final class WorkoutDtos {
     /**
      * 가져온 세트의 고정 번호들(「기록가져오기_설계서」 결정 7). 같은 글이면 늘 같은 값이 나온다.
      *
-     * @param own    이 세트의 {@code clientSetId}. 일지 번호가 있으면 그 번호까지 넣어 만든다
-     * @param added  겹치는 일지를 사용자가 "새 회차로 추가"했는데 {@code own}이 이미 쓰였을 때의 {@code clientSetId}
-     * @param legacy 같은 날 일지를 하나로 합쳐 넣던 때(번호 있는 일지는 2026-12 이전)의 {@code clientSetId} 후보. 찾기만 하고
-     *               저장에는 쓰지 않는다
+     * @param own        이 세트의 {@code clientSetId}. 일지 번호가 있으면 그 번호까지 넣어 만든다
+     * @param added      겹치는 일지를 사용자가 "새 회차로 추가"했는데 {@code own}이 이미 쓰였을 때의 {@code clientSetId}. 번호 없는
+     *                   똑같은 일지는 여럿 추가할 수 있어 몇 번째(0부터)인지를 받는다
+     * @param unnumbered 일지 번호 없이 만든 {@code clientSetId} 후보. 번호 있는 일지는 2026-12 이전에 이렇게 저장했다. 세트가 같은
+     *                   다른 일지에서도 같은 값이 나온다
      */
-    public record ImportedSetIds(UUID own, UUID added, List<UUID> legacy) {
+    public record ImportedSetIds(UUID own, IntFunction<UUID> added, List<UUID> unnumbered) {
     }
 
     /**
@@ -287,6 +290,11 @@ public final class WorkoutDtos {
         public boolean skipped() {
             return choice == ImportChoice.SKIP;
         }
+
+        /** 운동 시간이 적혀 있는지 */
+        public boolean timed() {
+            return minutes != null && minutes > 0;
+        }
     }
 
     /** 전에 가져온 기록과 겹치는 일지를 어떻게 할지 — 새 회차로 넣기, 이번에는 건너뛰기 */
@@ -296,10 +304,10 @@ public final class WorkoutDtos {
 
     /**
      * 사용자에게 물어야 하는 까닭 — 전에 가져온 기록과 값이 다름, 번호 없이 가져온 기록의 일부와만 같음(D-30), 번호만 다르고
-     * 똑같은 기록이 있음
+     * 똑같은 기록이 있음, 번호 없이 가져온 기록과 세트는 같은데 운동 시간이 다름·어느 회차의 것인지 알 수 없음(D-31)
      */
     public enum ImportConflict {
-        DIFFERENT, PARTIAL, IDENTICAL
+        DIFFERENT, PARTIAL, IDENTICAL, TIME, UNCLEAR
     }
 
     /**

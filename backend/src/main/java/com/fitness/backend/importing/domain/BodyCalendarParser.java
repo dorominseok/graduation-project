@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 바디캘린더의 "운동 일지 내보내기" 글을 읽는다(「기록가져오기_설계서」 3장).
@@ -38,15 +39,14 @@ import java.util.regex.Pattern;
  */
 public final class BodyCalendarParser {
 
-    /** {@code 2026-11-18 바디캘린더 472번째 운동 일지}. 번호는 없을 수 있다 */
-    private static final Pattern DATE =
-            Pattern.compile("^(\\d{4}-\\d{2}-\\d{2}) 바디캘린더(?: (\\d[\\d,]{0,18}) ?번째)?");
-    /**
-     * 앞 줄 끝에 날짜 줄이 붙은 자리 — 줄바꿈 없이 이어 붙여넣은 글. 메모에 적힌 날짜에서 나누지 않게 바디캘린더의 날짜 줄
-     * 전체를 본다
-     */
-    private static final Pattern GLUED =
-            Pattern.compile("(?<=.)(?=\\d{4}-\\d{2}-\\d{2} 바디캘린더(?: \\d[\\d,]{0,18} ?번째)? 운동 일지)");
+    private static final String TITLE = "(\\d{4}-\\d{2}-\\d{2}) 바디캘린더(?: (\\d[\\d,]{0,18}) ?번째)?";
+    /** {@code 2026-11-18 바디캘린더 472번째 운동 일지}. 번호는 없을 수 있다. 셋째 묶음은 그 뒤에 붙은 다른 말 */
+    private static final Pattern DATE = Pattern.compile("^" + TITLE + "(?: 운동 일지)?(.*)$");
+    /** 앞 줄 끝에 날짜 줄이 붙은 줄 — 줄바꿈 없이 이어 붙여넣은 글. 날짜 줄이 줄 끝까지여야 한다 */
+    private static final Pattern GLUED = Pattern.compile("^(?<before>.+?)" + TITLE + " 운동 일지$");
+    /** 일지가 끝날 수 있는 줄 — 세트({@code 3세트 40kg 10회}, {@code 1세트 02:00})와 유산소 구간 */
+    private static final Pattern ENDING =
+            Pattern.compile("^(?:(?:\\d+세트|웜업|드랍|실패) .*(?:\\d ?회|\\d:\\d{2})|\\d+구간 .*\\d)$");
     /** 날짜 줄 다음, "낱말+숫자"만 있는 줄 — {@code 가슴2 등3 어깨3} */
     private static final Pattern PARTS = Pattern.compile("^[^\\d ]+\\d+(?: [^\\d ]+\\d+)*$");
     /** {@code 자유 운동 110분 18.4톤}, {@code 자유 운동 3분 10세트 2.8톤}. 앞의 이름은 루틴마다 다를 수 있다 */
@@ -79,13 +79,21 @@ public final class BodyCalendarParser {
         DayBuilder day = null;
         ExerciseBuilder current = null;
 
-        for (String line : linesOf(text)) {
+        List<String> lines = linesOf(text);
+        for (int i = 0; i < lines.size(); i++) {
+            int glued = gluedTitle(lines, i, day);
+            if (glued > 0) {
+                String both = lines.get(i);
+                lines.set(i, both.substring(0, glued).strip());
+                lines.add(i + 1, both.substring(glued));
+            }
+            String line = lines.get(i);
             if (line.isEmpty()) {
                 current = null;
                 continue;
             }
 
-            Header header = headerOf(line);
+            Header header = headerOf(lines, i);
             if (header != null) {
                 if (day == null || !day.header.equals(header) || !day.exercises.isEmpty()) {
                     day = new DayBuilder(header);
@@ -168,13 +176,36 @@ public final class BodyCalendarParser {
         return kept;
     }
 
-    /** 줄로 나누고 공백을 정리한다. 줄바꿈은 어느 꼴이든(CRLF·U+2028 등) 받고, 앞 줄 끝에 붙은 날짜 줄은 떼어 낸다 */
+    /** 줄로 나누고 공백을 정리한다. 줄바꿈은 어느 꼴이든(CRLF·U+2028 등) 받는다 */
     private static List<String> linesOf(String text) {
         return Pattern.compile("\\R").splitAsStream(text == null ? "" : text)
                 .map(BodyCalendarParser::normalize)
-                .flatMap(GLUED::splitAsStream)
-                .map(String::strip)
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    /**
+     * 앞 줄 끝에 붙은 날짜 줄이 시작하는 자리. 없으면 -1.
+     *
+     * <p>메모에 날짜 줄을 그대로 인용한 것과 가려야 한다. 앞부분이 세트나 유산소 구간으로 끝나면 이어 붙은 일지다. 다른 줄(세트 없는
+     * 종목 이름, 메모)로 끝난 일지에 붙었으면 띄어쓰기 없이 붙었고 바로 아래에 요약 줄이 올 때만 그렇게 본다.
+     */
+    private static int gluedTitle(List<String> lines, int index, DayBuilder day) {
+        Matcher glued = GLUED.matcher(lines.get(index));
+        if (!glued.matches()) {
+            return -1;
+        }
+        String before = glued.group("before");
+        Matcher title = DATE.matcher(before.strip());
+        boolean ended = ENDING.matcher(before.strip()).matches() || title.matches() && title.group(3).isEmpty();
+        boolean inHeader = day != null && day.exercises.isEmpty();
+        return ended || !before.endsWith(" ") && !inHeader && summaryFollows(lines, index) ? glued.end("before") : -1;
+    }
+
+    /** 빈 줄을 빼고 바로 다음 줄이 부위 요약이나 전체 요약인지 — 바디캘린더 글은 날짜 줄 다음에 이것이 온다 */
+    private static boolean summaryFollows(List<String> lines, int index) {
+        return lines.stream().skip(index + 1L).filter(line -> !line.isEmpty()).findFirst()
+                .filter(line -> PARTS.matcher(line).matches() || SUMMARY.matcher(line).matches())
+                .isPresent();
     }
 
     /** 줄 앞뒤 공백을 떼고, 줄 안의 공백(탭, 줄바꿈 없는 공백 같은 유니코드 공백 포함)을 한 칸으로. 폭 없는 공백은 지운다 */
@@ -186,9 +217,10 @@ public final class BodyCalendarParser {
     private record Header(LocalDate date, String workoutId) {
     }
 
-    private static Header headerOf(String line) {
-        Matcher matcher = DATE.matcher(line);
-        if (!matcher.find()) {
+    /** 그 줄이 날짜 줄이면. 뒤에 다른 말이 붙었으면(메모일 수 있다) 바로 아래에 요약 줄이 올 때만 날짜 줄로 본다 */
+    private static Header headerOf(List<String> lines, int index) {
+        Matcher matcher = DATE.matcher(lines.get(index));
+        if (!matcher.matches() || !matcher.group(3).isEmpty() && !summaryFollows(lines, index)) {
             return null;
         }
         try {
