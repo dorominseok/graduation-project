@@ -42,16 +42,18 @@ public final class RecoveryEvaluation {
      * 직접 기록한 세트 하나의 운동 시각. 가져온 세트는 {@link #importedAt}으로 정한다.
      *
      * <p>운동한 날(또는 다음 날 새벽 6시 전)에 저장했으면 그 자리에서 체크한 것이라 저장 시각을 쓰고, 그 밖이면 나중에
-     * 입력한 것이라 그날 저녁 6시로 본다. 지금보다 뒤일 수는 없다.
+     * 입력한 것이라 그날 저녁 6시로 본다.
+     *
+     * <p>언제 보느냐에 따라 달라지지 않는다. 그래서 오늘 것이면 아직 오지 않은 시각일 수 있다(어제 기록의 날짜를 오늘로
+     * 옮겼을 때) — 그때까지 피로는 100이다({@link #fatiguePct}). 지금으로 자르면 볼 때마다 값이 바뀌어, 받아 둔 시각으로
+     * 계산하는 화면과 새로 받은 화면이 어긋난다(D-32).
      */
-    public static OffsetDateTime trainedAt(LocalDate performedOn, OffsetDateTime recordedAt, ZoneId zone,
-                                           OffsetDateTime now) {
+    public static OffsetDateTime trainedAt(LocalDate performedOn, OffsetDateTime recordedAt, ZoneId zone) {
         OffsetDateTime dayStart = performedOn.atStartOfDay(zone).toOffsetDateTime();
         OffsetDateTime liveUntil = performedOn.plusDays(1).atTime(NEXT_MORNING).atZone(zone).toOffsetDateTime();
-        OffsetDateTime at = !recordedAt.isBefore(dayStart) && recordedAt.isBefore(liveUntil)
+        return !recordedAt.isBefore(dayStart) && recordedAt.isBefore(liveUntil)
                 ? recordedAt
-                : performedOn.atTime(BACKFILL_TIME).atZone(zone).toOffsetDateTime();
-        return at.isAfter(now) ? now : at;
+                : backfillTime(performedOn, zone);
     }
 
     /**
@@ -64,19 +66,20 @@ public final class RecoveryEvaluation {
      * <p>세트마다 따로 정하지 않는다 — 정오나 자정 직후에 가져오면 한 일지의 세트가 그 시각에 걸쳐 저장돼, 같은 운동인데 부위마다
      * 운동 시각이 6시간 넘게 갈린다. 한 번에 가져온 세트는 모두 같은 시각이다.
      *
+     * <p>{@link #trainedAt}처럼 언제 보느냐와 상관없다 — 오늘 낮에 가져온 일지는 18시 전에도 18시다.
+     *
      * @param recordedAts 한 날짜, 한 회차의 가져온 세트의 저장 시각. 이른 순서
      * @return 세트마다의 운동 시각. 받은 순서와 같다
      */
-    public static List<OffsetDateTime> importedAt(LocalDate performedOn, List<OffsetDateTime> recordedAts, ZoneId zone,
-                                                  OffsetDateTime now) {
+    public static List<OffsetDateTime> importedAt(LocalDate performedOn, List<OffsetDateTime> recordedAts,
+                                                  ZoneId zone) {
         List<OffsetDateTime> result = new ArrayList<>(recordedAts.size());
         int from = 0;
         for (int i = 1; i <= recordedAts.size(); i++) {
             boolean ends = i == recordedAts.size()
                     || Duration.between(recordedAts.get(i - 1), recordedAts.get(i)).compareTo(SAME_IMPORT_GAP) > 0;
             if (ends) {
-                OffsetDateTime at = importedTogether(performedOn, recordedAts.get(from), recordedAts.get(i - 1),
-                        zone, now);
+                OffsetDateTime at = importedTogether(performedOn, recordedAts.get(from), recordedAts.get(i - 1), zone);
                 for (; from < i; from++) {
                     result.add(at);
                 }
@@ -87,22 +90,23 @@ public final class RecoveryEvaluation {
 
     /** 한 번에 가져온 세트들의 운동 시각 */
     private static OffsetDateTime importedTogether(LocalDate performedOn, OffsetDateTime first, OffsetDateTime last,
-                                                   ZoneId zone, OffsetDateTime now) {
+                                                   ZoneId zone) {
         OffsetDateTime dayStart = performedOn.atStartOfDay(zone).toOffsetDateTime();
         OffsetDateTime noon = performedOn.atTime(LocalTime.NOON).atZone(zone).toOffsetDateTime();
         // 정오보다 앞에서 시작하면 당겨 저장한 것이고, 마지막 세트 1초 뒤가 가져온 시각이다. 그 시각이 그날보다 앞이면
         // 기록의 날짜를 옮긴 것이라 운동한 때와 상관없다
         OffsetDateTime importedAt = last.plusSeconds(1);
-        OffsetDateTime at = first.isBefore(noon) && !importedAt.isBefore(dayStart)
-                ? importedAt
-                : performedOn.atTime(BACKFILL_TIME).atZone(zone).toOffsetDateTime();
-        return at.isAfter(now) ? now : at;
+        return first.isBefore(noon) && !importedAt.isBefore(dayStart) ? importedAt : backfillTime(performedOn, zone);
+    }
+
+    private static OffsetDateTime backfillTime(LocalDate performedOn, ZoneId zone) {
+        return performedOn.atTime(BACKFILL_TIME).atZone(zone).toOffsetDateTime();
     }
 
     /**
      * 지금 남은 피로(0~100, 반올림). 운동 직후 100이고 {@code recoveryHours}가 지나면 0이다.
      *
-     * @param trainedAt 그 부위를 마지막으로 운동한 시각. 기록이 없으면 {@code null}(0)
+     * @param trainedAt 그 부위를 마지막으로 운동한 시각. 기록이 없으면 {@code null}(0), 아직 오지 않은 시각이면 100
      */
     public static int fatiguePct(OffsetDateTime trainedAt, OffsetDateTime now, int recoveryHours) {
         if (trainedAt == null || recoveryHours <= 0) {

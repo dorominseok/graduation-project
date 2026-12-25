@@ -34,7 +34,8 @@ public class TrainingTimes {
 
     /**
      * @param trainedAt  마지막으로 운동한 시각({@link RecoveryEvaluation#trainedAt}, 가져온 세트는
-     *                   {@link RecoveryEvaluation#importedAt})
+     *                   {@link RecoveryEvaluation#importedAt}). 언제 물어도 같고, 오늘 18시로 본 것이면 아직 오지 않은
+     *                   시각일 수 있다
      * @param recentSets 회복 시간 안(지금부터 {@code recoveryHours} 전 이후)에 한 본세트 수
      */
     public record Recent(OffsetDateTime trainedAt, long recentSets) {
@@ -51,7 +52,7 @@ public class TrainingTimes {
 
         Map<MuscleGroup, OffsetDateTime> last = new EnumMap<>(MuscleGroup.class);
         Map<MuscleGroup, Long> sets = new EnumMap<>(MuscleGroup.class);
-        for (TimedSet set : timed(volumeRepository.recentSetTimes(userId, from, to), now)) {
+        for (TimedSet set : timed(volumeRepository.recentSetTimes(userId, from, to))) {
             MuscleGroup.of(set.row().primaryMuscle(), set.row().deltRegion()).ifPresent(group -> {
                 last.merge(group, set.at(), (a, b) -> a.isAfter(b) ? a : b);
                 if (set.at().isAfter(windowStart)) {
@@ -73,7 +74,7 @@ public class TrainingTimes {
     }
 
     /** 세트마다 운동 시각을 붙인다. {@code rows}는 저장 시각 순서다 */
-    private List<TimedSet> timed(List<MuscleSetTime> rows, OffsetDateTime now) {
+    private List<TimedSet> timed(List<MuscleSetTime> rows) {
         List<TimedSet> result = new ArrayList<>(rows.size());
         Map<DayRound, List<MuscleSetTime>> imported = new LinkedHashMap<>();
         for (MuscleSetTime row : rows) {
@@ -82,12 +83,12 @@ public class TrainingTimes {
                         .add(row);
             } else {
                 result.add(new TimedSet(row,
-                        RecoveryEvaluation.trainedAt(row.performedOn(), row.recordedAt(), clock.getZone(), now)));
+                        RecoveryEvaluation.trainedAt(row.performedOn(), row.recordedAt(), clock.getZone())));
             }
         }
         imported.forEach((round, sets) -> {
             List<OffsetDateTime> at = RecoveryEvaluation.importedAt(round.performedOn(),
-                    sets.stream().map(MuscleSetTime::recordedAt).toList(), clock.getZone(), now);
+                    sets.stream().map(MuscleSetTime::recordedAt).toList(), clock.getZone());
             for (int i = 0; i < sets.size(); i++) {
                 result.add(new TimedSet(sets.get(i), at.get(i)));
             }

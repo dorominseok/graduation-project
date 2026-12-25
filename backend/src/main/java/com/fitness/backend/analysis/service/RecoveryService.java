@@ -29,6 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <b>루틴 설정에서 받는다</b>({@code app.routine.recovery-hours}, {@code recovery-threshold-pct}) — 지도가 루틴과 다른 값을
  * 쓰면 루틴이 빼는 부위를 지도는 회복됐다고 한다. 마지막 운동일(날짜)을 찾는 기간은 분석과 같은 {@code app.analysis.weeks}주다.
  *
+ * <p>화면은 받은 운동 시각으로 1분마다 피로를 다시 계산한다. 그래서 운동 시각과 회복 시각은 언제 물어도 같아야 하고, 묻는 때에
+ * 따라 달라지는 것은 피로·상태·루틴 제외뿐이다(D-32).
+ *
  * <p>"오늘 루틴에서 빠지는지"도 루틴과 같은 함수({@link RoutineExclusion}, {@link RecoveryEvaluation#recovering})로 정한다.
  * 루틴은 회복 중인 부위의 묶음을 통째로 빼므로, 회복된 삼두도 가슴 때문에 빠질 수 있다.
  */

@@ -3,6 +3,7 @@ package com.fitness.backend.analysis;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fitness.backend.analysis.domain.MuscleGroup;
+import com.fitness.backend.analysis.domain.RecoveryEvaluation;
 import com.fitness.backend.analysis.service.RecoveryService;
 import com.fitness.backend.analysis.web.AnalysisDtos.RecoveryMuscleResponse;
 import com.fitness.backend.auth.service.AuthService;
@@ -21,8 +22,8 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -147,22 +148,82 @@ class ImportedTrainingTimeTest {
         assertThat(excluded(MuscleGroup.CHEST)).isFalse();
     }
 
-    @ParameterizedTest(name = "{0}에 보면 {1}, {2}%")
-    @DisplayName("오늘 낮에 가져오면 18시 — 그 전에는 지금보다 뒤일 수 없어 지금이다")
+    @ParameterizedTest(name = "{0}에 보면 {1}%")
+    @DisplayName("오늘 낮에 가져오면 18시 — 18시 전에는 100%에 머물고 그 뒤로 준다. 운동 시각과 회복 시각은 언제 봐도 같다")
     @CsvSource({
-            "15:00:00, 15 15:00:00, 100",
-            "17:59:59, 15 17:59:59, 100",
-            "18:00:00, 15 18:00:00, 100",
-            "18:00:01, 15 18:00:00, 100",
-            "20:00:00, 15 18:00:00, 96"})
-    void todayAfternoonAroundSix(String look, String trained, int pct) {
-        at(0, "14:00:00");
+            "13:00:00, 100",
+            "13:15:00, 100",
+            "16:00:00, 100",
+            "17:59:59, 100",
+            "18:00:00, 100",
+            "18:00:01, 100",
+            "19:00:00, 98",
+            "20:00:00, 96"})
+    void todayAfternoonAroundSix(String look, int pct) {
+        at(0, "13:00:00");
         bring(0, "1", sets(CHEST, 3));
 
         at(0, look);
-        assertThat(trainedAt(MuscleGroup.CHEST)).isEqualTo(trained);
+        assertThat(trainedAt(MuscleGroup.CHEST)).isEqualTo("15 18:00:00");
+        assertThat(recoveredAt(MuscleGroup.CHEST)).isEqualTo("17 18:00:00");
         assertThat(fatigue(MuscleGroup.CHEST)).isEqualTo(pct);
+        assertThat(muscle(MuscleGroup.CHEST).recentSets()).isEqualTo(3);
         assertThat(excluded(MuscleGroup.CHEST)).isTrue();
+        assertThat(routine()).isNotEmpty().doesNotContain("가슴");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @DisplayName("먼저 받은 응답으로 나중 피로를 계산해도 그때 새로 물은 것과 같다 — 열어 둔 화면과 다시 연 화면")
+    @CsvSource({
+            "오늘 낮에 가져옴", "오늘 오전에 가져옴", "정오에 걸쳐 가져옴", "직접 체크", "어제 기록을 오늘로 옮김",
+            "낮에 가져온 뒤 직접 체크"})
+    void openScreenMatchesFreshLoad(String how) {
+        switch (how) {
+            case "오늘 낮에 가져옴" -> {
+                at(0, "13:00:00");
+                bring(0, "1", sets(CHEST, 3));
+            }
+            case "오늘 오전에 가져옴" -> {
+                at(0, "09:00:00");
+                bring(0, "1", sets(CHEST, 3));
+            }
+            case "정오에 걸쳐 가져옴" -> {
+                at(0, "12:00:02");
+                bring(0, "1", sets(CHEST, 5));
+            }
+            case "직접 체크" -> {
+                at(0, "12:30:00");
+                record(0, 1, CHEST, 3);
+            }
+            case "어제 기록을 오늘로 옮김" -> {
+                at(-1, "20:00:00");
+                record(-1, 1, CHEST, 3);
+                at(0, "12:30:00");
+                move(jdbc.queryForObject("select id from workout_sessions where user_id = ?", Long.class, user), 0);
+            }
+            case "낮에 가져온 뒤 직접 체크" -> {
+                at(0, "12:30:00");
+                bring(0, "1", sets(CHEST, 3));
+                at(0, "12:50:00");
+                record(0, 1, CHEST, 1);
+            }
+            default -> throw new IllegalArgumentException(how);
+        }
+
+        String[][] looks = {{"0", "13:00:00"}, {"0", "13:15:00"}, {"0", "16:00:00"}, {"0", "17:59:59"}, {"0", "18:00:00"},
+                {"0", "19:00:00"}, {"1", "10:00:00"}, {"1", "21:00:00"}, {"2", "03:50:25"}, {"2", "08:00:00"}};
+        List<RecoveryMuscleResponse> seen = new ArrayList<>();
+        for (String[] look : looks) {
+            at(Integer.parseInt(look[0]), look[1]);
+            RecoveryMuscleResponse fresh = muscle(MuscleGroup.CHEST);
+            seen.add(fresh);
+            for (RecoveryMuscleResponse open : seen) {
+                assertThat(open.trainedAt()).as("D+%s %s", look[0], look[1]).isEqualTo(fresh.trainedAt());
+                assertThat(open.recoveredAt()).isEqualTo(fresh.recoveredAt());
+                assertThat(RecoveryEvaluation.fatiguePct(open.trainedAt(), OffsetDateTime.ofInstant(now, SEOUL), 48))
+                        .as("D+%s %s", look[0], look[1]).isEqualTo(fresh.fatiguePct());
+            }
+        }
     }
 
     @Test
@@ -426,8 +487,11 @@ class ImportedTrainingTimeTest {
 
     /** 부위의 운동 시각 — "15 18:00:00"(일 시각). 없으면 null */
     private String trainedAt(MuscleGroup group) {
-        var at = muscle(group).trainedAt();
-        return at == null ? null : format(at.atZoneSameInstant(SEOUL).toLocalDateTime());
+        return format(muscle(group).trainedAt());
+    }
+
+    private String recoveredAt(MuscleGroup group) {
+        return format(muscle(group).recoveredAt());
     }
 
     private int fatigue(MuscleGroup group) {
@@ -452,7 +516,7 @@ class ImportedTrainingTimeTest {
                 + "where s.user_id = ? order by w.recorded_at, w.id", String.class, user);
     }
 
-    private static String format(LocalDateTime time) {
-        return time.format(DateTimeFormatter.ofPattern("dd HH:mm:ss"));
+    private static String format(OffsetDateTime time) {
+        return time == null ? null : time.atZoneSameInstant(SEOUL).format(DateTimeFormatter.ofPattern("dd HH:mm:ss"));
     }
 }

@@ -144,10 +144,11 @@ public final class AnalysisDtos {
             @Schema(description = "최근 4주 안의 마지막 운동일. 없으면 null") LocalDate lastTrainedOn,
             @Schema(description = "마지막 운동일부터 오늘까지 일수. 오늘 했으면 0, 없으면 null") Long daysSince,
             @Schema(description = "마지막으로 운동한 시각. 나중에 입력한 기록과 가져온 기록은 그날 18시로 보고, 그날 오전에 가져온 기록은 "
-                    + "가져온 시각으로 본다. 회복 시간보다 오래됐거나 없으면 null")
+                    + "가져온 시각으로 본다. 언제 물어도 같은 값이라, 오늘 18시로 본 기록은 18시 전에 아직 오지 않은 시각이다(그동안 피로 100). "
+                    + "회복 시간보다 오래됐거나 없으면 null")
             OffsetDateTime trainedAt,
             @Schema(description = "응답 시각에 남은 피로(0~100). 운동 직후 100, recoveryHours가 지나면 0") int fatiguePct,
-            @Schema(description = "피로가 0이 되는 시각. trainedAt이 없으면 null") OffsetDateTime recoveredAt,
+            @Schema(description = "피로가 0이 되는 시각(trainedAt + recoveryHours). trainedAt이 없으면 null") OffsetDateTime recoveredAt,
             @Schema(description = "회복 시간(recoveryHours) 안에 한 본세트 수") long recentSets,
             @Schema(description = "회복 때문에 오늘 루틴에서 빠지는지. 루틴과 같은 함수로 정한다. 종아리·전완은 루틴이 원래 고르지 않아 늘 false")
             boolean routineExcluded,

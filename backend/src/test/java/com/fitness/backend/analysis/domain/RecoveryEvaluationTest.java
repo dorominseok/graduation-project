@@ -37,6 +37,7 @@ class RecoveryEvaluationTest {
         assertEquals(1, pct(47.9), "반올림해도 다 지나기 전에는 0이 아니다");
         assertEquals(0, pct(48));
         assertEquals(0, pct(100));
+        assertEquals(100, pct(-5), "아직 오지 않은 운동 시각이면 그때까지 100");
         assertEquals(0, RecoveryEvaluation.fatiguePct(null, NOW, HOURS), "기록이 없으면 0");
         assertEquals(0, RecoveryEvaluation.fatiguePct(NOW, NOW, 0), "회복 시간이 0이면 0");
     }
@@ -70,19 +71,19 @@ class RecoveryEvaluationTest {
     void trainedAtLiveOrBackfill() {
         LocalDate day = LocalDate.of(2026, 11, 10);
         OffsetDateTime evening = day.atTime(20, 30).atZone(SEOUL).toOffsetDateTime();
-        assertEquals(evening, RecoveryEvaluation.trainedAt(day, evening, SEOUL, NOW), "그 자리에서 체크");
+        assertEquals(evening, RecoveryEvaluation.trainedAt(day, evening, SEOUL), "그 자리에서 체크");
 
         OffsetDateTime pastMidnight = day.plusDays(1).atTime(0, 40).atZone(SEOUL).toOffsetDateTime();
-        assertEquals(pastMidnight, RecoveryEvaluation.trainedAt(day, pastMidnight, SEOUL, NOW), "자정을 넘겨 이어 한 운동");
+        assertEquals(pastMidnight, RecoveryEvaluation.trainedAt(day, pastMidnight, SEOUL), "자정을 넘겨 이어 한 운동");
 
         OffsetDateTime later = day.plusDays(1).atTime(13, 0).atZone(SEOUL).toOffsetDateTime();
         assertEquals(day.atTime(18, 0).atZone(SEOUL).toOffsetDateTime(),
-                RecoveryEvaluation.trainedAt(day, later, SEOUL, NOW), "다음 날 낮에 입력한 기록은 그날 18시");
+                RecoveryEvaluation.trainedAt(day, later, SEOUL), "다음 날 낮에 입력한 기록은 그날 18시");
 
         LocalDate today = NOW.toLocalDate();
         OffsetDateTime earlier = today.minusDays(5).atTime(9, 0).atZone(SEOUL).toOffsetDateTime();
-        assertEquals(NOW, RecoveryEvaluation.trainedAt(today, earlier, SEOUL, NOW),
-                "오늘 날짜로 미리 넣은 기록(18시)은 지금보다 뒤일 수 없다");
+        assertEquals(on(today, 18, 0, 0), RecoveryEvaluation.trainedAt(today, earlier, SEOUL),
+                "오늘로 옮긴 기록은 아직 18시 전이어도 18시 — 지금으로 자르면 볼 때마다 달라진다");
     }
 
     private static final LocalDate DAY = LocalDate.of(2026, 11, 10);
@@ -97,7 +98,7 @@ class RecoveryEvaluationTest {
     }
 
     private static List<OffsetDateTime> imported(List<OffsetDateTime> recordedAts) {
-        return RecoveryEvaluation.importedAt(DAY, recordedAts, SEOUL, NOW);
+        return RecoveryEvaluation.importedAt(DAY, recordedAts, SEOUL);
     }
 
     @Test
@@ -135,17 +136,12 @@ class RecoveryEvaluationTest {
     }
 
     @Test
-    @DisplayName("날짜와 정오는 한국 시간으로 가른다 — 저장 시각이 UTC로 와도 같고, 지금보다 뒤일 수 없다")
+    @DisplayName("날짜와 정오는 한국 시간으로 가른다 — 저장 시각이 UTC로 와도 같다")
     void importedUsesLocalTime() {
         // 한국 11-10 08:59:59 = UTC 11-09 23:59:59
         OffsetDateTime utc = on(DAY, 8, 59, 59).withOffsetSameInstant(ZoneOffset.UTC);
         assertEquals(DAY.minusDays(1), utc.toLocalDate());
         assertTrue(on(DAY, 9, 0, 0).isEqual(imported(List.of(utc)).get(0)));
-
-        LocalDate today = NOW.toLocalDate();
-        assertEquals(List.of(NOW), RecoveryEvaluation.importedAt(today, List.of(on(today, 12, 0, 0)), SEOUL, NOW));
-        assertEquals(List.of(NOW), RecoveryEvaluation.importedAt(today, List.of(NOW), SEOUL, NOW),
-                "직접 기록 뒤에 이어 붙어 저장 시각이 지금보다 뒤여도");
     }
 
     @Test
