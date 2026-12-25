@@ -85,6 +85,42 @@ textarea.textarea {
   color: var(--danger);
 }
 
+.journalNo {
+  font-size: var(--font-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+/* 전에 가져온 기록과 겹치는 일지 — 건너뛸지 새 회차로 넣을지 */
+.conflict {
+  gap: var(--space-4);
+}
+
+.conflictTitle {
+  font-size: var(--font-sm);
+  font-weight: var(--weight-bold);
+  color: var(--danger);
+}
+
+.conflictActions {
+  display: flex;
+  gap: var(--space-8);
+  margin-top: var(--space-8);
+}
+
+.choice {
+  composes: batchButton from './session.module.css';
+  height: 40px;
+}
+
+.choiceOn {
+  composes: emptyAdd from './session.module.css';
+  flex: 1;
+  height: 40px;
+  padding: 0;
+  font-size: 13.5px;
+}
+
 .head {
   align-items: flex-start;
 }

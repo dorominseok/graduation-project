@@ -7,17 +7,18 @@ import java.util.List;
 /**
  * 붙여넣은 글을 읽은 결과. 아직 우리 종목에 맞추기 전이다.
  *
- * @param days         날짜 순. 같은 날짜가 두 번 나오면 한 날로 합친다
+ * @param days         날짜 순. 같은 날짜라도 일지 번호가 다르면 따로다(글에 나온 순서대로). 번호까지 같으면 하나로 합친다
  * @param unknownLines 읽지 못하고 건너뛴 줄 — 바디캘린더 형식이 바뀌면 알아채려고 서버 로그에 남긴다
  */
 public record ParsedLog(List<ParsedDay> days, List<String> unknownLines) {
 
     /**
-     * 하루.
+     * 일지 하나.
      *
-     * @param minutes 요약 줄의 {@code N분}. 없으면 null
+     * @param sourceWorkoutId 날짜 줄의 {@code N번째}에서 읽은 일지 번호. 없으면 null
+     * @param minutes         요약 줄의 {@code N분}. 없으면 null
      */
-    public record ParsedDay(LocalDate date, Integer minutes, List<ParsedExercise> exercises) {
+    public record ParsedDay(LocalDate date, String sourceWorkoutId, Integer minutes, List<ParsedExercise> exercises) {
     }
 
     /**

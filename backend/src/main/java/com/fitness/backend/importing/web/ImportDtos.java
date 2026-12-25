@@ -5,6 +5,7 @@ import com.fitness.backend.exercise.domain.MeasureType;
 import com.fitness.backend.importing.domain.ExerciseMatcher.Guess;
 import com.fitness.backend.importing.domain.MatchStatus;
 import com.fitness.backend.importing.domain.SetKind;
+import com.fitness.backend.workout.web.WorkoutDtos.ImportChoice;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -31,12 +32,18 @@ public final class ImportDtos {
             @Size(max = 100_000, message = "한 번에 10만 자까지 붙여넣을 수 있어요.") String text) {
     }
 
-    /** 날짜 순. 유산소·미래 날짜는 없다 */
+    /** 날짜 순. 유산소·미래 날짜는 없다. 같은 날 일지가 둘이면(오전·오후) 날짜가 두 번 나온다 */
     public record PreviewResponse(List<PreviewDay> days) {
     }
 
-    /** @param minutes 요약 줄의 {@code N분}. 없으면 null */
-    public record PreviewDay(LocalDate date, Integer minutes, List<PreviewExercise> exercises) {
+    /**
+     * 일지 하나.
+     *
+     * @param sourceWorkoutId 원본의 일지 번호({@code 472번째}의 472). 없으면 null. 저장 요청에 그대로 돌려보낸다
+     * @param minutes         요약 줄의 {@code N분}. 없으면 null
+     */
+    public record PreviewDay(LocalDate date, String sourceWorkoutId, Integer minutes,
+                             List<PreviewExercise> exercises) {
     }
 
     /**
@@ -76,18 +83,31 @@ public final class ImportDtos {
 
     public record ImportRequest(
             @NotEmpty(message = "필수 항목입니다.")
-            @Size(max = 31, message = "한 번에 31일까지 가져올 수 있어요.")
+            @Size(max = 100, message = "한 번에 일지 100개까지 가져올 수 있어요.")
             List<@Valid @NotNull ImportDay> days) {
     }
 
-    /** @param minutes 미리보기의 {@code minutes} 그대로. 그날 기록이 비어 있었을 때만 운동 시간이 된다 */
+    /**
+     * 일지 하나.
+     *
+     * @param sourceWorkoutId 미리보기의 {@code sourceWorkoutId} 그대로. 같은 날짜를 두 번 보내려면 이 번호가 달라야 한다
+     * @param minutes         미리보기의 {@code minutes} 그대로. 그날 기록이 비어 있었을 때만 운동 시간이 된다
+     * @param onConflict      {@code 409 IMPORT_CONFLICT}를 받은 일지를 어떻게 할지. 묻기 전에는 보내지 않는다
+     */
     public record ImportDay(
             @NotNull(message = "필수 항목입니다.") LocalDate date,
+            @Size(max = 20, message = "20자 이하여야 합니다.") String sourceWorkoutId,
             @Min(value = 0, message = "0 이상이어야 합니다.")
             @Max(value = 1440, message = "1440 이하여야 합니다.") Integer minutes,
             @NotEmpty(message = "필수 항목입니다.")
             @Size(max = 100, message = "하루 100종목까지예요.")
-            List<@Valid @NotNull ImportExercise> exercises) {
+            List<@Valid @NotNull ImportExercise> exercises,
+            ImportChoice onConflict) {
+
+        /** 일지 번호 없이 — 번호를 모르는 화면(2026-12 이전)이 보내는 꼴 */
+        public ImportDay(LocalDate date, Integer minutes, List<ImportExercise> exercises) {
+            this(date, null, minutes, exercises, null);
+        }
     }
 
     /**
@@ -113,9 +133,14 @@ public final class ImportDtos {
     }
 
     /**
+     * 요청의 {@code days}와 같은 순서다.
+     *
+     * @param sessionId    그날 기록. 건너뛰기만 했고 그날 기록도 없으면 null
      * @param added        새로 넣은 세트 수
      * @param alreadyThere 같은 글을 전에 넣어 이미 있던 세트 수
+     * @param skipped      건너뛰기로 한 세트 수
      */
-    public record ImportedDay(LocalDate date, Long sessionId, int added, int alreadyThere) {
+    public record ImportedDay(LocalDate date, String sourceWorkoutId, Long sessionId, int added, int alreadyThere,
+                              int skipped) {
     }
 }

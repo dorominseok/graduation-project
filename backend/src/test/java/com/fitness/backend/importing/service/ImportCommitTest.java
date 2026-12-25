@@ -82,6 +82,30 @@ class ImportCommitTest {
                 me)).isZero();
     }
 
+    @Test
+    @DisplayName("세트의 고정 번호는 바뀌지 않는다 — 바뀌면 전에 가져온 기록을 알아보지 못해 두 번 들어간다")
+    void fixedIds() {
+        assertThat(ImportService.uuidV5("bodycalendar\n7\n2026-11-18\n풀업:중량\n0\n0"))
+                .isEqualTo(UUID.fromString("fb1aa2d0-ef0f-5445-bccb-97fc9f6ed5b5"));
+
+        long me = signUp();
+        long bench = jdbc.queryForObject("select id from exercises where owner_id is null and name_ko = '바벨 벤치프레스'",
+                Long.class);
+        LocalDate day = LocalDate.now(clock).minusDays(1);
+        List<ImportExercise> exercises = List.of(new ImportExercise("벤치 프레스: 바벨", bench, false,
+                List.of(new ImportSet(SetKind.SET, new BigDecimal("60"), 10, null, null))));
+        importService.save(me, new ImportRequest(List.of(new ImportDay(day, null, exercises))));
+        importService.save(me, new ImportRequest(List.of(
+                new ImportDay(day.minusDays(1), "472", null, exercises, null))));
+
+        assertThat(jdbc.queryForList("select w.client_set_id from workout_sets w join workout_sessions s"
+                + " on s.id = w.session_id where s.user_id = ? order by s.performed_on desc", UUID.class, me))
+                .containsExactly(
+                        ImportService.uuidV5("bodycalendar\n" + me + "\n" + day + "\n벤치프레스:바벨\n0\n0"),
+                        ImportService.uuidV5("bodycalendar\n" + me + "\n" + day.minusDays(1)
+                                + "\n벤치프레스:바벨\n0\n0\nlog:472"));
+    }
+
     private long signUp() {
         String email = "ic" + UUID.randomUUID().toString().substring(0, 8) + "@example.com";
         long id = authService.signUp(email, "hunter2hunter2", "민석").user().getId();

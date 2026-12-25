@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 /**
  * 바디캘린더의 "운동 일지 내보내기" 글을 읽는다(「기록가져오기_설계서」 3장).
  *
- * <p>줄 단위로 읽는다. 날짜 줄이 새 날을 열고, 세트 줄이 아닌 줄이 종목 이름이며, 그 아래 세트 줄이 그 종목의
+ * <p>줄 단위로 읽는다. 날짜 줄이 새 일지를 열고(같은 날짜라도 {@code N번째}가 다르면 따로), 세트 줄이 아닌 줄이 종목 이름이며, 그 아래 세트 줄이 그 종목의
  * 세트다. 빈 줄은 종목의 끝이다 — 빈 줄이 빠져도 세트 줄 다음의 이름 줄이 새 종목을 연다.
  *
  * <pre>
@@ -34,7 +34,9 @@ import java.util.regex.Pattern;
  */
 public final class BodyCalendarParser {
 
-    private static final Pattern DATE = Pattern.compile("^(\\d{4}-\\d{2}-\\d{2}) 바디캘린더");
+    /** {@code 2026-11-18 바디캘린더 472번째 운동 일지}. 번호는 없을 수 있다 */
+    private static final Pattern DATE =
+            Pattern.compile("^(\\d{4}-\\d{2}-\\d{2}) 바디캘린더(?: (\\d[\\d,]{0,18}) ?번째)?");
     /** 날짜 줄 다음, "낱말+숫자"만 있는 줄 — {@code 가슴2 등3 어깨3} */
     private static final Pattern PARTS = Pattern.compile("^[^\\d ]+\\d+(?: [^\\d ]+\\d+)*$");
     /** {@code 자유 운동 110분 18.4톤}, {@code 자유 운동 3분 10세트 2.8톤}. 앞의 이름은 루틴마다 다를 수 있다 */
@@ -61,7 +63,7 @@ public final class BodyCalendarParser {
      * @throws ApiException 날짜 줄이 하나도 없으면 {@code IMPORT_FORMAT_UNKNOWN}
      */
     public static ParsedLog parse(String text) {
-        Map<LocalDate, DayBuilder> days = new LinkedHashMap<>();
+        Map<Header, DayBuilder> days = new LinkedHashMap<>();
         List<String> unknown = new ArrayList<>();
         DayBuilder day = null;
         ExerciseBuilder current = null;
@@ -73,9 +75,9 @@ public final class BodyCalendarParser {
                 continue;
             }
 
-            LocalDate date = dateOf(line);
-            if (date != null) {
-                day = days.computeIfAbsent(date, DayBuilder::new);
+            Header header = headerOf(line);
+            if (header != null) {
+                day = days.computeIfAbsent(header, DayBuilder::new);
                 day.inHeader = true;
                 current = null;
                 continue;
@@ -118,7 +120,7 @@ public final class BodyCalendarParser {
         }
 
         List<ParsedDay> result = days.values().stream()
-                .sorted(Comparator.comparing(builder -> builder.date))
+                .sorted(Comparator.comparing(builder -> builder.header.date()))
                 .map(builder -> builder.build(unknown))
                 .filter(parsed -> !parsed.exercises().isEmpty())
                 .toList();
@@ -130,13 +132,18 @@ public final class BodyCalendarParser {
         return raw.replace(' ', ' ').replace('　', ' ').strip().replaceAll("\\s+", " ");
     }
 
-    private static LocalDate dateOf(String line) {
+    /** 날짜 줄. 일지 번호까지 같아야 같은 일지다 */
+    private record Header(LocalDate date, String workoutId) {
+    }
+
+    private static Header headerOf(String line) {
         Matcher matcher = DATE.matcher(line);
         if (!matcher.find()) {
             return null;
         }
         try {
-            return LocalDate.parse(matcher.group(1));
+            String number = matcher.group(2);
+            return new Header(LocalDate.parse(matcher.group(1)), number == null ? null : number.replace(",", ""));
         } catch (DateTimeParseException e) {
             return null;
         }
@@ -216,14 +223,14 @@ public final class BodyCalendarParser {
     }
 
     private static final class DayBuilder {
-        private final LocalDate date;
+        private final Header header;
         private final List<ExerciseBuilder> exercises = new ArrayList<>();
         private Integer minutes;
         /** 날짜 줄 바로 다음, 첫 세트 전 — 요약 줄이 올 자리 */
         private boolean inHeader;
 
-        private DayBuilder(LocalDate date) {
-            this.date = date;
+        private DayBuilder(Header header) {
+            this.header = header;
         }
 
         /** 유산소와 세트 없는 이름은 뺀다. 세트 없는 이름은 모르는 줄로 남긴다 */
@@ -240,7 +247,7 @@ public final class BodyCalendarParser {
                     parsed.add(built);
                 }
             }
-            return new ParsedDay(date, minutes, List.copyOf(parsed));
+            return new ParsedDay(header.date(), header.workoutId(), minutes, List.copyOf(parsed));
         }
     }
 

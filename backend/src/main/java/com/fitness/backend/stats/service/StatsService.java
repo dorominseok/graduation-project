@@ -114,7 +114,7 @@ public class StatsService {
         // 종목 등장 순서는 저장 순서다 — 화면의 종목 목록과 같은 차례로 보여야 한다.
         Map<Long, List<WorkoutSet>> byExercise = new LinkedHashMap<>();
         // GTG는 뺀다(결정 기록 D-23) — 1RM 추이와 같은 기준
-        for (WorkoutSet set : setRepository.findBySessionIdOrderByRecordedAtAsc(sessionId)) {
+        for (WorkoutSet set : setRepository.findBySessionIdOrderByRecordedAtAscIdAsc(sessionId)) {
             if (set.isGtg()) {
                 continue;
             }
@@ -130,7 +130,8 @@ public class StatsService {
             BigDecimal oneRm = estimateOneRm(exercise, sets);
 
             List<IntensitySet> rows = sets.stream()
-                    .sorted(Comparator.comparing(WorkoutSet::getSetNo))
+                    // 회차 순, 회차 안은 저장 순서 그대로(안정 정렬). setNo는 회차마다 1부터라 섞인다
+                    .sorted(Comparator.comparingInt(WorkoutSet::getRoundNo))
                     .map(set -> new IntensitySet(
                             set.getSetNo(), set.getWeightKg(), set.getReps(), set.getDurationSec(),
                             set.isWarmup(), set.getTargetReps(), OneRepMax.intensityPercent(set.getWeightKg(), oneRm)))

@@ -1,6 +1,7 @@
 package com.fitness.backend.workout.repository;
 
 import com.fitness.backend.workout.domain.WorkoutSession;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -8,6 +9,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -30,6 +32,20 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
 
     /** 그날의 기록. 하루에 하나뿐이다 */
     Optional<WorkoutSession> findByUserIdAndPerformedOn(Long userId, LocalDate performedOn);
+
+    /**
+     * 세트를 넣을 때는 그날 기록 행을 잠그고 한다. 세트 번호는 "가장 큰 번호를 읽고 1을 더해 넣기"라, 둘이 동시에
+     * 하면 같은 번호가 나온다. 하루 기록 하나 단위로 줄을 세운다 — 같은 사람의 같은 날끼리만 기다린다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from WorkoutSession s where s.id = :id and s.userId = :userId")
+    Optional<WorkoutSession> findForUpdate(@Param("id") Long id, @Param("userId") Long userId);
+
+    /** 가져오기용. 일지를 어디에 놓을지는 그날 세트를 읽고 정하므로, 읽기 전에 잠근다 */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from WorkoutSession s where s.userId = :userId and s.performedOn = :performedOn")
+    Optional<WorkoutSession> findDayForUpdate(@Param("userId") Long userId,
+                                              @Param("performedOn") LocalDate performedOn);
 
     boolean existsByUserIdAndPerformedOn(Long userId, LocalDate performedOn);
 

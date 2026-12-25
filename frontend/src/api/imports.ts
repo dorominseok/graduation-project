@@ -10,7 +10,11 @@ export function preview(text: string): Promise<ImportPreview> {
   return request<ImportPreview>('/imports/preview', { method: 'POST', body: { text } })
 }
 
-/** 미리보기에서 정한 대로 넣는다. 같은 글을 다시 넣으면 이미 있는 세트는 건너뛴다(added 0) */
+/**
+ * 미리보기에서 정한 대로 넣는다. 같은 글을 다시 넣으면 이미 있는 세트는 건너뛴다(added 0).
+ * 전에 가져온 기록과 겹치는데 같은 일지인지 알 수 없으면 아무것도 넣지 않고 409 IMPORT_CONFLICT —
+ * 그 일지의 onConflict를 정해 다시 보낸다.
+ */
 export function save(body: ImportRequest): Promise<ImportResult> {
   return request<ImportResult>('/imports', { method: 'POST', body })
 }

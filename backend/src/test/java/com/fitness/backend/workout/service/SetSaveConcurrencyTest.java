@@ -89,4 +89,39 @@ class SetSaveConcurrencyTest {
         assertEquals(1, saved.stream().map(r -> r.set().id()).distinct().count());
         assertEquals(1, setRepository.countBySessionId(sessionId));
     }
+
+    @Test
+    @DisplayName("다른 세트 다섯이 같은 카드에 동시에 와도 번호는 1~5가 하나씩이다")
+    void simultaneousAppends() throws Exception {
+        String email = "c" + UUID.randomUUID().toString().substring(0, 8) + "@example.com";
+        userId = authService.signUp(email, "hunter2hunter2", "경합").user().getId();
+        Long sessionId = workoutService.openDay(userId, new OpenDayRequest(null)).session().id();
+        Long exerciseId = exerciseRepository.findAll().stream()
+                .filter(e -> e.getMeasureType().supportsOneRm())
+                .findFirst().orElseThrow().getId();
+
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(5);
+        List<Short> numbers = new ArrayList<>();
+        try {
+            List<Future<SetSaveResult>> futures = new ArrayList<>();
+            for (int i = 0; i < 5; i++) {
+                CreateSetRequest request = new CreateSetRequest(
+                        UUID.randomUUID(), exerciseId, new BigDecimal("60.0"), 10, null, false, null, null, null);
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return workoutService.addSet(userId, sessionId, request);
+                }));
+            }
+            start.countDown();
+            for (Future<SetSaveResult> future : futures) {
+                numbers.add(future.get().set().setNo());
+            }
+        } finally {
+            pool.shutdown();
+        }
+
+        assertEquals(List.of((short) 1, (short) 2, (short) 3, (short) 4, (short) 5),
+                numbers.stream().sorted().toList());
+    }
 }

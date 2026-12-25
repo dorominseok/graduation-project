@@ -44,8 +44,11 @@ public class ImportController {
             description = "미리보기에서 정한 종목으로 그날 기록에 넣는다. 같은 글을 다시 넣으면 이미 있는 세트는 건너뛴다")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "날마다 기록 id와 넣은 세트 수·이미 있던 세트 수"),
-            @ApiResponse(responseCode = "400", description = "기록 방식에 필요한 값 없음, 미래 날짜, 같은 날짜 두 번, 31일 초과"),
-            @ApiResponse(responseCode = "404", description = "보이지 않는 종목(남의 내 종목·숨긴 내 종목)")
+            @ApiResponse(responseCode = "400",
+                    description = "기록 방식에 필요한 값 없음, 미래 날짜, 같은 날짜·일지 번호 두 번, 31일 초과"),
+            @ApiResponse(responseCode = "404", description = "보이지 않는 종목(남의 내 종목·숨긴 내 종목)"),
+            @ApiResponse(responseCode = "409", description = "전에 가져온 기록과 겹쳐 물어야 하는 일지가 있음"
+                    + "(IMPORT_CONFLICT, errors에 days[i]) — onConflict를 정해 다시 보낸다. 하루 20회차 초과")
     })
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)

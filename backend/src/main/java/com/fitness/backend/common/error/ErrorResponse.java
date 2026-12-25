@@ -14,7 +14,7 @@ import java.util.List;
  * @param status    HTTP 상태 코드
  * @param code      애플리케이션 오류 코드. <b>클라이언트 분기는 이 값으로 한다</b>
  * @param message   사용자에게 노출 가능한 한국어 메시지
- * @param errors    필드 단위 검증 오류. 필드 오류가 아니면 키를 생략한다
+ * @param errors    필드 단위 검증 오류, 또는 요청에서 막힌 자리들. 없으면 키를 생략한다
  * @param traceId   서버 로그 상관 추적용 ID
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
