@@ -37,6 +37,7 @@ export type {
   GroupCount,
   GroupDetail,
   GroupSummary,
+  ImportChoice,
   ImportExerciseBrief,
   ImportPreview,
   ImportPreviewDay,

@@ -229,17 +229,89 @@ public final class WorkoutDtos {
      * 다른 앱에서 가져온 세트 하나(「기록가져오기_설계서」). 세트 저장과 같은 규칙으로 저장한다 — 보이는 종목만,
      * 기록 방식이 꼭 받는 값이 있어야 하고, 쓰지 않는 값은 버리며, 같은 {@code clientSetId}는 한 번만.
      */
-    public record ImportedSet(UUID clientSetId, Long exerciseId, BigDecimal weightKg, Integer reps,
+    public record ImportedSet(ImportedSetIds ids, Long exerciseId, BigDecimal weightKg, Integer reps,
                               Integer durationSec, boolean warmup, Integer targetReps) {
+
+        public UUID clientSetId() {
+            return ids.own();
+        }
+
+        public UUID addedId() {
+            return ids.added();
+        }
+
+        // 그 기록 방식의 종목에 저장되는 값. 저장할 때와 이미 있는 세트와 견줄 때 같은 규칙을 쓴다
+
+        public BigDecimal weightFor(MeasureType type) {
+            return type.acceptsWeight() ? weightKg : null;
+        }
+
+        public Short repsFor(MeasureType type) {
+            return type.requiresReps() && reps != null ? reps.shortValue() : null;
+        }
+
+        public Integer durationFor(MeasureType type) {
+            return type.requiresDuration() ? durationSec : null;
+        }
+
+        /** 실패 세트의 목표는 맞을 때만 — 바꾸기로 시간 종목을 골랐으면 목표 없이 본세트로 */
+        public Short targetFor(MeasureType type) {
+            boolean fits = targetReps != null && type.requiresReps() && !warmup && reps != null && targetReps > reps;
+            return fits ? targetReps.shortValue() : null;
+        }
     }
 
     /**
-     * 가져온 하루의 결과.
+     * 가져온 세트의 고정 번호들(「기록가져오기_설계서」 결정 7). 같은 글이면 늘 같은 값이 나온다.
      *
+     * @param own    이 세트의 {@code clientSetId}. 일지 번호가 있으면 그 번호까지 넣어 만든다
+     * @param added  겹치는 일지를 사용자가 "새 회차로 추가"했는데 {@code own}이 이미 쓰였을 때의 {@code clientSetId}
+     * @param legacy 일지 번호를 넣지 않던 때(2026-12 이전)의 {@code clientSetId} 후보. 찾기만 하고 저장에는 쓰지 않는다
+     */
+    public record ImportedSetIds(UUID own, UUID added, List<UUID> legacy) {
+    }
+
+    /**
+     * 가져온 일지 하나. 하루에 여럿일 수 있다(오전·오후).
+     *
+     * @param numbered 원본의 일지 번호가 있는지. 없으면 날짜와 이름만으로 만든 번호라 같은 일지라고 확신할 수 없다
+     * @param choice   겹친다는 답({@code 409})을 받고 사용자가 고른 것. 아직 묻지 않았으면 null
+     */
+    public record ImportedJournal(boolean numbered, Integer minutes, List<ImportedSet> sets, ImportChoice choice) {
+
+        public boolean skipped() {
+            return choice == ImportChoice.SKIP;
+        }
+    }
+
+    /** 전에 가져온 기록과 겹치는 일지를 어떻게 할지 — 새 회차로 넣기, 이번에는 건너뛰기 */
+    public enum ImportChoice {
+        ADD, SKIP
+    }
+
+    /** 사용자에게 물어야 하는 까닭 — 전에 가져온 기록과 값이 다름, 번호만 다르고 똑같은 기록이 있음 */
+    public enum ImportConflict {
+        DIFFERENT, IDENTICAL
+    }
+
+    /**
+     * 가져온 일지 하나의 결과.
+     *
+     * @param sessionId    그날 기록. 모두 건너뛰었고 그날 기록도 없으면 null
      * @param added        새로 넣은 세트 수
      * @param alreadyThere 같은 글을 전에 넣어 이미 있던 세트 수
+     * @param skipped      사용자가 건너뛰기로 한 세트 수
+     * @param conflict     물어야 해서 넣지 않았으면 그 까닭. 아니면 null
      */
-    public record ImportDayResult(Long sessionId, int added, int alreadyThere) {
+    public record ImportDayResult(Long sessionId, int added, int alreadyThere, int skipped, ImportConflict conflict) {
+
+        public static ImportDayResult skipped(Long sessionId, int sets) {
+            return new ImportDayResult(sessionId, 0, 0, sets, null);
+        }
+
+        public static ImportDayResult conflict(Long sessionId, ImportConflict conflict) {
+            return new ImportDayResult(sessionId, 0, 0, 0, conflict);
+        }
     }
 
     /**

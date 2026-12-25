@@ -5,7 +5,7 @@
  * 코드는 계약이기 때문이다.
  */
 
-/** 필드 단위 검증 오류. 400 VALIDATION_ERROR에만 딸려온다. */
+/** 필드 단위 검증 오류(400 VALIDATION_ERROR), 또는 요청에서 막힌 자리(409 IMPORT_CONFLICT의 `days[0]`). */
 export interface FieldError {
   field: string
   reason: string
@@ -30,6 +30,8 @@ export const ErrorCodes = {
   RESOURCE_NOT_FOUND: 'RESOURCE_NOT_FOUND',
   /** 붙여넣은 글이 바디캘린더 운동 일지가 아니다(날짜 줄이 없다) */
   IMPORT_FORMAT_UNKNOWN: 'IMPORT_FORMAT_UNKNOWN',
+  /** 전에 가져온 기록과 겹치는데 같은 일지인지 알 수 없다. errors의 `days[i]`가 그 일지다 */
+  IMPORT_CONFLICT: 'IMPORT_CONFLICT',
   /** 통신 자체가 실패한 경우. 서버가 준 코드가 아니라 클라이언트가 붙인다. */
   NETWORK_ERROR: 'NETWORK_ERROR',
 } as const

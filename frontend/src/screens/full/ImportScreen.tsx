@@ -5,9 +5,11 @@ import { ErrorCodes, exerciseApi, importApi, isApiError } from '../../api'
 import type {
   CategoryCount,
   Exercise,
+  ImportChoice,
   ImportExerciseBrief,
   ImportPreview,
   ImportPreviewExercise,
+  ImportResult,
   ImportStatus,
   MeasureType,
 } from '../../api'
@@ -58,6 +60,29 @@ function briefOf(exercise: Exercise): ImportExerciseBrief {
   return { id: exercise.id, nameKo: exercise.nameKo, measureType: exercise.measureType, mine: exercise.mine }
 }
 
+/** 409의 `days[2]` → 2번 일지 */
+function conflictsOf(errors: { field: string; reason: string }[]): Record<number, string> {
+  return Object.fromEntries(
+    errors.flatMap((e) => {
+      const index = /^days\[(\d+)\]$/.exec(e.field)?.[1]
+      return index === undefined ? [] : [[Number(index), e.reason]]
+    }),
+  )
+}
+
+/** 다 넣은 뒤의 알림. 넣지 않은 세트가 섞여 있으면 수를 나눠 알린다 */
+function doneMessage(days: ImportResult['days']): string {
+  const sum = (key: 'added' | 'alreadyThere' | 'skipped') => days.reduce((total, day) => total + day[key], 0)
+  const added = sum('added')
+  if (added === 0) return sum('skipped') > 0 ? '새로 넣은 세트가 없어요' : '이미 가져온 기록이에요'
+  const left = [
+    sum('alreadyThere') > 0 && `이미 있던 ${sum('alreadyThere')}세트`,
+    sum('skipped') > 0 && `건너뛴 ${sum('skipped')}세트`,
+  ].filter(Boolean)
+  if (left.length === 0) return `${new Set(days.map((day) => day.date)).size}일 기록을 가져왔어요`
+  return `${added}세트를 가져왔어요 · ${left.join(', ')}는 뺐어요`
+}
+
 /** 고르러 연 자리 — 어느 원래 이름의 종목을 바꾸는지 */
 interface Target {
   source: string
@@ -82,6 +107,10 @@ export function ImportScreen() {
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [choices, setChoices] = useState<Choices>({})
   const [saving, setSaving] = useState(false)
+  /** 전에 가져온 기록과 겹친다고 서버가 알려 준 일지 — 미리보기의 몇 번째 → 까닭 */
+  const [conflicts, setConflicts] = useState<Record<number, string>>({})
+  /** 그 일지를 어떻게 할지 고른 것 */
+  const [decisions, setDecisions] = useState<Record<number, ImportChoice>>({})
 
   const [picking, setPicking] = useState<Target | null>(null)
   const [pickerStep, setPickerStep] = useState<PickerStep>(START_STEP)
@@ -105,6 +134,8 @@ export function ImportScreen() {
     try {
       setPreview(await importApi.preview(text))
       setChoices({})
+      setConflicts({})
+      setDecisions({})
     } catch (err) {
       if (!isApiError(err)) throw err
       // 형식이 아니거나 너무 길면 붙여넣기 칸 아래에 — 무엇이 잘못됐는지 그 자리에서
@@ -155,7 +186,7 @@ export function ImportScreen() {
             >
               {reading ? '읽는 중…' : '미리보기'}
             </button>
-            <p className={styles.note}>유산소는 기록하지 않아요. 웜업은 워밍업 세트로, 드랍·실패는 본세트로 넣어요.</p>
+            <p className={styles.note}>유산소는 기록하지 않아요. 웜업은 워밍업, 드랍은 본세트, 실패는 실패 세트로 넣어요.</p>
           </div>
         </div>
       </>
@@ -165,29 +196,44 @@ export function ImportScreen() {
   const all = preview.days.flatMap((day) => day.exercises)
   const unresolved = new Set(all.filter((e) => resolve(e, choices).brief === null).map((e) => e.source)).size
   const setTotal = all.reduce((sum, e) => sum + e.sets.length, 0)
+  const dayTotal = new Set(preview.days.map((day) => day.date)).size
+  const undecided = Object.keys(conflicts).filter((index) => decisions[Number(index)] === undefined).length
+  const blocked = unresolved > 0 || undecided > 0 || preview.days.length === 0 || saving
 
   const add = async () => {
-    if (saving || unresolved > 0 || preview.days.length === 0) return
+    if (blocked) return
     setSaving(true)
     try {
       const result = await importApi.save({
-        days: preview.days.map((day) => ({
+        days: preview.days.map((day, dayIndex) => ({
           date: day.date,
+          sourceWorkoutId: day.sourceWorkoutId,
           minutes: day.minutes,
           exercises: day.exercises.map((exercise) => {
             const { brief, chosen } = resolve(exercise, choices)
             // 미등록 운동이 남으면 버튼이 잠겨 여기에 오지 않는다
             return { source: exercise.source, exerciseId: brief!.id, remember: chosen, sets: exercise.sets }
           }),
+          onConflict: decisions[dayIndex],
         })),
       })
-      const added = result.days.reduce((sum, day) => sum + day.added, 0)
       const latest = result.days.reduce((a, b) => (a.date > b.date ? a : b))
-      showToast({ message: added === 0 ? '이미 가져온 기록이에요' : `${result.days.length}일 기록을 가져왔어요` })
+      showToast({ message: doneMessage(result.days) })
       // 붙여넣기 화면은 지나간 단계라 바꿔 간다 — 뒤로 가면 원래 기록 화면
-      navigate(paths.sessionDetail(latest.sessionId), { replace: true })
+      if (latest.sessionId === null) navigate(-1)
+      else navigate(paths.sessionDetail(latest.sessionId), { replace: true })
     } catch (err) {
       if (!isApiError(err)) throw err
+      const found = err.code === ErrorCodes.IMPORT_CONFLICT ? conflictsOf(err.errors) : {}
+      if (Object.keys(found).length > 0) {
+        // 아무것도 들어가지 않았다. 겹치는 일지마다 고르게 하고, 앞서 고른 것은 그대로 둔다
+        setConflicts((prev) => ({ ...prev, ...found }))
+        const first = Math.min(...Object.keys(found).map(Number))
+        requestAnimationFrame(() =>
+          document.getElementById(`import-day-${first}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }),
+        )
+        return
+      }
       showToast({ message: err.message, tone: 'danger' })
     } finally {
       setSaving(false)
@@ -208,7 +254,7 @@ export function ImportScreen() {
           <button
             type="button"
             className={styles.add}
-            disabled={unresolved > 0 || preview.days.length === 0 || saving}
+            disabled={blocked}
             onClick={() => void add()}
           >
             추가
@@ -226,25 +272,56 @@ export function ImportScreen() {
           ) : (
             <div className={`${group.card} ${styles.summary}`}>
               <span className={styles.summaryTitle}>
-                바디캘린더 기록 {preview.days.length}일 · {all.length}종목 · {setTotal}세트를 읽었어요
+                바디캘린더 기록 {dayTotal}일 · {all.length}종목 · {setTotal}세트를 읽었어요
               </span>
               {/* 다 맞췄을 때는 아무 말도 붙이지 않는다 — 초록으로 바뀌는 "추가" 버튼이 말한다(설계서 결정 11) */}
               {unresolved > 0 && (
                 <span className={styles.summaryWarn}>미등록 운동 {unresolved}개를 만들거나 고르면 추가할 수 있어요</span>
               )}
+              {undecided > 0 && (
+                <span className={styles.summaryWarn}>
+                  전에 가져온 기록과 겹치는 일지 {undecided}개를 어떻게 할지 골라 주세요
+                </span>
+              )}
             </div>
           )}
 
-          {preview.days.map((day) => (
-            <section key={day.date} className={group.session}>
+          {preview.days.map((day, dayIndex) => (
+            <section key={dayIndex} className={group.session}>
               <div className={group.sessionHead}>
-                <span className={group.sessionMeta}>{formatDayLabel(day.date)}</span>
+                <span className={group.sessionMeta}>
+                  {formatDayLabel(day.date)}
+                  {/* 같은 날 일지가 둘이면 무엇인지 알 수 있게 원본 번호를 붙인다 */}
+                  {day.sourceWorkoutId !== null && preview.days.filter((other) => other.date === day.date).length > 1 && (
+                    <span className={styles.journalNo}> {day.sourceWorkoutId}번째</span>
+                  )}
+                </span>
                 <span className={group.sessionSets}>
                   {day.minutes ? `${day.minutes}분 · ` : ''}
                   {day.exercises.reduce((sum, e) => sum + e.sets.length, 0)}세트
                 </span>
               </div>
-              {/* 그날 기록이 이미 있어도 따로 알리지 않고 그 뒤에 이어 붙인다(설계서 결정 6) */}
+              {/* 그날 기록이 이미 있어도 따로 알리지 않고 다음 회차로 넣는다(설계서 결정 6). 전에 가져온 기록과 겹치는데
+                  같은 일지인지 알 수 없을 때만 묻는다(결정 기록 D-28) */}
+              {conflicts[dayIndex] !== undefined && (
+                <div id={`import-day-${dayIndex}`} className={`${group.card} ${styles.conflict}`}>
+                  <span className={styles.conflictTitle}>{conflicts[dayIndex]}</span>
+                  <span className={styles.summaryNote}>따로 한 운동이면 새 회차로 추가해 주세요. 전에 가져온 기록은 그대로예요</span>
+                  <div className={styles.conflictActions} role="group" aria-label="겹치는 일지">
+                    {(['SKIP', 'ADD'] as const).map((choice) => (
+                      <button
+                        key={choice}
+                        type="button"
+                        className={decisions[dayIndex] === choice ? styles.choiceOn : styles.choice}
+                        aria-pressed={decisions[dayIndex] === choice}
+                        onClick={() => setDecisions((prev) => ({ ...prev, [dayIndex]: choice }))}
+                      >
+                        {choice === 'SKIP' ? '건너뛰기' : '새 회차로 추가'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {day.exercises.map((exercise, index) => {
                 const { brief, status } = resolve(exercise, choices)

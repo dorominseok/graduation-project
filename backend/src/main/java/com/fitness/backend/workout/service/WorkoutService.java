@@ -21,7 +21,9 @@ import com.fitness.backend.workout.web.WorkoutDtos.DayTimes;
 import com.fitness.backend.workout.web.WorkoutDtos.ExerciseGroup;
 import com.fitness.backend.workout.web.WorkoutDtos.ExerciseHistoryDay;
 import com.fitness.backend.workout.web.WorkoutDtos.ExerciseRef;
+import com.fitness.backend.workout.web.WorkoutDtos.ImportChoice;
 import com.fitness.backend.workout.web.WorkoutDtos.ImportDayResult;
+import com.fitness.backend.workout.web.WorkoutDtos.ImportedJournal;
 import com.fitness.backend.workout.web.WorkoutDtos.ImportedSet;
 import com.fitness.backend.workout.web.WorkoutDtos.LastPerformanceResponse;
 import com.fitness.backend.workout.web.WorkoutDtos.LastPerformanceSet;
@@ -71,6 +73,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class WorkoutService {
 
+    private static final int MINUTES_PER_DAY = 24 * 60;
+
     private final WorkoutSessionRepository sessionRepository;
     private final WorkoutSetRepository setRepository;
     private final ExerciseRepository exerciseRepository;
@@ -110,7 +114,7 @@ public class WorkoutService {
         WorkoutSession session = sessionRepository.findByUserIdAndPerformedOn(userId, performedOn)
                 .orElseThrow(() -> new IllegalStateException("방금 연 기록이 없다"));
         return new OpenDayResult(
-                toResponse(session, setRepository.findBySessionIdOrderByRecordedAtAsc(session.getId())), created);
+                toResponse(session, setRepository.findBySessionIdOrderByRecordedAtAscIdAsc(session.getId())), created);
     }
 
     /** 자정 넘김. 어제 마지막 세트가 구간 간격 안이면 어제, 아니면 오늘 */
@@ -119,7 +123,7 @@ public class WorkoutService {
         OffsetDateTime now = OffsetDateTime.now(clock);
         Duration gap = analysisProperties.durationPolicy().boutGap();
         boolean continuing = sessionRepository.findByUserIdAndPerformedOn(userId, yesterday)
-                .map(session -> setRepository.findBySessionIdOrderByRecordedAtAsc(session.getId()))
+                .map(session -> setRepository.findBySessionIdOrderByRecordedAtAscIdAsc(session.getId()))
                 .filter(sets -> !sets.isEmpty())
                 .map(sets -> Duration.between(sets.get(sets.size() - 1).getRecordedAt(), now).compareTo(gap) <= 0)
                 .orElse(false);
@@ -135,7 +139,8 @@ public class WorkoutService {
      */
     @Transactional
     public SetSaveResult addSet(Long userId, Long sessionId, CreateSetRequest request) {
-        mustFindSession(userId, sessionId);
+        // 아래에서 번호를 매기므로 그날 기록을 잠그고 시작한다
+        sessionRepository.findForUpdate(sessionId, userId).orElseThrow(WorkoutService::sessionNotFound);
 
         Optional<WorkoutSet> duplicate = setRepository.findBySessionIdAndClientSetId(sessionId, request.clientSetId());
         if (duplicate.isPresent()) {
@@ -152,8 +157,7 @@ public class WorkoutService {
         // 순번은 서버가 매긴다. 클라이언트가 정하게 두면 같은 번호를 두 번 보내
         // 1세트가 두 줄이 된다 — 화면이 세트를 셀 근거가 없어진다. 카드(종목, 회차)마다 센다
         short round = request.roundOrDefault();
-        short setNo = (short) (setRepository
-                .countBySessionIdAndExerciseIdAndRoundNo(sessionId, request.exerciseId(), round) + 1);
+        short setNo = (short) (setRepository.findMaxSetNo(sessionId, request.exerciseId(), round) + 1);
 
         // 측정 유형이 쓰지 않는 값은 담지 않는다. 맨몸 운동에 중량이 들어가면
         // 볼륨 집계가 부풀려져 부족한 부위를 충분한 것으로 오판한다.
@@ -173,61 +177,103 @@ public class WorkoutService {
     }
 
     /**
-     * 다른 앱에서 가져온 하루를 넣는다(「기록가져오기_설계서」 7장). 기록 열기와 세트 저장을 한 번에 한다.
+     * 다른 앱에서 가져온 하루를 넣는다(「기록가져오기_설계서」 7장). 기록 열기와 세트 저장을 한 번에 한다. 같은 날 일지가
+     * 여럿이면(오전·오후) 한꺼번에 받는다.
      *
      * <p>세트 하나하나는 {@link #addSet}과 같은 규칙이다 — 보이는 종목만(아니면 {@code 404}), 기록 방식이 꼭 받는
      * 값이 있어야 하고({@code 400}), 쓰지 않는 값은 버리며, 같은 {@code clientSetId}는 다시 넣지 않는다.
      * 저장 시각은 {@link ImportedSetTimes}가 정한다.
      *
-     * <p>그날 세트가 이미 있으면 다음 회차로 넣는다(V23, 결정 기록 D-22) — 앞서 한 운동과 카드가 섞이지 않게.
+     * <p>일지마다 어디에 놓을지는 {@link ImportPlanner}가 정한다 — 새 일지는 다음 회차로(V23, 결정 기록 D-22), 전에
+     * 가져온 일지면 없는 세트만 그 회차에. 어느 쪽인지 알 수 없으면 넣지 않고 {@code conflict}를 돌려준다(D-28).
+     * 사용자가 고른 답({@link ImportChoice})이 있으면 그대로 한다.
      *
-     * <p>그날 세트가 하나도 없었으면 {@code minutes}를 그날 운동 시간으로 둔다(결정 5) — 가져온 세트는 몇 초 사이에
-     * 저장돼 산출 시간이 1분 남짓이 된다. 이미 기록이 있던 날은 그 시간을 덮지 않는다.
+     * <p>그날 세트가 하나도 없었으면 {@code minutes}를 그날 운동 시간으로 둔다(결정 5, 일지가 여럿이면 더한다) — 가져온
+     * 세트는 몇 초 사이에 저장돼 산출 시간이 1분 남짓이 된다. 이미 기록이 있던 날은 그 시간을 덮지 않는다.
+     *
+     * @return 받은 일지 순서대로
      */
     @Transactional
-    public ImportDayResult importDay(Long userId, LocalDate date, Integer minutes, List<ImportedSet> sets) {
+    public List<ImportDayResult> importDay(Long userId, LocalDate date, List<ImportedJournal> journals) {
         OffsetDateTime now = OffsetDateTime.now(clock);
         if (date.isAfter(LocalDate.now(clock))) {
             throw new ApiException(ErrorCode.INVALID_DATE_RANGE, "미래 날짜로는 기록할 수 없습니다.");
         }
-        sessionRepository.insertIfAbsent(userId, date);
-        WorkoutSession session = sessionRepository.findByUserIdAndPerformedOn(userId, date)
-                .orElseThrow(() -> new IllegalStateException("방금 연 기록이 없다"));
-        List<WorkoutSet> existing = setRepository.findBySessionIdOrderByRecordedAtAsc(session.getId());
-        OffsetDateTime start = ImportedSetTimes.start(date, clock.getZone(),
-                existing.isEmpty() ? null : existing.get(existing.size() - 1).getRecordedAt(), sets.size(), now);
+        List<ImportedJournal> wanted = journals.stream().filter(journal -> !journal.skipped()).toList();
+        if (wanted.isEmpty()) {
+            // 모두 건너뛰면 아무것도 쓰지 않는다 — 빈 기록도 만들지 않는다
+            Long sessionId = sessionRepository.findByUserIdAndPerformedOn(userId, date)
+                    .map(WorkoutSession::getId).orElse(null);
+            return journals.stream().map(journal -> ImportDayResult.skipped(sessionId, journal.sets().size())).toList();
+        }
 
-        // 같은 날 기록이 있으면 다음 회차로. GTG(0)는 회차 번호를 세지 않는다
-        short round = (short) Math.min(WorkoutDtos.MAX_ROUND, existing.stream()
-                .filter(set -> !set.isGtg())
-                .mapToInt(WorkoutSet::getRoundNo).max().orElse(0) + 1);
+        sessionRepository.insertIfAbsent(userId, date);
+        WorkoutSession session = sessionRepository.findDayForUpdate(userId, date)
+                .orElseThrow(() -> new IllegalStateException("방금 연 기록이 없다"));
+        List<WorkoutSet> existing = setRepository.findBySessionIdOrderByRecordedAtAscIdAsc(session.getId());
+        List<ImportPlanner.Placement> placements = ImportPlanner.plan(existing, loadExercises(existing), journals);
+
+        OffsetDateTime at = ImportedSetTimes.start(date, clock.getZone(),
+                existing.isEmpty() ? null : existing.get(existing.size() - 1).getRecordedAt(),
+                wanted.stream().mapToInt(journal -> journal.sets().size()).sum(), now);
+        // GTG(0)는 회차 번호를 세지 않는다
+        int lastRound = existing.stream().filter(set -> !set.isGtg()).mapToInt(WorkoutSet::getRoundNo).max().orElse(0);
 
         Map<Long, Exercise> exercises = new HashMap<>();
-        int added = 0;
-        for (int i = 0; i < sets.size(); i++) {
-            ImportedSet set = sets.get(i);
-            Exercise exercise = exercises.computeIfAbsent(set.exerciseId(), id -> exerciseRepository
-                    .findVisible(id, userId)
-                    .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "종목을 찾을 수 없습니다.")));
-            MeasureType measureType = exercise.getMeasureType();
-            validateMeasureInput(measureType, set.weightKg(), set.reps(), set.durationSec());
+        List<ImportDayResult> results = new ArrayList<>();
+        int minutes = 0;
+        for (int j = 0; j < journals.size(); j++) {
+            ImportedJournal journal = journals.get(j);
+            ImportPlanner.Placement placement = placements.get(j);
+            int size = journal.sets().size();
+            if (journal.skipped()) {
+                results.add(ImportDayResult.skipped(session.getId(), size));
+                continue;
+            }
+            if (placement.conflict() != null && journal.choice() != ImportChoice.ADD) {
+                results.add(ImportDayResult.conflict(session.getId(), placement.conflict()));
+                continue;
+            }
 
-            short setNo = (short) (setRepository.countBySessionIdAndExerciseIdAndRoundNo(
-                    session.getId(), exercise.getId(), round) + 1);
-            // 실패 세트의 목표는 맞을 때만 둔다 — 바꾸기로 시간 종목을 골랐으면 목표 없이 본세트로
-            boolean failFits = set.targetReps() != null && measureType.requiresReps() && !set.warmup()
-                    && set.reps() != null && set.targetReps() > set.reps();
-            added += setRepository.insertIfAbsent(session.getId(), exercise.getId(), round, setNo,
-                    measureType.acceptsWeight() ? set.weightKg() : null,
-                    measureType.requiresReps() ? toShort(set.reps()) : null,
-                    measureType.requiresDuration() ? set.durationSec() : null,
-                    set.warmup(), failFits ? toShort(set.targetReps()) : null, null, start.plusSeconds(i), set.clientSetId());
+            Integer round = placement.round();
+            if (round == null) {
+                if (lastRound >= WorkoutDtos.MAX_ROUND) {
+                    // 마지막 회차에 밀어 넣지 않는다 — 앞서 한 운동과 카드가 섞인다
+                    throw new ApiException(ErrorCode.IMPORT_CONFLICT, "%d월 %d일은 %d회차까지 다 차서 더 넣을 수 없어요."
+                            .formatted(date.getMonthValue(), date.getDayOfMonth(), WorkoutDtos.MAX_ROUND));
+                }
+                round = ++lastRound;
+            }
+            int added = 0;
+            for (int i = 0; i < size; i++) {
+                ImportedSet set = journal.sets().get(i);
+                Exercise exercise = exercises.computeIfAbsent(set.exerciseId(), id -> exerciseRepository
+                        .findVisible(id, userId)
+                        .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "종목을 찾을 수 없습니다.")));
+                MeasureType measureType = exercise.getMeasureType();
+                validateMeasureInput(measureType, set.weightKg(), set.reps(), set.durationSec());
+                OffsetDateTime recordedAt = at;
+                at = at.plusSeconds(1);
+                if (placement.present().contains(i)) {
+                    continue;
+                }
+                short setNo = (short) (setRepository.findMaxSetNo(session.getId(), exercise.getId(),
+                        round.shortValue()) + 1);
+                added += setRepository.insertIfAbsent(session.getId(), exercise.getId(), round.shortValue(), setNo,
+                        set.weightFor(measureType), set.repsFor(measureType), set.durationFor(measureType),
+                        set.warmup(), set.targetFor(measureType), null, recordedAt,
+                        placement.useAddedId() ? set.addedId() : set.clientSetId());
+            }
+            if (added > 0 && journal.minutes() != null) {
+                minutes += journal.minutes();
+            }
+            results.add(new ImportDayResult(session.getId(), added, size - added, 0, null));
         }
 
-        if (existing.isEmpty() && added > 0 && minutes != null && minutes > 0) {
-            session.changeDurationOverrideSec(minutes * 60);
+        if (existing.isEmpty() && minutes > 0) {
+            session.changeDurationOverrideSec(Math.min(minutes, MINUTES_PER_DAY) * 60);
         }
-        return new ImportDayResult(session.getId(), added, sets.size() - added);
+        return results;
     }
 
     /**
@@ -237,14 +283,14 @@ public class WorkoutService {
      */
     public Optional<SessionResponse> dayOf(Long userId, LocalDate date) {
         return sessionRepository.findByUserIdAndPerformedOn(userId, date)
-                .map(session -> toResponse(session, setRepository.findBySessionIdOrderByRecordedAtAsc(session.getId())))
+                .map(session -> toResponse(session, setRepository.findBySessionIdOrderByRecordedAtAscIdAsc(session.getId())))
                 .filter(day -> !day.exercises().isEmpty());
     }
 
     /** 세션 상세. */
     public SessionResponse getSession(Long userId, Long sessionId) {
         WorkoutSession session = mustFindSession(userId, sessionId);
-        return toResponse(session, setRepository.findBySessionIdOrderByRecordedAtAsc(sessionId));
+        return toResponse(session, setRepository.findBySessionIdOrderByRecordedAtAscIdAsc(sessionId));
     }
 
     /**
@@ -261,7 +307,7 @@ public class WorkoutService {
         }
 
         List<Long> sessionIds = page.getContent().stream().map(WorkoutSession::getId).toList();
-        List<WorkoutSet> sets = setRepository.findBySessionIdInOrderByRecordedAtAsc(sessionIds);
+        List<WorkoutSet> sets = setRepository.findBySessionIdInOrderByRecordedAtAscIdAsc(sessionIds);
         Map<Long, Exercise> exercises = loadExercises(sets);
         Map<Long, List<WorkoutSet>> bySession = sets.stream()
                 .collect(Collectors.groupingBy(WorkoutSet::getSessionId));
@@ -291,7 +337,7 @@ public class WorkoutService {
 
         WorkoutSession session = sessions.get(0);
         List<WorkoutSet> all = setRepository
-                .findBySessionIdAndExerciseIdOrderByRoundNoAscSetNoAsc(session.getId(), exerciseId).stream()
+                .findBySessionIdAndExerciseIdOrderByRoundNoAscRecordedAtAscIdAsc(session.getId(), exerciseId).stream()
                 .filter(set -> set.isGtg() == gtg)
                 .toList();
         int lastRound = all.stream().mapToInt(WorkoutSet::getRoundNo).max().orElse(1);
@@ -317,7 +363,7 @@ public class WorkoutService {
         List<Long> sessionIds = page.getContent().stream().map(WorkoutSession::getId).toList();
         Map<Long, List<LastPerformanceSet>> setsBySession = sessionIds.isEmpty()
                 ? Map.of()
-                : setRepository.findBySessionIdInAndExerciseIdOrderByRoundNoAscSetNoAsc(sessionIds, exerciseId).stream()
+                : setRepository.findBySessionIdInAndExerciseIdOrderByRoundNoAscRecordedAtAscIdAsc(sessionIds, exerciseId).stream()
                         .collect(Collectors.groupingBy(WorkoutSet::getSessionId,
                                 Collectors.mapping(LastPerformanceSet::of, Collectors.toList())));
         return page.map(session -> new ExerciseHistoryDay(session.getId(), session.getPerformedOn(),
@@ -345,7 +391,7 @@ public class WorkoutService {
             return Map.of();
         }
         Map<Long, List<WorkoutSet>> bySession = setRepository
-                .findBySessionIdInOrderByRecordedAtAsc(sessions.stream().map(WorkoutSession::getId).toList())
+                .findBySessionIdInOrderByRecordedAtAscIdAsc(sessions.stream().map(WorkoutSession::getId).toList())
                 .stream()
                 .collect(Collectors.groupingBy(WorkoutSet::getSessionId));
         return sessions.stream().collect(Collectors.toMap(WorkoutSession::getId,
@@ -391,7 +437,7 @@ public class WorkoutService {
             session.changeCardOrder(request.exerciseOrder().stream().map(id -> ExerciseOrder.key(id, 1)).toList());
         }
 
-        return toResponse(session, setRepository.findBySessionIdOrderByRecordedAtAsc(sessionId));
+        return toResponse(session, setRepository.findBySessionIdOrderByRecordedAtAscIdAsc(sessionId));
     }
 
     /** 하루 기록 삭제. 세트는 FK {@code ON DELETE CASCADE}로 함께 지워진다. */
@@ -487,8 +533,11 @@ public class WorkoutService {
     }
 
     private WorkoutSession mustFindSession(Long userId, Long sessionId) {
-        return sessionRepository.findByIdAndUserId(sessionId, userId)
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "운동 기록을 찾을 수 없습니다."));
+        return sessionRepository.findByIdAndUserId(sessionId, userId).orElseThrow(WorkoutService::sessionNotFound);
+    }
+
+    private static ApiException sessionNotFound() {
+        return new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "운동 기록을 찾을 수 없습니다.");
     }
 
     private static void validateMeasureInput(MeasureType measureType, BigDecimal weightKg, Integer reps,

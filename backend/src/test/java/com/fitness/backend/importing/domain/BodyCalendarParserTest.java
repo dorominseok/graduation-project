@@ -2,6 +2,7 @@ package com.fitness.backend.importing.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.fitness.backend.common.error.ApiException;
 import com.fitness.backend.common.error.ErrorCode;
@@ -117,5 +118,18 @@ class BodyCalendarParserTest {
                 .containsExactly("벤치 프레스: 바벨", "덤벨 컬");
         assertThat(log.days().get(0).exercises().get(0).sets()).hasSize(1);
         assertThat(log.unknownLines()).containsExactly("2세트 90lb 10회");
+    }
+
+    @Test
+    @DisplayName("같은 날짜라도 일지 번호가 다르면 따로 — 글에 나온 순서대로, N분도 일지마다. 번호가 없는 일지도 따로")
+    void sameDateDifferentNumbers() {
+        String body = "\n\n자유 운동 %d분\n\n덤벨 컬\n1세트 10kg 12회\n\n";
+        String text = D1 + " 바디캘린더 1,472번째 운동 일지" + body.formatted(40)
+                + D1 + " 바디캘린더 1471번째 운동 일지" + body.formatted(20)
+                + D1 + " 바디캘린더 운동 일지" + body.formatted(10);
+
+        assertThat(BodyCalendarParser.parse(text).days())
+                .extracting(ParsedDay::date, ParsedDay::sourceWorkoutId, ParsedDay::minutes)
+                .containsExactly(tuple(D1, "1472", 40), tuple(D1, "1471", 20), tuple(D1, null, 10));
     }
 }

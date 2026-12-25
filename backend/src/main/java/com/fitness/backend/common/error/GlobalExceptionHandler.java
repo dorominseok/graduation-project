@@ -57,7 +57,7 @@ public class GlobalExceptionHandler {
         } else {
             log.debug("[{}] {}", code, e.getMessage());
         }
-        return build(code, e.getMessage(), request, null);
+        return build(code, e.getMessage(), request, e.errors());
     }
 
     /**

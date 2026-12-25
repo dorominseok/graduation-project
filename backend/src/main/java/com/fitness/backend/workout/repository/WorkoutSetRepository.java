@@ -13,8 +13,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface WorkoutSetRepository extends JpaRepository<WorkoutSet, Long> {
 
-    /** 정렬 기준은 저장 시각이다 — {@code setNo}는 구멍이 날 수 있어 순서를 못 맡긴다 */
-    List<WorkoutSet> findBySessionIdOrderByRecordedAtAsc(Long sessionId);
+    /** 정렬 기준은 저장 시각이다 — {@code setNo}는 구멍이 날 수 있어 순서를 못 맡긴다. 시각이 같으면 id 순 */
+    List<WorkoutSet> findBySessionIdOrderByRecordedAtAscIdAsc(Long sessionId);
 
     /** 멱등 처리. 이미 있으면 저장하지 않고 이 세트를 그대로 돌려준다 */
     Optional<WorkoutSet> findBySessionIdAndClientSetId(Long sessionId, UUID clientSetId);
@@ -50,20 +50,30 @@ public interface WorkoutSetRepository extends JpaRepository<WorkoutSet, Long> {
                        @Param("recordedAt") OffsetDateTime recordedAt,
                        @Param("clientSetId") UUID clientSetId);
 
-    /** {@code setNo} 자동 부여용. 같은 세션 안 같은 카드(종목, 회차)의 세트 수 + 1이 다음 번호다 */
-    int countBySessionIdAndExerciseIdAndRoundNo(Long sessionId, Long exerciseId, short roundNo);
+    /**
+     * {@code setNo} 자동 부여용. 같은 카드(종목, 회차)에서 가장 큰 번호이고, 여기에 1을 더한 것이 다음 번호다.
+     *
+     * <p>세트 수로 세면 중간 세트를 지운 뒤 이미 있는 번호가 다시 나온다(1·2·3·4에서 2를 지우면 다음이 또 4).
+     */
+    @Query("""
+            select coalesce(max(w.setNo), 0) from WorkoutSet w
+             where w.sessionId = :sessionId and w.exerciseId = :exerciseId and w.roundNo = :roundNo
+            """)
+    int findMaxSetNo(@Param("sessionId") Long sessionId,
+                     @Param("exerciseId") Long exerciseId,
+                     @Param("roundNo") short roundNo);
 
     Optional<WorkoutSet> findByIdAndSessionId(Long id, Long sessionId);
 
     int countBySessionId(Long sessionId);
 
     /** 히스토리 목록의 세트 수·종목 목록을 한 번에 채운다. 세션마다 조회하면 N+1이다 */
-    List<WorkoutSet> findBySessionIdInOrderByRecordedAtAsc(List<Long> sessionIds);
+    List<WorkoutSet> findBySessionIdInOrderByRecordedAtAscIdAsc(List<Long> sessionIds);
 
-    /** 직전 수행 기록. 회차 안에서는 {@code setNo} 순서가 곧 수행 순서다 */
-    List<WorkoutSet> findBySessionIdAndExerciseIdOrderByRoundNoAscSetNoAsc(Long sessionId, Long exerciseId);
+    /** 직전 수행 기록. 회차 안의 수행 순서는 상세와 같이 저장 시각 순이다 — {@code setNo}에 맡기지 않는다 */
+    List<WorkoutSet> findBySessionIdAndExerciseIdOrderByRoundNoAscRecordedAtAscIdAsc(Long sessionId, Long exerciseId);
 
-    List<WorkoutSet> findBySessionIdInAndExerciseIdOrderByRoundNoAscSetNoAsc(List<Long> sessionIds, Long exerciseId);
+    List<WorkoutSet> findBySessionIdInAndExerciseIdOrderByRoundNoAscRecordedAtAscIdAsc(List<Long> sessionIds, Long exerciseId);
 
     /** 카드 단위 삭제. 그 회차의 그 종목 세트를 한 번에 지운다 */
     int deleteBySessionIdAndExerciseIdAndRoundNo(Long sessionId, Long exerciseId, short roundNo);

@@ -804,7 +804,7 @@ export interface PushSubscriptionRequest {
 /** 이름 맞추기 결과. `SIMILAR`는 추가를 막지 않고, `UNREGISTERED`만 막는다 */
 export type ImportStatus = 'MATCHED' | 'SIMILAR' | 'UNREGISTERED'
 
-/** 웜업은 워밍업 세트로, 드랍·실패는 본세트로 저장된다(실패는 해낸 횟수로) */
+/** 웜업은 워밍업 세트로, 드랍은 본세트로, 실패는 실패 세트로 저장된다(결정 기록 D-15) */
 export type ImportSetKind = 'SET' | 'WARMUP' | 'DROP' | 'FAIL'
 
 /** 세트 하나. 미리보기 응답과 저장 요청이 같은 모양이다 — 받은 그대로 돌려보낸다 */
@@ -838,8 +838,11 @@ export interface ImportPreviewExercise {
   sets: ImportSet[]
 }
 
+/** 일지 하나. 같은 날 일지가 둘이면(오전·오후) 같은 날짜가 두 번 온다 */
 export interface ImportPreviewDay {
   date: string
+  /** 원본의 일지 번호("472번째"의 472). 저장 요청에 그대로 돌려보낸다. 없으면 null */
+  sourceWorkoutId: string | null
   /** 요약 줄의 "N분". 없으면 null */
   minutes: number | null
   exercises: ImportPreviewExercise[]
@@ -849,14 +852,28 @@ export interface ImportPreview {
   days: ImportPreviewDay[]
 }
 
+/** 전에 가져온 기록과 겹치는 일지(409 IMPORT_CONFLICT)를 어떻게 할지 — 새 회차로 추가, 건너뛰기 */
+export type ImportChoice = 'ADD' | 'SKIP'
+
 export interface ImportRequest {
   days: {
     date: string
+    sourceWorkoutId: string | null
     minutes: number | null
     exercises: { source: string; exerciseId: number; remember: boolean; sets: ImportSet[] }[]
+    /** 409를 받은 일지만 보낸다 */
+    onConflict?: ImportChoice
   }[]
 }
 
 export interface ImportResult {
-  days: { date: string; sessionId: number; added: number; alreadyThere: number }[]
+  /** 요청의 days와 같은 순서. sessionId는 건너뛰기만 했고 그날 기록도 없으면 null */
+  days: {
+    date: string
+    sourceWorkoutId: string | null
+    sessionId: number | null
+    added: number
+    alreadyThere: number
+    skipped: number
+  }[]
 }

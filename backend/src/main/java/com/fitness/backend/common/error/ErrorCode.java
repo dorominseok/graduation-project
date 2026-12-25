@@ -32,6 +32,7 @@ public enum ErrorCode {
 
     EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),
     DAY_ALREADY_RECORDED(HttpStatus.CONFLICT, "그 날짜에는 이미 기록이 있습니다."),
+    IMPORT_CONFLICT(HttpStatus.CONFLICT, "전에 가져온 기록과 겹치는 일지가 있어요."),
     GROUP_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "그룹 한도를 넘었습니다."),
     ROUTINE_FEEDBACK_EXISTS(HttpStatus.CONFLICT, "이미 답한 루틴입니다."),
     EXERCISE_NAME_TAKEN(HttpStatus.CONFLICT, "이미 있는 종목 이름이에요."),

@@ -1,5 +1,7 @@
 package com.fitness.backend.common.error;
 
+import java.util.List;
+
 /**
  * 애플리케이션이 의도적으로 발생시키는 오류. {@link ErrorCode}를 갖고 있어
  * 예외 핸들러가 상태 코드와 응답 본문을 만들 수 있다.
@@ -11,23 +13,35 @@ package com.fitness.backend.common.error;
 public class ApiException extends RuntimeException {
 
     private final transient ErrorCode errorCode;
+    private final transient List<ErrorResponse.FieldError> errors;
 
     public ApiException(ErrorCode errorCode) {
         this(errorCode, errorCode.defaultMessage());
     }
 
     public ApiException(ErrorCode errorCode, String message) {
+        this(errorCode, message, List.of());
+    }
+
+    /** @param errors 요청의 어느 자리가 왜 막혔는지 — 여러 개를 한 번에 보내는 요청에서 쓴다 */
+    public ApiException(ErrorCode errorCode, String message, List<ErrorResponse.FieldError> errors) {
         super(message);
         this.errorCode = errorCode;
+        this.errors = List.copyOf(errors);
     }
 
     public ApiException(ErrorCode errorCode, String message, Throwable cause) {
         super(message, cause);
         this.errorCode = errorCode;
+        this.errors = List.of();
     }
 
     public ErrorCode errorCode() {
         return errorCode;
+    }
+
+    public List<ErrorResponse.FieldError> errors() {
+        return errors;
     }
 
     /** 자주 쓰는 404를 짧게 만든다. */
