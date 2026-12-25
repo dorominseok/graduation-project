@@ -204,11 +204,11 @@ export interface WorkoutSession {
   id: number
   performedOn: string
   routineId: number | null
-  /** 첫 세트 저장 시각. 세트가 없으면 null */
+  /** 첫 세트 저장 시각. 세트가 없거나, 가져온 세트가 섞여 있으면(언제 했는지 모른다) null */
   startedAt: string | null
-  /** 마지막 세트 저장 시각 */
+  /** 마지막 세트 저장 시각. null인 때는 startedAt과 같다 */
   endedAt: string | null
-  /** 30분 넘는 공백에서 나눈 구간들의 합. 사후 입력만 있으면 null */
+  /** 30분 넘는 공백에서 나눈 구간들의 합 + 가져온 회차의 일지 시간. 둘 다 없으면 null */
   durationSec: number | null
   durationOverrideSec: number | null
   effectiveDurationSec: number | null
@@ -232,8 +232,9 @@ export interface CardRef {
 /** 회차 하나의 시각과 시간. 하루 기록의 시각·시간과 같은 계산을 그 회차의 세트로 한다 */
 export interface RoundTimes {
   round: number
+  /** 가져온 회차는 언제 했는지 몰라 null */
   startedAt: string | null
-  /** 사후 입력만 있으면 null */
+  /** 가져온 회차는 일지에 적힌 시간. 사후 입력만 있거나 일지에 시간이 없으면 null */
   durationSec: number | null
 }
 

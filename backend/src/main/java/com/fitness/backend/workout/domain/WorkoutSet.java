@@ -147,6 +147,14 @@ public class WorkoutSet {
         }
     }
 
+    /**
+     * 다른 앱에서 가져온 세트인지. 화면이 만드는 {@code clientSetId}는 버전 4, 가져오기의 고정 번호는 버전 5다. 가져온 세트의
+     * 저장 시각은 지어낸 값이라 시각·시간 계산에 쓰지 않는다
+     */
+    public boolean isImported() {
+        return clientSetId.version() == 5;
+    }
+
     /** 몸무게를 고친다. {@code null}은 "바꾸지 않음"이다 */
     public void changeBodyWeight(BigDecimal bodyWeightKg) {
         if (bodyWeightKg != null) {

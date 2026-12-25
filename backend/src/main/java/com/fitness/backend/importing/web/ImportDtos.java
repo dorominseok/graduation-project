@@ -91,7 +91,7 @@ public final class ImportDtos {
      * 일지 하나.
      *
      * @param sourceWorkoutId 미리보기의 {@code sourceWorkoutId} 그대로. 같은 날짜를 두 번 보내려면 이 번호가 달라야 한다
-     * @param minutes         미리보기의 {@code minutes} 그대로. 그날 기록이 비어 있었을 때만 운동 시간이 된다
+     * @param minutes         미리보기의 {@code minutes} 그대로. 그 일지가 들어간 회차의 운동 시간이 된다
      * @param onConflict      {@code 409 IMPORT_CONFLICT}를 받은 일지를 어떻게 할지. 묻기 전에는 보내지 않는다
      */
     public record ImportDay(

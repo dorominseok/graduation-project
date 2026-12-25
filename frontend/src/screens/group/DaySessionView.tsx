@@ -33,7 +33,8 @@ function formatClock(iso: string): string {
  * 운동 머리 한 줄 — "오후 7:12 시작 · 1시간 10분". 하루에 두 번 운동했으면 시간은 둘을 더한 것이다.
  *
  * <p>나중에 입력한 기록인지는 표시하지 않는다 — 기록을 의심하는 표시처럼 읽힌다. 시작 시각은
- * 운동 시간이 있을 때만 적는다. 없으면 나중에 입력한 기록이라 저장 시각이 운동한 시각이 아니다.
+ * 운동 시간이 있을 때만 적는다. 없으면 나중에 입력한 기록이라 저장 시각이 운동한 시각이 아니다. 다른 앱에서 가져온
+ * 기록은 시각을 몰라 시간만 온다.
  */
 function metaOf(startedAt: string | null, durationSec: number | null): string[] {
   const parts: string[] = []

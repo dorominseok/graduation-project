@@ -53,7 +53,7 @@ public class WorkoutSession extends BaseTimeEntity {
     @Column(name = "routine_id")
     private Long routineId;
 
-    /** 사용자가 직접 넣은 운동 시간 보정값. 있으면 산출값보다 우선한다 */
+    /** 사용자가 직접 넣은 하루 운동 시간 보정값. 있으면 산출값보다 우선한다 */
     @Column(name = "duration_override_sec")
     private Integer durationOverrideSec;
 
@@ -67,6 +67,15 @@ public class WorkoutSession extends BaseTimeEntity {
     @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(name = "card_order", columnDefinition = "text[]")
     private List<String> cardOrder;
+
+    /**
+     * 가져온 회차의 운동 시간(V26, 결정 기록 D-29) — 일지에 적힌 {@code N분}을 {@code "회차:분"}으로. 가져온 세트의 저장 시각은
+     * 지어낸 값({@link ImportedSetTimes})이라 시간을 잴 수 없다. 그 회차의 가져온 세트를 모두 지우면 남아 있어도 세지 않는다
+     */
+    @Getter(AccessLevel.NONE)
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    @Column(name = "imported_minutes", columnDefinition = "text[]")
+    private List<String> importedMinutes;
 
     /** 그날 루틴을 잇는다. 루틴과 하루 기록은 날짜로 1:1이다 */
     public void linkRoutine(Long routineId) {
@@ -94,6 +103,24 @@ public class WorkoutSession extends BaseTimeEntity {
         if (cardOrder != null && cardOrder.contains(key)) {
             changeCardOrder(cardOrder.stream().filter(it -> !it.equals(key)).toList());
         }
+    }
+
+    /** 가져온 회차의 운동 시간(분). 일지에 없었으면 {@code null} */
+    public Integer importedMinutesOf(int round) {
+        return importedMinutes == null ? null : importedMinutes.stream()
+                .filter(it -> it.startsWith(round + ":"))
+                .map(it -> Integer.valueOf(it.substring(it.indexOf(':') + 1)))
+                .findFirst().orElse(null);
+    }
+
+    /** 가져온 회차의 운동 시간을 정한다. {@code null}이나 0이면 지운다 */
+    public void changeImportedMinutes(int round, Integer minutes) {
+        List<String> next = new ArrayList<>(importedMinutes == null ? List.of() : importedMinutes);
+        next.removeIf(it -> it.startsWith(round + ":"));
+        if (minutes != null && minutes > 0) {
+            next.add(round + ":" + minutes);
+        }
+        this.importedMinutes = next.isEmpty() ? null : next;
     }
 
     /** 사용자가 직접 넣는 운동 시간. {@code null}이면 보정을 해제하고 산출값으로 돌아간다 */

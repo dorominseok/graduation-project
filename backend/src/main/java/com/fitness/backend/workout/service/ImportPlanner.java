@@ -118,8 +118,7 @@ final class ImportPlanner {
                                              Map<Long, Exercise> exercises) {
         Map<Short, List<WorkoutSet>> imported = new TreeMap<>();
         open.values().stream()
-                // 화면이 만든 번호는 버전 4, 가져오기의 고정 번호는 버전 5다
-                .filter(set -> set.getClientSetId().version() == 5)
+                .filter(WorkoutSet::isImported)
                 .sorted((a, b) -> {
                     int byTime = a.getRecordedAt().compareTo(b.getRecordedAt());
                     return byTime != 0 ? byTime : a.getId().compareTo(b.getId());
