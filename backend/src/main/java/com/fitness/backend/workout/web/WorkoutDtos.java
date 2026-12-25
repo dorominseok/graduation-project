@@ -293,9 +293,12 @@ public final class WorkoutDtos {
         ADD, SKIP
     }
 
-    /** 사용자에게 물어야 하는 까닭 — 전에 가져온 기록과 값이 다름, 번호만 다르고 똑같은 기록이 있음 */
+    /**
+     * 사용자에게 물어야 하는 까닭 — 전에 가져온 기록과 값이 다름, 번호 없이 가져온 기록의 일부와만 같음(D-30), 번호만 다르고
+     * 똑같은 기록이 있음
+     */
     public enum ImportConflict {
-        DIFFERENT, IDENTICAL
+        DIFFERENT, PARTIAL, IDENTICAL
     }
 
     /**

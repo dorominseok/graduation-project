@@ -175,6 +175,7 @@ public class ImportService {
         return new ApiException(ErrorCode.IMPORT_CONFLICT, message, conflicts.entrySet().stream()
                 .map(entry -> new ErrorResponse.FieldError("days[" + entry.getKey() + "]", switch (entry.getValue()) {
                     case DIFFERENT -> "전에 가져온 기록과 내용이 달라요";
+                    case PARTIAL -> "전에 가져온 기록과 일부만 같아요";
                     case IDENTICAL -> "이날 똑같은 기록이 이미 있어요";
                 }))
                 .toList());

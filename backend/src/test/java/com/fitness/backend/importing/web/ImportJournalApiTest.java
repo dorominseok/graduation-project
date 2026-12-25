@@ -44,7 +44,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * 같은 날 일지가 여럿일 때와, 전에 가져온 기록과 겹칠 때(결정 기록 D-28), 가져온 회차의 운동 시간(D-29).
+ * 같은 날 일지가 여럿일 때와, 전에 가져온 기록과 겹칠 때(결정 기록 D-28·D-30), 가져온 회차의 운동 시간(D-29).
  *
  * <p>{@code 409}가 정말 모두 되돌리는지 봐야 해서 테스트에 트랜잭션을 걸지 않는다. 만든 계정은 끝나고 지운다.
  * 번호를 모르던 때(2026-12 이전)의 기록은 {@code sourceWorkoutId} 없이 저장해 만든다 — 고정 번호가 그때와 같다.
@@ -145,13 +145,7 @@ class ImportJournalApiTest {
     @Test
     @DisplayName("한 날로 합쳐 가져왔던 두 일지도 같은 글이면 알아본다")
     void legacyMergedRetry() throws Exception {
-        // 그때는 같은 날짜를 한 날로 합쳤다 — 벤치프레스가 두 번 나오는 하루
-        ObjectNode request = requestOf(preview(journal(1, A) + "\n" + journal(2, B)));
-        ArrayNode days = (ArrayNode) request.get("days");
-        ((ArrayNode) days.get(0).get("exercises")).addAll((ArrayNode) days.get(1).get("exercises"));
-        days.remove(1);
-        ((ObjectNode) days.get(0)).remove("sourceWorkoutId");
-        send(request).andExpect(counts(0, 4, 0));
+        saveMergedWithoutNumbers();
         List<Map<String, Object>> before = rawRows();
 
         send(requestOf(preview(journal(1, A) + "\n" + journal(2, B))))
@@ -184,6 +178,81 @@ class ImportJournalApiTest {
         send(request).andExpect(counts(0, 0, 2));
         save(journal(2, B)).andExpect(counts(0, 0, 2));
         assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "2:1:80x5", "2:2:80x5");
+    }
+
+    // ── 번호를 모르던 때의 기록과 일부만 같은 것(D-30)
+
+    @Test
+    @DisplayName("번호 없던 기록의 일부와만 같으면 묻는다 — 고르기 전에는 세트도 시간도 그대로, 추가하면 새 회차에만")
+    void partOfLegacyRecord() throws Exception {
+        for (String text : List.of(journal(2, "1세트 60kg 10회"), timed(2, 25, "1세트 60kg 10회"))) {
+            jdbc.update("delete from workout_sessions where user_id = ?", userId);
+            saveWithoutNumbers(journal(1, A));
+            List<Map<String, Object>> before = rawRows();
+
+            ObjectNode request = requestOf(preview(text));
+            send(request).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.errors[0].field").value("days[0]"))
+                    .andExpect(jsonPath("$.errors[0].reason").value("전에 가져온 기록과 일부만 같아요"));
+            choose(request, 0, "SKIP");
+            send(request).andExpect(status().isCreated()).andExpect(jsonPath("$.days[0].skipped").value(1));
+            assertThat(rawRows()).isEqualTo(before);
+            assertThat(roundTimes()).containsExactly("1:-:-");
+
+            choose(request, 0, "ADD");
+            send(request).andExpect(status().isCreated()).andExpect(counts(0, 1, 0));
+            assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "2:1:60x10");
+            assertThat(roundTimes()).containsExactly("1:-:-", text.contains("25분") ? "2:-:1500" : "2:-:-");
+
+            // 다음부터는 묻지 않는다
+            save(text).andExpect(status().isCreated()).andExpect(counts(0, 0, 1));
+        }
+    }
+
+    @Test
+    @DisplayName("번호가 없는 글도 넣어 둔 기록의 일부와만 같으면 묻는다")
+    void partOfRecordWithoutNumber() throws Exception {
+        saveWithoutNumbers(journal(1, A));
+        ObjectNode request = requestOf(preview(timed(1, 25, "1세트 60kg 10회")));
+        ((ObjectNode) request.get("days").get(0)).remove("sourceWorkoutId");
+        send(request).andExpect(status().isConflict());
+        assertThat(roundTimes()).containsExactly("1:-:-");
+
+        choose(request, 0, "ADD");
+        send(request).andExpect(counts(0, 1, 0));
+        send(request).andExpect(counts(0, 0, 1));
+        assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "2:1:60x10");
+    }
+
+    @Test
+    @DisplayName("한 회차에 합쳐진 옛 기록은 두 일지를 함께 넣으면 알아보고, 하나만 넣으면 묻는다")
+    void oneOfMergedLegacyJournals() throws Exception {
+        saveMergedWithoutNumbers();
+        send(requestOf(preview(journal(1, A) + "\n" + journal(2, B))))
+                .andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+        save(timed(1, 40, A)).andExpect(status().isConflict());
+        assertThat(roundTimes()).containsExactly("1:-:-");
+        assertThat(rows()).hasSize(4);
+    }
+
+    @Test
+    @DisplayName("번호 없던 기록이 두 회차에 나뉘어 있으면 묻는다 — 어느 회차의 시간인지 모른다")
+    void legacyRecordInTwoRounds() throws Exception {
+        String text = timed(1, 40, "1세트 60kg 10회", "2세트 60kg 10회", "3세트 65kg 8회");
+        saveWithoutNumbers(journal(1, "1세트 60kg 10회", "2세트 60kg 10회", "3세트 65kg 8회"));
+        jdbc.update("update workout_sets set round_no = 2, set_no = 1 where set_no = 3"
+                + " and session_id = (select id from workout_sessions where user_id = ?)", userId);
+
+        save(text).andExpect(status().isConflict());
+        assertThat(roundTimes()).containsExactly("1:-:-", "2:-:-");
+    }
+
+    @Test
+    @DisplayName("번호 없던 기록과 통째로 같으면 묻지 않고 비어 있던 시간만 채운다")
+    void wholeLegacyRecordGetsItsTime() throws Exception {
+        saveWithoutNumbers(journal(1, A));
+        save(timed(1, 40, A)).andExpect(status().isCreated()).andExpect(counts(0, 0, 2));
+        assertThat(roundTimes()).containsExactly("1:-:2400");
     }
 
     // ── 무엇인지 알 수 없는 것
@@ -474,6 +543,38 @@ class ImportJournalApiTest {
     }
 
     @Test
+    @DisplayName("직접 고친 하루 시간은 같은 일지를 다시 넣어도, 새 회차를 더해도 그대로다. 보정을 풀면 계산한 시간")
+    void manualOverrideIsKept() throws Exception {
+        save(timed(1, 40, A));
+        overrideDuration(3000);
+        save(timed(1, 40, A)).andExpect(counts(0, 0, 2));
+        assertThat(dayTime()).isEqualTo("-:3000");
+
+        save(timed(2, 25, B)).andExpect(counts(0, 2, 0));
+        save(timed(1, 40, "1세트 60kg 10회", "2세트 60kg 10회", "3세트 65kg 8회")).andExpect(counts(0, 1, 2));
+        assertThat(dayTime()).isEqualTo("-:3000");
+        assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+
+        overrideDuration(0);
+        assertThat(dayTime()).isEqualTo("-:3900");
+    }
+
+    @Test
+    @DisplayName("회차 시간을 채워도 하루 보정값은 V26 전에 가져오기가 넣은 값(첫 일지나 앞 일지들의 합)일 때만 푼다")
+    void onlyImportedOverrideIsReleased() throws Exception {
+        String both = timed(1, 40, A) + "\n" + timed(2, 25, B);
+        save(both);
+        for (int override : new int[] {40 * 60, 65 * 60, 50 * 60, 25 * 60}) {
+            jdbc.update("update workout_sessions set imported_minutes = null, duration_override_sec = ? where user_id = ?",
+                    override, userId);
+            save(both).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+            assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+            boolean fromImport = override == 40 * 60 || override == 65 * 60;
+            assertThat(dayTime()).isEqualTo("-:" + (fromImport ? 3900 : override));
+        }
+    }
+
+    @Test
     @DisplayName("회차가 없던 때 한 회차에 합쳐진 두 일지를 다시 넣어도 시간이 줄지 않는다. 비어 있으면 둘을 더해 채운다")
     void journalsMergedIntoOneRound() throws Exception {
         String both = timed(1, 40, A) + "\n" + timed(2, 25, B);
@@ -586,6 +687,16 @@ class ImportJournalApiTest {
         send(request).andExpect(status().isCreated());
     }
 
+    /** 번호를 모르던 때는 같은 날짜를 한 날로 합쳤다 — 벤치프레스가 두 번 나오는 하루 */
+    private void saveMergedWithoutNumbers() throws Exception {
+        ObjectNode request = requestOf(preview(journal(1, A) + "\n" + journal(2, B)));
+        ArrayNode days = (ArrayNode) request.get("days");
+        ((ArrayNode) days.get(0).get("exercises")).addAll((ArrayNode) days.get(1).get("exercises"));
+        days.remove(1);
+        ((ObjectNode) days.get(0)).remove("sourceWorkoutId");
+        send(request).andExpect(counts(0, 4, 0));
+    }
+
     private static void choose(ObjectNode request, int index, String choice) {
         ((ObjectNode) request.get("days").get(index)).put("onConflict", choice);
     }
@@ -607,6 +718,14 @@ class ImportJournalApiTest {
     private List<Map<String, Object>> rawRows() {
         return jdbc.queryForList("select w.* from workout_sets w join workout_sessions s on s.id = w.session_id"
                 + " where s.user_id = ? order by w.id", userId);
+    }
+
+    /** 하루 시간 직접 고치기. 0이면 보정 해제 */
+    private void overrideDuration(int seconds) throws Exception {
+        long id = count("select id from workout_sessions where user_id = ?");
+        mvc.perform(patch("/api/v1/workout-sessions/" + id).header(HttpHeaders.AUTHORIZATION, me)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"durationOverrideSec\":" + seconds + "}"))
+                .andExpect(status().isOk());
     }
 
     /** 그날 기록 상세 */
