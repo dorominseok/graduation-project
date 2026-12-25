@@ -45,8 +45,9 @@ final class ImportPlanner {
      * @param present    이미 있어 넣지 않을 세트의 자리(0부터)
      * @param useAddedId 넣을 때 {@code addedId}를 쓴다 — {@code clientSetId}를 이미 다른 세트가 쓰고 있다
      * @param conflict   사용자에게 물어야 하는 까닭. 아니면 null. 사용자가 "새 회차로 추가"를 고르면 나머지 값대로 넣는다
+     * @param whole      {@code round}가 함께 넣은 일지들로 빠짐없이 설명된다({@link #wholeRounds})
      */
-    record Placement(Integer round, Set<Integer> present, boolean useAddedId, ImportConflict conflict) {
+    record Placement(Integer round, Set<Integer> present, boolean useAddedId, ImportConflict conflict, boolean whole) {
     }
 
     /**
@@ -80,18 +81,19 @@ final class ImportPlanner {
             }
         }
         Set<Integer> partial = releasePartial(matches, open);
+        Set<Integer> whole = wholeRounds(existing, matches, journals);
 
         List<Placement> result = new ArrayList<>();
         for (int j = 0; j < matches.length; j++) {
             ImportedJournal journal = journals.get(j);
             if (matches[j] != null) {
                 int round = matches[j].found().stream().mapToInt(WorkoutSet::getRoundNo).max().orElseThrow();
-                result.add(new Placement(round, matches[j].present(), false, null));
+                result.add(new Placement(round, matches[j].present(), false, null, whole.contains(round)));
                 continue;
             }
             boolean ownTaken = journal.sets().stream().anyMatch(set -> all.contains(set.clientSetId()));
             result.add(new Placement(null, Set.of(), ownTaken,
-                    partial.contains(j) ? ImportConflict.PARTIAL : conflictOf(journal, open, exercises)));
+                    partial.contains(j) ? ImportConflict.PARTIAL : conflictOf(journal, open, exercises), false));
         }
         return result;
     }
@@ -123,6 +125,27 @@ final class ImportPlanner {
         Set<Short> rounds = match.found().stream().map(WorkoutSet::getRoundNo).collect(Collectors.toSet());
         return rounds.size() == 1
                 && open.values().stream().noneMatch(set -> set.isImported() && rounds.contains(set.getRoundNo()));
+    }
+
+    /**
+     * 일지와 빈틈없이 대응하는 회차 — 가져온 세트마다 임자인 일지가 있고, 그 일지들도 세트가 모두 그 회차에만 있다. 이때만 그
+     * 회차에 어느 일지들이 들어 있는지 다 안다고 할 수 있다.
+     */
+    private static Set<Integer> wholeRounds(List<WorkoutSet> existing, Match[] matches, List<ImportedJournal> journals) {
+        Set<UUID> explained = new HashSet<>();
+        for (int j = 0; j < matches.length; j++) {
+            if (matches[j] != null && matches[j].found().size() == journals.get(j).sets().size()
+                    && matches[j].found().stream().map(WorkoutSet::getRoundNo).distinct().count() == 1) {
+                matches[j].found().forEach(set -> explained.add(set.getClientSetId()));
+            }
+        }
+        return existing.stream().filter(WorkoutSet::isImported)
+                .collect(Collectors.groupingBy(set -> (int) set.getRoundNo(),
+                        Collectors.mapping(WorkoutSet::getClientSetId, Collectors.toSet())))
+                .entrySet().stream()
+                .filter(round -> explained.containsAll(round.getValue()))
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toSet());
     }
 
     private static Match findSame(ImportedJournal journal, Map<UUID, WorkoutSet> open,

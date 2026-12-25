@@ -592,7 +592,129 @@ class ImportJournalApiTest {
         assertThat(roundTimes()).containsExactly("1:-:3900");
     }
 
+    @Test
+    @DisplayName("한 회차에 합쳐졌는데 첫 일지의 시간만 남은 기록 — 두 일지를 다시 넣으면 합으로 채운다. 여러 번 넣어도 늘지 않는다")
+    void sharedRoundGetsWholeTime() throws Exception {
+        saveMergedWithoutNumbers();
+        // 그때는 첫 일지의 40분만 하루 보정값에 넣었고, V26이 1회차의 시간으로 옮겼다
+        setMinutes("{1:40}");
+        List<Map<String, Object>> before = rawRows();
+
+        String a = timed(1, 40, A);
+        String b = timed(2, 25, B);
+        for (int i = 0; i < 3; i++) {
+            save(a + "\n" + b).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+            assertThat(roundTimes()).containsExactly("1:-:3900");
+            assertThat(dayTime()).isEqualTo("-:3900");
+        }
+        // 합쳐 넣던 때와 순서가 다르면 어느 세트가 어느 일지의 것인지 알 수 없다 — 묻고, 시간은 그대로
+        save(b + "\n" + a).andExpect(status().isConflict());
+        assertThat(roundTimes()).containsExactly("1:-:3900");
+        assertThat(rawRows()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("회차가 없던 때 따로 가져온 두 일지도 함께 다시 넣으면 시간을 합으로 채운다")
+    void separatelyImportedSharedRound() throws Exception {
+        saveWithoutNumbers(timed(1, 40, A));
+        saveWithoutNumbers(curls(2, 25));
+        jdbc.update("update workout_sets set round_no = 1 where round_no = 2"
+                + " and session_id = (select id from workout_sessions where user_id = ?)", userId);
+        setMinutes("{1:40}");
+
+        save(timed(1, 40, A) + "\n" + curls(2, 25)).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 1));
+        assertThat(roundTimes()).containsExactly("1:-:3900");
+    }
+
+    @Test
+    @DisplayName("시간을 모르는 일지가 섞여 있으면 아는 만큼만 두고, 나중에 모두 알게 되면 합으로 채운다")
+    void sharedRoundWaitsForEveryTime() throws Exception {
+        saveMergedWithoutNumbers();
+        for (int i = 0; i < 2; i++) {
+            save(timed(1, 40, A) + "\n" + journal(2, B)).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+            assertThat(roundTimes()).containsExactly("1:-:2400");
+        }
+        save(timed(1, 40, A) + "\n" + timed(2, 25, B)).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+        assertThat(roundTimes()).containsExactly("1:-:3900");
+    }
+
+    @Test
+    @DisplayName("회차와 일지들이 빈틈없이 맞지 않거나, 남은 시간이 그 일지들의 것이 아니면 회차 시간을 바꾸지 않는다")
+    void sharedRoundTimeIsKeptWhenUnclear() throws Exception {
+        String both = timed(1, 40, A) + "\n" + timed(2, 25, B);
+        saveMergedWithoutNumbers();
+        // 하루 시간을 50분으로 고친 것을 V26이 옮긴 꼴 — 40·25·65 어느 것도 아니다
+        setMinutes("{1:50}");
+        save(both).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+        assertThat(roundTimes()).containsExactly("1:-:3000");
+
+        // 일지 하나만
+        setMinutes("{1:40}");
+        save(timed(1, 40, A)).andExpect(status().isConflict());
+        assertThat(roundTimes()).containsExactly("1:-:2400");
+
+        // 함께 넣은 일지들의 것이 아닌 가져온 세트가 그 회차에 하나 더
+        saveWithoutNumbers(curls(3, 30));
+        jdbc.update("update workout_sets set round_no = 1 where round_no = 2"
+                + " and session_id = (select id from workout_sessions where user_id = ?)", userId);
+        setMinutes("{1:40}");
+        save(both).andExpect(status().isConflict());
+        assertThat(roundTimes()).containsExactly("1:-:2400");
+
+        // 앱에서 세트를 지워 한 일지가 온전하지 않다
+        jdbc.update("delete from workout_sets where weight_kg = 80 and set_no = 4"
+                + " and session_id = (select id from workout_sessions where user_id = ?)", userId);
+        save(both).andExpect(status().isConflict());
+        assertThat(roundTimes()).containsExactly("1:-:2400");
+    }
+
+    @Test
+    @DisplayName("합쳐진 회차의 시간을 채워도 다른 회차와 직접 고친 하루 시간은 그대로다")
+    void sharedRoundLeavesTheRestAlone() throws Exception {
+        saveMergedWithoutNumbers();
+        save(curls(3, 30)).andExpect(counts(0, 1, 0));
+        long sessionId = count("select id from workout_sessions where user_id = ?");
+        addManual(sessionId, 3);
+        addManual(sessionId, 3);
+        recordedFrom(3, "19:00");
+        setMinutes("{1:40,2:30}");
+        overrideDuration(3000);
+
+        String both = timed(1, 40, A) + "\n" + timed(2, 25, B);
+        for (String text : List.of(both, both + "\n" + curls(3, 30))) {
+            save(text).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+            assertThat(roundTimes()).containsExactly("1:-:3900", "2:-:1800", "3:19:00:690");
+            assertThat(dayTime()).isEqualTo("-:3000");
+        }
+
+        overrideDuration(0);
+        assertThat(dayTime()).isEqualTo("-:" + (3900 + 1800 + 690));
+    }
+
+    @Test
+    @DisplayName("V26이 옮기지 않은 하루 보정값은 회차 시간을 합으로 채우기 전의 값과 견준다")
+    void overrideIsComparedBeforeCompleting() throws Exception {
+        saveMergedWithoutNumbers();
+        save(curls(3, 30)).andExpect(counts(0, 1, 0));
+        jdbc.update("update workout_sessions set imported_minutes = '{1:40}', duration_override_sec = 2400"
+                + " where user_id = ?", userId);
+
+        save(timed(1, 40, A) + "\n" + timed(2, 25, B) + "\n" + curls(3, 30)).andExpect(counts(2, 0, 1));
+        assertThat(roundTimes()).containsExactly("1:-:3900", "2:-:1800");
+        assertThat(dayTime()).isEqualTo("-:5700");
+    }
+
     // ── 도우미
+
+    /** 벤치프레스가 아닌 한 세트짜리 일지 */
+    private String curls(int number, int minutes) {
+        return timed(number, minutes, "1세트 20kg 12회").replace("벤치 프레스: 바벨", "푸시다운");
+    }
+
+    private void setMinutes(String value) {
+        jdbc.update("update workout_sessions set imported_minutes = ?::text[], duration_override_sec = null"
+                + " where user_id = ?", value, userId);
+    }
 
     /** 요약 줄에 {@code N분}이 있는 일지 */
     private String timed(int number, int minutes, String... setLines) {

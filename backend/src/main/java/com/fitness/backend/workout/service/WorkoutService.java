@@ -47,6 +47,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -285,7 +286,38 @@ public class WorkoutService {
         if (filled && overrideCameFromImport(session, importedRounds)) {
             session.changeDurationOverrideSec(null);
         }
+        completeSharedRounds(session, journals, placements);
         return results;
+    }
+
+    /**
+     * 일지 여럿이 한 회차에 합쳐져 있는데 그중 일부의 시간만 남아 있으면 모두의 합으로 채운다(결정 기록 D-30). 예전에는 하루에
+     * 처음 넣은 일지의 시간만 적었고, V26이 그 값을 1회차의 시간으로 옮겼다.
+     *
+     * <p>그 회차가 함께 넣은 일지들로 빠짐없이 설명되고, 일지마다 시간이 있고, 지금 값이 그 일부의 합과 똑같을 때만 바꾼다. 그 밖의
+     * 값은 API로 고친 하루 시간을 V26이 옮긴 것일 수 있어 둔다. 더하지 않고 합으로 바꾸므로 여러 번 넣어도 늘지 않는다.
+     */
+    private static void completeSharedRounds(WorkoutSession session, List<ImportedJournal> journals,
+                                             List<ImportPlanner.Placement> placements) {
+        Map<Integer, List<ImportedJournal>> byRound = new HashMap<>();
+        for (int j = 0; j < journals.size(); j++) {
+            if (placements.get(j).whole()) {
+                byRound.computeIfAbsent(placements.get(j).round(), round -> new ArrayList<>()).add(journals.get(j));
+            }
+        }
+        byRound.forEach((round, together) -> {
+            if (together.stream().anyMatch(it -> it.skipped() || it.minutes() == null || it.minutes() == 0)) {
+                return;
+            }
+            Set<Integer> sums = new HashSet<>(Set.of(0));
+            for (ImportedJournal journal : together) {
+                sums.addAll(sums.stream().map(sum -> sum + journal.minutes()).toList());
+            }
+            Integer known = session.importedMinutesOf(round);
+            if (known != null && sums.contains(known)) {
+                session.changeImportedMinutes(round, together.stream().mapToInt(ImportedJournal::minutes).sum());
+            }
+        });
     }
 
     /**
