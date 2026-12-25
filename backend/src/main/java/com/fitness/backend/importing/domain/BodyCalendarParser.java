@@ -39,14 +39,14 @@ import java.util.stream.Collectors;
  */
 public final class BodyCalendarParser {
 
-    private static final String TITLE = "(\\d{4}-\\d{2}-\\d{2}) 바디캘린더(?: (\\d[\\d,]{0,18}) ?번째)?";
-    /** {@code 2026-11-18 바디캘린더 472번째 운동 일지}. 번호는 없을 수 있다. 셋째 묶음은 그 뒤에 붙은 다른 말 */
-    private static final Pattern DATE = Pattern.compile("^" + TITLE + "(?: 운동 일지)?(.*)$");
-    /** 앞 줄 끝에 날짜 줄이 붙은 줄 — 줄바꿈 없이 이어 붙여넣은 글. 날짜 줄이 줄 끝까지여야 한다 */
-    private static final Pattern GLUED = Pattern.compile("^(?<before>.+?)" + TITLE + " 운동 일지$");
-    /** 일지가 끝날 수 있는 줄 — 세트({@code 3세트 40kg 10회}, {@code 1세트 02:00})와 유산소 구간 */
+    /** {@code 2026-11-18 바디캘린더 472번째 운동 일지}. 번호는 없을 수 있다. 줄 처음에서도, 앞 줄 끝에 붙은 것도 이것으로 찾는다 */
+    private static final Pattern TITLE =
+            Pattern.compile("(\\d{4}-\\d{2}-\\d{2}) 바디캘린더(?: (\\d[\\d,]{0,18}) ?번째)?( 운동 일지)?");
+    /** 일지가 끝날 수 있는 줄 — 세트({@code 3세트 40kg 10회}, {@code 1세트 02:00})와 유산소 구간. 길이를 묶어 긴 글에서 느려지지 않게 */
     private static final Pattern ENDING =
-            Pattern.compile("^(?:(?:\\d+세트|웜업|드랍|실패) .*(?:\\d ?회|\\d:\\d{2})|\\d+구간 .*\\d)$");
+            Pattern.compile("^(?:(?:\\d+세트|웜업|드랍|실패) .{0,60}(?:\\d ?회|\\d:\\d{2})|\\d+구간 .{0,60}\\d)$");
+    /** 뒤에 오는 말을 인용하는 글자 — {@code 메모: }, {@code 어제(} */
+    private static final String QUOTING = " :([<\"'“‘「";
     /** 날짜 줄 다음, "낱말+숫자"만 있는 줄 — {@code 가슴2 등3 어깨3} */
     private static final Pattern PARTS = Pattern.compile("^[^\\d ]+\\d+(?: [^\\d ]+\\d+)*$");
     /** {@code 자유 운동 110분 18.4톤}, {@code 자유 운동 3분 10세트 2.8톤}. 앞의 이름은 루틴마다 다를 수 있다 */
@@ -186,19 +186,34 @@ public final class BodyCalendarParser {
     /**
      * 앞 줄 끝에 붙은 날짜 줄이 시작하는 자리. 없으면 -1.
      *
-     * <p>메모에 날짜 줄을 그대로 인용한 것과 가려야 한다. 앞부분이 세트나 유산소 구간으로 끝나면 이어 붙은 일지다. 다른 줄(세트 없는
-     * 종목 이름, 메모)로 끝난 일지에 붙었으면 띄어쓰기 없이 붙었고 바로 아래에 요약 줄이 올 때만 그렇게 본다.
+     * <p>메모에 날짜 줄을 인용한 것과 가려야 한다. 날짜 줄 뒤에 다른 말이 있으면 줄 처음에서와 같이({@link #headerOf}) 바로 아래에
+     * 요약 줄이 와야 한다. 앞부분은 일지의 끝(세트, 유산소 구간, 날짜 줄)이어야 한다. 다른 줄(세트 없는 종목 이름, 메모)로 끝난
+     * 일지는 띄어쓰기 없이 붙었고 바로 아래에 요약 줄이 올 때만 나눈다.
      */
     private static int gluedTitle(List<String> lines, int index, DayBuilder day) {
-        Matcher glued = GLUED.matcher(lines.get(index));
-        if (!glued.matches()) {
+        String line = lines.get(index);
+        Matcher title = TITLE.matcher(line);
+        if (line.isEmpty() || !title.find(1)) {
             return -1;
         }
-        String before = glued.group("before");
-        Matcher title = DATE.matcher(before.strip());
-        boolean ended = ENDING.matcher(before.strip()).matches() || title.matches() && title.group(3).isEmpty();
-        boolean inHeader = day != null && day.exercises.isEmpty();
-        return ended || !before.endsWith(" ") && !inHeader && summaryFollows(lines, index) ? glued.end("before") : -1;
+        boolean summary = summaryFollows(lines, index);
+        boolean anyEnding = summary && (day == null || !day.exercises.isEmpty()) && headerOf(lines, index) == null;
+        int joined = -1;
+        do {
+            boolean whole = title.group(3) != null && title.end() == line.length();
+            String before = line.substring(0, title.start());
+            if ((whole || summary) && endsJournal(before.strip())) {
+                return title.start();
+            }
+            if (anyEnding && QUOTING.indexOf(before.charAt(before.length() - 1)) < 0) {
+                joined = title.start();
+            }
+        } while (title.find());
+        return joined;
+    }
+
+    private static boolean endsJournal(String line) {
+        return ENDING.matcher(line).matches() || TITLE.matcher(line).matches();
     }
 
     /** 빈 줄을 빼고 바로 다음 줄이 부위 요약이나 전체 요약인지 — 바디캘린더 글은 날짜 줄 다음에 이것이 온다 */
@@ -219,8 +234,9 @@ public final class BodyCalendarParser {
 
     /** 그 줄이 날짜 줄이면. 뒤에 다른 말이 붙었으면(메모일 수 있다) 바로 아래에 요약 줄이 올 때만 날짜 줄로 본다 */
     private static Header headerOf(List<String> lines, int index) {
-        Matcher matcher = DATE.matcher(lines.get(index));
-        if (!matcher.matches() || !matcher.group(3).isEmpty() && !summaryFollows(lines, index)) {
+        String line = lines.get(index);
+        Matcher matcher = TITLE.matcher(line);
+        if (!matcher.lookingAt() || matcher.end() < line.length() && !summaryFollows(lines, index)) {
             return null;
         }
         try {

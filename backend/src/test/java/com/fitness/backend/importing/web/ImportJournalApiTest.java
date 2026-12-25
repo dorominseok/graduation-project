@@ -1079,6 +1079,26 @@ class ImportJournalApiTest {
         }
     }
 
+    @Test
+    @DisplayName("줄바꿈 없이 붙거나 제목 뒤에 다른 말이 있어도 두 날의 날짜·세트·시간이 그대로 저장된다")
+    void gluedJournalWithTailIsSaved() throws Exception {
+        for (String gap : List.of("\n\n", "")) {
+            for (String tail : List.of("", " (공유)")) {
+                jdbc.update("delete from workout_sessions where user_id = ?", userId);
+                String second = journal(day.plusDays(1), 2, "1세트 20kg 12회")
+                        .replaceFirst("운동 일지", "운동 일지" + tail + "\n\n가슴1\n\n자유 운동 20분");
+                save(timed(1, 40, A).strip() + gap + second).andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.days.length()").value(2));
+                assertThat(jdbc.queryForList("""
+                        select s.performed_on || ' ' || array_to_string(s.imported_minutes, ',') || ' '
+                               || string_agg(trim_scale(w.weight_kg) || 'x' || w.reps, ',' order by w.recorded_at, w.id)
+                        from workout_sessions s join workout_sets w on w.session_id = s.id
+                        where s.user_id = ? group by s.id order by s.performed_on""", String.class, userId))
+                        .containsExactly(day + " 1:40 60x10,60x10", day.plusDays(1) + " 1:20 20x12");
+            }
+        }
+    }
+
     // ── 도우미
 
     /** 번호 없는 일지가 또 나오면 모두 "새 회차로 추가"를 고른 요청 */

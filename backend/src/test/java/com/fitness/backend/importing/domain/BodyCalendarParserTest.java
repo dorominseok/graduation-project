@@ -3,6 +3,7 @@ package com.fitness.backend.importing.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 import com.fitness.backend.common.error.ApiException;
 import com.fitness.backend.common.error.ErrorCode;
@@ -11,6 +12,7 @@ import com.fitness.backend.importing.domain.ParsedLog.ParsedDay;
 import com.fitness.backend.importing.domain.ParsedLog.ParsedExercise;
 import com.fitness.backend.importing.domain.ParsedLog.ParsedSet;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -209,7 +211,9 @@ class BodyCalendarParserTest {
         for (String memo : List.of("메모: %s 바디캘린더 2번째 운동 일지 참고", "메모: %s 바디캘린더 2번째 운동 일지",
                 "메모:%s 바디캘린더 2번째 운동 일지", "어제(%s 바디캘린더 운동 일지)보다 힘듦", "%s 바디캘린더 2번째 운동 일지 참고",
                 "%s 바디캘린더에서 봄", "3세트 40kg 10회 메모 %s 바디캘린더 2번째 운동 일지",
-                "3세트 40kg 10회 %s 바디캘린더 2번째 운동 일지보다 가벼움", "%s 다시")) {
+                "3세트 40kg 10회 %s 바디캘린더 2번째 운동 일지보다 가벼움", "%s 다시", "메모:%s 바디캘린더 2번째 운동 일지 참고",
+                "3세트 40kg 10회%s 바디캘린더 2번째 운동 일지 참고", "3세트 40kg 10회 %s 바디캘린더", "%s 바디캘린더 2번째 운동",
+                "어제 %1$s 바디캘린더 1번째 운동 일지, %1$s 바디캘린더 2번째 운동 일지")) {
             String text = BodyCalendarSamples.one(D2, "벤치 프레스: 바벨", "1세트 40kg 10회", "2세트 40kg 10회",
                     memo.formatted(D1)) + "\n덤벨 컬\n1세트 10kg 12회\n";
             assertThat(BodyCalendarParser.parse(text).days()).as(memo).singleElement().satisfies(day -> {
@@ -238,6 +242,40 @@ class BodyCalendarParserTest {
                     assertThat(days.get(1).exercises()).extracting(ParsedExercise::source).containsExactly("덤벨 컬");
                 }
             }
+        }
+    }
+
+    @Test
+    @DisplayName("줄바꿈이 있든 없든, 제목 뒤에 다른 말이 있든 없든 같은 두 일지로 읽는다 — 날짜·번호·시간·세트")
+    void gluedOrNotWithTailOrNot() {
+        for (String end : List.of("2세트 60kg 10회", "2세트 40kg 8/10회", "2세트 02:00", "2세트 30회")) {
+            for (String gap : List.of("\n\n", "\n", "", " ")) {
+                for (String tail : List.of("", " (공유)", "(공유)", " 참고", " (" + D1 + " 바디캘린더 1번째 운동 일지)")) {
+                    for (String summary : List.of("\n\n이두1\n\n자유 운동 20분\n\n", "\n자유 운동 20분 1세트 120kg\n")) {
+                        String text = D1 + " 바디캘린더 1번째 운동 일지\n\n가슴1\n\n자유 운동 40분\n\n벤치 프레스: 바벨\n1세트 60kg 10회\n" + end
+                                + gap + D2 + " 바디캘린더 2번째 운동 일지" + tail + summary + "덤벨 컬\n1세트 10kg 12회\n";
+                        ParsedLog log = BodyCalendarParser.parse(text);
+                        assertThat(log.unknownLines()).as(text).isEmpty();
+                        assertThat(log.days()).as(text)
+                                .extracting(ParsedDay::date, ParsedDay::sourceWorkoutId, ParsedDay::minutes)
+                                .containsExactly(tuple(D1, "1", 40), tuple(D2, "2", 20));
+                        assertThat(log.days()).as(text).extracting(day -> day.exercises().stream()
+                                        .map(exercise -> exercise.source() + " " + exercise.sets().size()).toList())
+                                .containsExactly(List.of("벤치 프레스: 바벨 2"), List.of("덤벨 컬 1"));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("제목이 수천 번 나오거나 빈 줄이 수만 줄인 글(100KB 안팎)도 금방 읽는다")
+    void longTextIsFast() {
+        String title = D1 + " 바디캘린더 운동 일지";
+        for (String text : List.of("1세트 " + ("1회 x " + title + " ").repeat(2200) + "\n자유 운동 3분",
+                "1세트 1회" + title.repeat(2700) + "\n자유 운동 3분", (title + " a\n").repeat(1300) + "\n".repeat(50_000) + "끝")) {
+            assertTimeout(Duration.ofSeconds(2),
+                    () -> BodyCalendarParser.parse(BodyCalendarSamples.one(D2, "벤치 프레스", "1세트 40kg 10회", text)));
         }
     }
 
