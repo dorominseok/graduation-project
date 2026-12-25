@@ -20,6 +20,7 @@ import com.fitness.backend.workout.web.WorkoutDtos.CreateSetRequest;
 import com.fitness.backend.workout.web.WorkoutDtos.DayTimes;
 import com.fitness.backend.workout.web.WorkoutDtos.ExerciseGroup;
 import com.fitness.backend.workout.web.WorkoutDtos.ExerciseHistoryDay;
+import com.fitness.backend.workout.web.WorkoutDtos.ExerciseHistorySet;
 import com.fitness.backend.workout.web.WorkoutDtos.ExerciseRef;
 import com.fitness.backend.workout.web.WorkoutDtos.ImportChoice;
 import com.fitness.backend.workout.web.WorkoutDtos.ImportDayResult;
@@ -417,7 +418,8 @@ public class WorkoutService {
     }
 
     /**
-     * 종목 하나의 기록. 그 종목을 한 날마다 그날의 세트를 담는다. 오늘 포함, 최신순.
+     * 종목 하나의 기록. 그 종목을 한 날마다 그날의 세트를 담는다. 오늘 포함, 최신순. 하루 안은 회차 순이고 GTG는 맨 뒤다
+     * (기록 상세와 같다, 결정 기록 D-34). 회차 안은 저장 순서 그대로다.
      *
      * <p>세트는 페이지의 날들을 한 번에 읽는다. 날마다 읽으면 페이지 크기만큼 쿼리가 나간다.
      */
@@ -427,11 +429,13 @@ public class WorkoutService {
         }
         Page<WorkoutSession> page = sessionRepository.findPerformed(userId, exerciseId, pageable);
         List<Long> sessionIds = page.getContent().stream().map(WorkoutSession::getId).toList();
-        Map<Long, List<LastPerformanceSet>> setsBySession = sessionIds.isEmpty()
+        Map<Long, List<ExerciseHistorySet>> setsBySession = sessionIds.isEmpty()
                 ? Map.of()
                 : setRepository.findBySessionIdInAndExerciseIdOrderByRoundNoAscRecordedAtAscIdAsc(sessionIds, exerciseId).stream()
+                        // 안정 정렬이라 회차 안의 순서는 그대로다
+                        .sorted(Comparator.comparingInt(set -> ExerciseOrder.roundRank(set.getRoundNo())))
                         .collect(Collectors.groupingBy(WorkoutSet::getSessionId,
-                                Collectors.mapping(LastPerformanceSet::of, Collectors.toList())));
+                                Collectors.mapping(ExerciseHistorySet::of, Collectors.toList())));
         return page.map(session -> new ExerciseHistoryDay(session.getId(), session.getPerformedOn(),
                 setsBySession.getOrDefault(session.getId(), List.of())));
     }

@@ -28,6 +28,20 @@
   color: var(--text-tertiary);
 }
 
+/* 회차 머리 — 하루에 여러 회차로 한 날만. 운동 일지의 회차 머리와 같은 글자다 */
+.roundHead {
+  padding: var(--space-10) var(--space-16) 0;
+  margin-bottom: calc(-1 * var(--space-4));
+  font-size: var(--font-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+}
+
+/* 앞 회차의 세트 칸 아래 여백이 이미 있다. 선은 긋지 않는다 */
+.round + .round .roundHead {
+  padding-top: 0;
+}
+
 /* ── 유리 테마 */
 
 .day {

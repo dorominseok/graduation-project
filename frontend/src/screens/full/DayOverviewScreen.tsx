@@ -9,7 +9,7 @@ import { formatDayLabel } from '../../app/dates'
 import { DaySessionView } from '../group/DaySessionView'
 import type { DayView } from '../group/DaySessionView'
 import { renderJournalImage, saveImage } from './journalImage'
-import { roundLabel } from './sessionPlan'
+import { roundLabel } from './rounds'
 import styles from '../group/group.module.css'
 import full from './fullScreen.module.css'
 
