@@ -38,11 +38,12 @@ public final class WorkoutDtos {
     }
 
     /**
-     * 세트 저장 시각으로 계산한 하루의 시각과 시간. 저장하지 않고 읽을 때 계산한다.
+     * 세트 저장 시각으로 계산한 하루의 시각과 시간. 저장하지 않고 읽을 때 계산한다. 가져온 회차는 일지에 적힌 시간을
+     * 쓴다(결정 기록 D-29).
      *
-     * @param startedAt 첫 세트 저장 시각. 세트가 없으면 null
-     * @param endedAt   마지막 세트 저장 시각. 세트가 없으면 null
-     * @param duration  산출한 운동 시간. 세트가 없거나 사후 입력만 있으면 null
+     * @param startedAt 첫 세트 저장 시각. 세트가 없거나 가져온 세트가 섞여 있으면(언제 했는지 모른다) null
+     * @param endedAt   마지막 세트 저장 시각. null인 때는 {@code startedAt}과 같다
+     * @param duration  산출한 운동 시간. 세트가 없거나, 사후 입력과 시간이 적히지 않은 가져온 일지만 있으면 null
      */
     public record DayTimes(OffsetDateTime startedAt, OffsetDateTime endedAt, Duration duration) {
 
@@ -211,7 +212,9 @@ public final class WorkoutDtos {
     /**
      * 회차 하나의 시각과 시간. 하루 기록의 {@link DayTimes}와 같은 계산을 그 회차의 세트로 한다.
      *
-     * @param durationSec 그 회차의 운동 시간. 사후 입력만 있으면 null. GTG(0)는 운동 시간에 넣지 않아 시각·시간 모두 null
+     * @param startedAt   첫 세트 저장 시각. 가져온 회차는 언제 했는지 몰라 null
+     * @param durationSec 그 회차의 운동 시간. 가져온 회차는 일지에 적힌 시간(없었으면 null). 사후 입력만 있으면 null. GTG(0)는
+     *                    운동 시간에 넣지 않아 시각·시간 모두 null
      */
     public record RoundTimes(int round, OffsetDateTime startedAt, Integer durationSec) {
     }
@@ -275,6 +278,7 @@ public final class WorkoutDtos {
      * 가져온 일지 하나. 하루에 여럿일 수 있다(오전·오후).
      *
      * @param numbered 원본의 일지 번호가 있는지. 없으면 날짜와 이름만으로 만든 번호라 같은 일지라고 확신할 수 없다
+     * @param minutes  일지에 적힌 운동 시간. 그 일지가 들어간 회차의 시간이 된다. 없으면 null
      * @param choice   겹친다는 답({@code 409})을 받고 사용자가 고른 것. 아직 묻지 않았으면 null
      */
     public record ImportedJournal(boolean numbered, Integer minutes, List<ImportedSet> sets, ImportChoice choice) {

@@ -1582,7 +1582,7 @@ export function SessionScreen() {
   const daySlideClass =
     daySlide?.day !== dayKey ? '' : daySlide.direction === 'next' ? styles.slideNext : styles.slidePrev
   // 고른 회차의 시작 시각·운동 시간 — "오후 7:12 시작 · 41분". 운동 시간이 있을 때만(나중에 넣은 기록은 저장 시각이 운동한
-  // 시각이 아니다). 아직 종목이 없는 회차도 없다
+  // 시각이 아니다). 가져온 회차는 언제 했는지 몰라 "41분"만(결정 기록 D-29). 아직 종목이 없는 회차도 없다
   const viewTimes = session?.rounds?.find((it) => it.round === viewRound)
   // GTG는 시간이 없다 — 세트 수와, 운동 시간·분석에 넣지 않는다는 것만
   const gtgSets = cards
@@ -1591,8 +1591,8 @@ export function SessionScreen() {
   const roundMeta =
     viewRound === GTG_ROUND
       ? `${gtgSets > 0 ? `${gtgSets}세트 · ` : ''}운동 시간·분석 제외`
-      : viewTimes?.startedAt && viewTimes.durationSec != null
-        ? `${formatClock(viewTimes.startedAt)} 시작 · ${formatDuration(viewTimes.durationSec)}`
+      : viewTimes?.durationSec != null
+        ? `${viewTimes.startedAt ? `${formatClock(viewTimes.startedAt)} 시작 · ` : ''}${formatDuration(viewTimes.durationSec)}`
         : null
   const roundTabs = roundsShown.map((round) => ({ value: String(round), label: roundLabel(round) }))
   return (

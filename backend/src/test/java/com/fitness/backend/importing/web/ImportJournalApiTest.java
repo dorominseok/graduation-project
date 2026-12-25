@@ -14,6 +14,8 @@ import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -42,7 +44,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * 같은 날 일지가 여럿일 때와, 전에 가져온 기록과 겹칠 때(결정 기록 D-28).
+ * 같은 날 일지가 여럿일 때와, 전에 가져온 기록과 겹칠 때(결정 기록 D-28), 가져온 회차의 운동 시간(D-29).
  *
  * <p>{@code 409}가 정말 모두 되돌리는지 봐야 해서 테스트에 트랜잭션을 걸지 않는다. 만든 계정은 끝나고 지운다.
  * 번호를 모르던 때(2026-12 이전)의 기록은 {@code sourceWorkoutId} 없이 저장해 만든다 — 고정 번호가 그때와 같다.
@@ -105,8 +107,7 @@ class ImportJournalApiTest {
                 .andExpect(counts(0, 2, 0)).andExpect(counts(1, 2, 0))
                 .andExpect(jsonPath("$.days[1].sourceWorkoutId").value("2"));
         assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "2:1:80x5", "2:2:80x5");
-        assertThat(jdbc.queryForObject("select duration_override_sec from workout_sessions where user_id = ?",
-                Integer.class, userId)).isEqualTo(65 * 60);
+        assertThat((Integer) JsonPath.read(day(), "$.effectiveDurationSec")).isEqualTo(65 * 60);
     }
 
     @Test
@@ -358,7 +359,178 @@ class ImportJournalApiTest {
         assertThat(rounds).containsExactlyInAnyOrder("1", "2", "3", "4");
     }
 
+    // ── 가져온 회차의 운동 시간(D-29)
+
+    @Test
+    @DisplayName("일지의 N분이 그 회차의 시간이고, 언제 했는지는 몰라 시작 시각이 없다")
+    void roundTimeFromJournal() throws Exception {
+        save(timed(1, 40, A));
+
+        assertThat(roundTimes()).containsExactly("1:-:2400");
+        assertThat(dayTime()).isEqualTo("-:2400");
+    }
+
+    @Test
+    @DisplayName("같은 날 일지를 따로 가져와도 회차마다 제 시간이 있고 하루 시간은 둘을 더한다")
+    void roundTimesAddUp() throws Exception {
+        save(timed(1, 40, A));
+        save(timed(2, 25, B));
+
+        assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+        assertThat(dayTime()).isEqualTo("-:3900");
+    }
+
+    @Test
+    @DisplayName("직접 기록한 회차는 그대로 재고, 하루 시간은 가져온 회차의 시간을 더한다 — 목록도 같다")
+    void liveRoundAndImportedRound() throws Exception {
+        long sessionId = openDay();
+        addManual(sessionId, 1);
+        addManual(sessionId, 1);
+        recordedFrom(1, "19:00");
+        assertThat(dayTime()).isEqualTo("19:00:690");
+
+        save(timed(1, 25, B));
+
+        assertThat(roundTimes()).containsExactly("1:19:00:690", "2:-:1500");
+        assertThat(dayTime()).isEqualTo("-:2190");
+        mvc.perform(get("/api/v1/workout-sessions").header(HttpHeaders.AUTHORIZATION, me))
+                .andExpect(jsonPath("$.content[0].effectiveDurationSec").value(2190));
+    }
+
+    @Test
+    @DisplayName("가져온 날에 이어서 직접 기록하면 그 시간도 더한다 — 다음 회차든 같은 회차든")
+    void liveAfterImport() throws Exception {
+        save(timed(1, 40, A));
+        long sessionId = openDay();
+        addManual(sessionId, 2);
+        recordedFrom(2, "19:00");
+        assertThat(roundTimes()).containsExactly("1:-:2400", "2:19:00:90");
+        assertThat(dayTime()).isEqualTo("-:2490");
+
+        addManual(sessionId, 1);
+        recordedFrom(1, "20:00");
+        assertThat(roundTimes()).containsExactly("1:-:2490", "2:19:00:90");
+        assertThat(dayTime()).isEqualTo("-:2580");
+    }
+
+    @Test
+    @DisplayName("일지에 시간이 없으면 회차 시간도 없다 — 1분 남짓으로 보이지 않는다")
+    void journalWithoutMinutes() throws Exception {
+        save(journal(1, A));
+
+        assertThat(roundTimes()).containsExactly("1:-:-");
+        assertThat(dayTime()).isEqualTo("-:-");
+    }
+
+    @Test
+    @DisplayName("가져온 회차를 지우면 그 시간도 빠지고, 그 회차에 새로 한 운동에 붙지 않는다")
+    void deletedRoundLosesItsTime() throws Exception {
+        save(timed(1, 40, A));
+        save(timed(2, 25, B));
+        long sessionId = openDay();
+        mvc.perform(delete("/api/v1/workout-sessions/" + sessionId + "/exercises/" + bench() + "?round=2")
+                .header(HttpHeaders.AUTHORIZATION, me)).andExpect(status().isNoContent());
+        assertThat(roundTimes()).containsExactly("1:-:2400");
+        assertThat(dayTime()).isEqualTo("-:2400");
+
+        addManual(sessionId, 2);
+        recordedFrom(2, "19:00");
+        assertThat(roundTimes()).containsExactly("1:-:2400", "2:19:00:90");
+
+        // 그 자리에 시간이 없는 일지가 들어가도 지운 일지의 시간을 물려받지 않는다
+        mvc.perform(delete("/api/v1/workout-sessions/" + sessionId + "/exercises/" + bench() + "?round=2")
+                .header(HttpHeaders.AUTHORIZATION, me)).andExpect(status().isNoContent());
+        save(journal(3, B));
+        assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:-");
+    }
+
+    @Test
+    @DisplayName("세트를 덧붙인 일지를 다시 가져오면 시간도 새 일지의 것으로")
+    void appendedJournalUpdatesTime() throws Exception {
+        save(timed(1, 40, A));
+        save(timed(1, 55, "1세트 60kg 10회", "2세트 60kg 10회", "3세트 65kg 8회")).andExpect(counts(0, 1, 2));
+
+        assertThat(roundTimes()).containsExactly("1:-:3300");
+    }
+
+    @Test
+    @DisplayName("회차 시간을 두기 전에 가져온 날은 하루 시간이 그대로고, 일지를 다시 넣으면 회차마다 채워진다")
+    void recordsBeforeRoundTime() throws Exception {
+        save(timed(1, 40, A));
+        save(timed(2, 25, B));
+        // V26 전의 꼴 — 빈 날에 먼저 넣은 일지의 시간만 하루 보정값으로 들어 있다
+        jdbc.update("update workout_sessions set imported_minutes = null, duration_override_sec = 2400"
+                + " where user_id = ?", userId);
+        assertThat(roundTimes()).containsExactly("1:-:-", "2:-:-");
+        assertThat(dayTime()).isEqualTo("-:2400");
+
+        save(timed(2, 25, B)).andExpect(counts(0, 0, 2));
+        assertThat(roundTimes()).containsExactly("1:-:-", "2:-:1500");
+        assertThat(dayTime()).isEqualTo("-:2400");
+
+        save(timed(1, 40, A)).andExpect(counts(0, 0, 2));
+        assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+        assertThat(dayTime()).isEqualTo("-:3900");
+    }
+
+    @Test
+    @DisplayName("회차가 없던 때 한 회차에 합쳐진 두 일지를 다시 넣어도 시간이 줄지 않는다. 비어 있으면 둘을 더해 채운다")
+    void journalsMergedIntoOneRound() throws Exception {
+        String both = timed(1, 40, A) + "\n" + timed(2, 25, B);
+        save(both);
+        jdbc.update("update workout_sets set round_no = 1, set_no = set_no + 2 where round_no = 2"
+                + " and session_id = (select id from workout_sessions where user_id = ?)", userId);
+        jdbc.update("update workout_sessions set imported_minutes = '{1:65}' where user_id = ?", userId);
+
+        save(both).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+        save(timed(2, 25, B)).andExpect(counts(0, 0, 2));
+        assertThat(roundTimes()).containsExactly("1:-:3900");
+
+        jdbc.update("update workout_sessions set imported_minutes = null where user_id = ?", userId);
+        save(both).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+        assertThat(roundTimes()).containsExactly("1:-:3900");
+    }
+
     // ── 도우미
+
+    /** 요약 줄에 {@code N분}이 있는 일지 */
+    private String timed(int number, int minutes, String... setLines) {
+        return day + " 바디캘린더 " + number + "번째 운동 일지\n\n자유 운동 " + minutes + "분\n\n벤치 프레스: 바벨\n"
+                + String.join("\n", setLines) + "\n";
+    }
+
+    /** 회차마다 "회차:시작 시각:초". 없으면 - */
+    private List<String> roundTimes() throws Exception {
+        List<String> out = new ArrayList<>();
+        for (JsonNode round : om.readTree(day()).get("rounds")) {
+            out.add(round.get("round").asInt() + ":" + timeOf(round, "durationSec"));
+        }
+        return out;
+    }
+
+    private String dayTime() throws Exception {
+        return timeOf(om.readTree(day()), "effectiveDurationSec");
+    }
+
+    private String timeOf(JsonNode node, String duration) {
+        JsonNode started = node.get("startedAt");
+        JsonNode seconds = node.get(duration);
+        return (started.isNull() ? "-" : OffsetDateTime.parse(started.asString())
+                .atZoneSameInstant(clock.getZone()).toLocalTime().toString())
+                + ":" + (seconds.isNull() ? "-" : seconds.asString());
+    }
+
+    /** 그 회차에 직접 기록한 세트를 그날 그 시각부터 10분 간격으로 한 것으로 */
+    private void recordedFrom(int round, String time) {
+        List<Long> ids = jdbc.queryForList("select w.id from workout_sets w join workout_sessions s on s.id = w.session_id"
+                + " where s.user_id = ? and w.round_no = ? and substring(w.client_set_id::text from 15 for 1) = '4'"
+                + " order by w.id", Long.class, userId, round);
+        for (int i = 0; i < ids.size(); i++) {
+            jdbc.update("update workout_sets set recorded_at = ? where id = ?",
+                    day.atTime(LocalTime.parse(time)).atZone(clock.getZone()).toOffsetDateTime().plusMinutes(10L * i),
+                    ids.get(i));
+        }
+    }
 
     private String journal(int number, String... setLines) {
         return journal(day, number, setLines);
@@ -437,6 +609,14 @@ class ImportJournalApiTest {
                 + " where s.user_id = ? order by w.id", userId);
     }
 
+    /** 그날 기록 상세 */
+    private String day() throws Exception {
+        long id = count("select id from workout_sessions where user_id = ?");
+        return mvc.perform(get("/api/v1/workout-sessions/" + id).header(HttpHeaders.AUTHORIZATION, me))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
     private long count(String sql) {
         return jdbc.queryForObject(sql, Long.class, userId);
     }
@@ -448,9 +628,13 @@ class ImportJournalApiTest {
         return ((Number) JsonPath.read(body, "$.id")).longValue();
     }
 
-    private void addManual(long sessionId, int round) throws Exception {
-        long bench = jdbc.queryForObject(
+    private long bench() {
+        return jdbc.queryForObject(
                 "select id from exercises where owner_id is null and name_ko = '바벨 벤치프레스'", Long.class);
+    }
+
+    private void addManual(long sessionId, int round) throws Exception {
+        long bench = bench();
         mvc.perform(post("/api/v1/workout-sessions/" + sessionId + "/sets").header(HttpHeaders.AUTHORIZATION, me)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"clientSetId\":\"" + UUID.randomUUID() + "\",\"exerciseId\":" + bench

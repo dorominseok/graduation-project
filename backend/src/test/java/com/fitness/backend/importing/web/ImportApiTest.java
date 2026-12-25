@@ -268,7 +268,7 @@ class ImportApiTest {
         long second = ((Number) JsonPath.read(saved, "$.days[1].sessionId")).longValue();
 
         String day1 = session(me, first);
-        assertThat(((Number) JsonPath.read(day1, "$.durationOverrideSec")).intValue()).isEqualTo(110 * 60);
+        assertThat(((Number) JsonPath.read(day1, "$.effectiveDurationSec")).intValue()).isEqualTo(110 * 60);
         assertThat((List<String>) JsonPath.read(day1, "$.exercises[*].exerciseName")).containsExactly(
                 "월 슬라이드", "풀업", "랫풀다운: 와이드 그립", "랫풀다운: 언더그립", "바벨 벤치프레스",
                 "원암 덤벨 숄더프레스", "인클라인 덤벨 컬", "덤벨 오버헤드 익스텐션", "케이블 푸시다운", "페이스풀",
@@ -278,13 +278,14 @@ class ImportApiTest {
                 .containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
 
         String day2 = session(me, second);
-        assertThat(((Number) JsonPath.read(day2, "$.durationOverrideSec")).intValue()).isEqualTo(180);
+        assertThat(((Number) JsonPath.read(day2, "$.effectiveDurationSec")).intValue()).isEqualTo(180);
         assertThat((List<Integer>) JsonPath.read(day2, "$.exercises[0].sets[*].durationSec"))
                 .containsExactly(120, 120, 120);
         assertThat((List<Boolean>) JsonPath.read(day2, "$.exercises[2].sets[*].isWarmup"))
                 .containsExactly(true, false, false, false);
-        // 세트 시각은 그날 정오부터 — 순서가 지켜진다
-        assertThat((String) JsonPath.read(day2, "$.startedAt")).startsWith(d2 + "T12:00:00");
+        // 세트 시각은 그날 정오부터 — 순서가 지켜진다. 지어낸 시각이라 시작 시각으로는 보이지 않는다(D-29)
+        assertThat((String) JsonPath.read(day2, "$.exercises[0].sets[0].recordedAt")).startsWith(d2 + "T12:00:00");
+        assertThat((Object) JsonPath.read(day2, "$.startedAt")).isNull();
     }
 
     @Test

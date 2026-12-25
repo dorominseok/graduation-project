@@ -50,10 +50,13 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -73,7 +76,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class WorkoutService {
 
-    private static final int MINUTES_PER_DAY = 24 * 60;
+    private static final Duration ONE_DAY = Duration.ofDays(1);
 
     private final WorkoutSessionRepository sessionRepository;
     private final WorkoutSetRepository setRepository;
@@ -188,8 +191,8 @@ public class WorkoutService {
      * 가져온 일지면 없는 세트만 그 회차에. 어느 쪽인지 알 수 없으면 넣지 않고 {@code conflict}를 돌려준다(D-28).
      * 사용자가 고른 답({@link ImportChoice})이 있으면 그대로 한다.
      *
-     * <p>그날 세트가 하나도 없었으면 {@code minutes}를 그날 운동 시간으로 둔다(결정 5, 일지가 여럿이면 더한다) — 가져온
-     * 세트는 몇 초 사이에 저장돼 산출 시간이 1분 남짓이 된다. 이미 기록이 있던 날은 그 시간을 덮지 않는다.
+     * <p>{@code minutes}는 그 일지가 들어간 회차의 운동 시간이다(결정 5, D-29) — 가져온 세트의 저장 시각은 지어낸 값이라
+     * 잴 수 없다. 하루 시간은 직접 기록한 시간에 이것을 더한다({@link #times}).
      *
      * @return 받은 일지 순서대로
      */
@@ -221,7 +224,9 @@ public class WorkoutService {
 
         Map<Long, Exercise> exercises = new HashMap<>();
         List<ImportDayResult> results = new ArrayList<>();
-        int minutes = 0;
+        Set<Integer> importedRounds = existing.stream().filter(WorkoutSet::isImported)
+                .map(set -> (int) set.getRoundNo()).collect(Collectors.toSet());
+        Map<Integer, Integer> minutes = new HashMap<>();
         for (int j = 0; j < journals.size(); j++) {
             ImportedJournal journal = journals.get(j);
             ImportPlanner.Placement placement = placements.get(j);
@@ -243,6 +248,8 @@ public class WorkoutService {
                             .formatted(date.getMonthValue(), date.getDayOfMonth(), WorkoutDtos.MAX_ROUND));
                 }
                 round = ++lastRound;
+                // 지운 일지의 시간이 이 번호로 남아 있을 수 있다
+                session.changeImportedMinutes(round, null);
             }
             int added = 0;
             for (int i = 0; i < size; i++) {
@@ -264,14 +271,19 @@ public class WorkoutService {
                         set.warmup(), set.targetFor(measureType), null, recordedAt,
                         placement.useAddedId() ? set.addedId() : set.clientSetId());
             }
-            if (added > 0 && journal.minutes() != null) {
-                minutes += journal.minutes();
+            // 전에 가져온 일지라 넣은 세트가 없어도 시간이 비어 있으면 채운다 — 회차마다 시간을 두기 전(V26)에 가져온 기록이다
+            if (journal.minutes() != null && (added > 0 || session.importedMinutesOf(round) == null)) {
+                minutes.merge(round, journal.minutes(), Integer::sum);
             }
+            importedRounds.add(round);
             results.add(new ImportDayResult(session.getId(), added, size - added, 0, null));
         }
+        minutes.forEach(session::changeImportedMinutes);
 
-        if (existing.isEmpty() && minutes > 0) {
-            session.changeDurationOverrideSec(Math.min(minutes, MINUTES_PER_DAY) * 60);
+        // V26 전에는 일지의 시간이 하루 보정값 하나로 들어갔다. 가져온 회차의 시간을 모두 알게 됐으면 그 합이 맞다
+        if (session.getDurationOverrideSec() != null
+                && importedRounds.stream().allMatch(round -> session.importedMinutesOf(round) != null)) {
+            session.changeDurationOverrideSec(null);
         }
         return results;
     }
@@ -588,19 +600,33 @@ public class WorkoutService {
     /**
      * 세트 저장 시각으로 그날의 시작·끝 시각과 운동 시간을 계산한다. GTG 세트는 넣지 않는다(결정 기록 D-23) — 하루 내내
      * 틈틈이 한 세트라 넣으면 아침부터 밤까지가 운동 시간이 된다.
+     *
+     * <p>가져온 세트의 저장 시각은 지어낸 값이라 재지 않고, 그 회차의 일지에 적힌 시간을 더한다(D-29). 언제 시작했는지는
+     * 알 수 없으므로 가져온 세트가 섞여 있으면 시작·끝 시각을 비운다.
      */
     private DayTimes times(WorkoutSession session, List<WorkoutSet> sets) {
-        List<OffsetDateTime> recordedAts = sets.stream()
+        Map<Boolean, List<WorkoutSet>> byImported = sets.stream()
                 .filter(set -> !set.isGtg())
+                .collect(Collectors.partitioningBy(WorkoutSet::isImported));
+        List<OffsetDateTime> recordedAts = byImported.get(false).stream()
                 .map(WorkoutSet::getRecordedAt)
                 .sorted()
                 .toList();
-        if (recordedAts.isEmpty()) {
-            return new DayTimes(null, null, null);
+        Duration measured = SessionDuration.of(recordedAts, session.getPerformedOn(), clock.getZone(),
+                analysisProperties.durationPolicy());
+        Duration total = Stream.concat(Stream.ofNullable(measured), byImported.get(true).stream()
+                        .map(WorkoutSet::getRoundNo)
+                        .distinct()
+                        .map(session::importedMinutesOf)
+                        .filter(Objects::nonNull)
+                        .map(Duration::ofMinutes))
+                .reduce(Duration::plus)
+                .map(sum -> sum.compareTo(ONE_DAY) > 0 ? ONE_DAY : sum)
+                .orElse(null);
+        if (recordedAts.isEmpty() || !byImported.get(true).isEmpty()) {
+            return new DayTimes(null, null, total);
         }
-        return new DayTimes(recordedAts.get(0), recordedAts.get(recordedAts.size() - 1),
-                SessionDuration.of(recordedAts, session.getPerformedOn(), clock.getZone(),
-                        analysisProperties.durationPolicy()));
+        return new DayTimes(recordedAts.get(0), recordedAts.get(recordedAts.size() - 1), total);
     }
 
     private SetResponse toSetResponse(WorkoutSet set) {
