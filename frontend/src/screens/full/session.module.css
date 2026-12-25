@@ -855,14 +855,17 @@
 
 /* 맨몸·어시스트 종목 카드의 체중 칸(결정 기록 D-26) — 세트 목록 위에 한 줄 */
 .bodyWeightRow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
   margin-bottom: var(--space-10);
   padding: var(--space-10) var(--space-14);
   border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
   background: var(--card-bg);
+}
+
+.bodyWeightLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
 }
 
 .bodyWeightRow .fieldValue {
@@ -876,6 +879,15 @@
   min-width: 0;
   font-size: var(--font-3xs);
   line-height: 1.4;
+  color: var(--text-tertiary);
+  word-break: keep-all;
+}
+
+/* 빠진 세트가 있는 카드에서만 — 체중 칸 아래 한 줄 */
+.bodyWeightNote {
+  display: block;
+  margin-top: var(--space-6);
+  font-size: var(--font-3xs);
   color: var(--text-tertiary);
   word-break: keep-all;
 }

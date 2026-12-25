@@ -132,19 +132,28 @@ describe('체중 칸', () => {
 describe('칸에 적은 값이 들어가는 줄', () => {
   const targets = (rows: WeightRow[]) => rows.map((row) => takesTyped(row, bodyWeightField(card(rows), null)))
 
-  test('보이는 숫자를 고치면 카드 전체', () => {
-    assert.deepEqual(targets([saved(70), saved(70), fresh()]), [true, true, true])
-    assert.deepEqual(targets([saved(70), saved(null)]), [true, true])
-    assert.deepEqual(targets([saved(null), saved(null)]), [true, true])
+  test('모두 빠졌으면 모두에', () => {
+    assert.deepEqual(targets([saved(null), saved(null), fresh()]), [true, true, true])
   })
 
-  test('70·72·없음이면 없는 세트에만 — 70과 72는 그대로', () => {
+  test('일부만 빠졌으면 빠진 세트에만 — 적힌 체중이 같든 다르든, 순서가 어떻든', () => {
+    assert.deepEqual(targets([saved(70), saved(null)]), [false, true])
+    assert.deepEqual(targets([saved(null), saved(70), saved(70)]), [true, false, false])
     assert.deepEqual(targets([saved(70), saved(72), saved(null), fresh()]), [false, false, true, true])
-    assert.deepEqual(targets([saved(70), unchecked(72), unchecked(null)]), [false, false, true])
   })
 
-  test('70·72뿐이면 모두 바뀐다', () => {
+  test('체크를 푼 세트에 적힌 체중도 지킨다', () => {
+    assert.deepEqual(targets([saved(70), unchecked(72), unchecked(null)]), [false, false, true])
+    assert.deepEqual(targets([saved(null), unchecked(70)]), [true, false])
+  })
+
+  test('빠진 세트가 없으면 카드 전체를 고친다 — 서로 달라도', () => {
+    assert.deepEqual(targets([saved(70), saved(70), fresh()]), [true, true, true])
     assert.deepEqual(targets([saved(70), saved(72)]), [true, true])
+  })
+
+  test('아직 체크하지 않은 줄은 빠진 세트가 아니다', () => {
+    assert.deepEqual(targets([saved(70), fresh()]), [true, true])
   })
 })
 

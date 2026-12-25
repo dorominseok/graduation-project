@@ -102,14 +102,10 @@ function kindOf(row: SetRow): SetKind {
 /** 지표를 낼 수 없는 까닭 */
 const MISSING_LABEL = { bodyWeight: '체중 미입력', assist: '보조 무게 미입력' } as const
 
-/** 체중 칸 옆 안내. 체중이 빠진 세트가 있는지, 여기 적으면 어느 세트에 들어가는지 */
+/** 체중 칸 옆 안내. 체중이 빠진 세트가 있는지, 여기 적으면 어떻게 되는지 */
 function bodyWeightHint({ value, mixed, missing }: BodyWeightField, inProgress: boolean): string[] {
-  if (mixed) {
-    return missing > 0
-      ? [`${missing}세트 미입력`, '적으면 빈 세트만 채워요']
-      : ['세트마다 달라요', '적으면 모두 바뀌어요']
-  }
-  if (value == null) return [inProgress ? '적으면 무게·볼륨에 들어가요' : '그때 체중을 적으면 계산해요']
+  if (mixed && missing === 0) return ['세트마다 달라요', '적으면 모두 바뀌어요']
+  if (!mixed && value == null) return [inProgress ? '적으면 무게·볼륨에 들어가요' : '그때 체중을 적으면 계산해요']
   return missing > 0 ? [`${missing}세트 미입력`] : []
 }
 
@@ -742,7 +738,7 @@ export function SessionScreen() {
 
   /**
    * 카드의 체중 칸(결정 기록 D-26). 그 카드의 줄을 모두 바꾸고 이미 체크한 세트는 서버도 고친다 — 몸무게는 운동 중에 잘 바뀌지
-   * 않아 줄마다 적지 않는다. 체중이 서로 다르고 빠진 세트도 있는 카드면 빠진 세트에만 넣는다({@link takesTyped}).
+   * 않아 줄마다 적지 않는다. 체중이 빠진 세트가 있으면 빠진 세트에만 넣는다({@link takesTyped}).
    *
    * <p>지금 하는 운동이면 프로필에도 남겨 다음 카드를 채운다. 지난 기록에 적은 것은 그때 체중이라 남기지 않는다(D-33).
    */
@@ -751,9 +747,7 @@ export function SessionScreen() {
       showToast({ message: '체중은 20~300kg으로 적어 주세요', tone: 'danger' })
       return
     }
-    const card = cards[cardIndex]
-    const field = bodyWeightFieldOf(card)
-    writeBodyWeight(card.rows.filter((row) => takesTyped(row, field)), value)
+    writeBodyWeight(cards[cardIndex], value)
     if (inProgress && value !== (sendingWeight ?? user?.bodyWeightKg)) {
       setSendingWeight(value)
       // 잇달아 적으면 적은 순서대로 보낸다. 겹치면 앞의 값이 나중에 닿아 남을 수 있다
@@ -768,15 +762,15 @@ export function SessionScreen() {
     }
   }
 
-  /** 체중이 빠진 세트에만 칸에 보이는 체중을 넣는다. 적힌 체중과 프로필은 그대로다 */
+  /** 칸에 보이는 체중을 그대로 넣는다. 그 숫자를 다시 적는 것과 같은 세트에 들어가고, 프로필은 그대로다 */
   const fillBodyWeight = (cardIndex: number) => {
-    const card = cards[cardIndex]
-    const { value } = bodyWeightFieldOf(card)
-    if (value != null) writeBodyWeight(card.rows.filter((row) => isRecorded(row) && row.bodyWeightKg == null), value)
+    const { value } = bodyWeightFieldOf(cards[cardIndex])
+    if (value != null) writeBodyWeight(cards[cardIndex], value)
   }
 
-  const writeBodyWeight = (rows: SetRow[], value: number) => {
-    for (const row of rows) {
+  const writeBodyWeight = (card: ExerciseCard, value: number) => {
+    const field = bodyWeightFieldOf(card)
+    for (const row of card.rows.filter((row) => takesTyped(row, field))) {
       updateRowById(row.clientSetId, () => ({ bodyWeightKg: value }))
       if (session && row.bodyWeightKg !== value) sendPatch(session.id, row, { bodyWeightKg: value }, false)
     }
@@ -1201,30 +1195,35 @@ export function SessionScreen() {
           >
             {usesBodyWeight(opened.measureType) && (
               <div className={styles.bodyWeightRow}>
-                <span className={styles.fieldLabel}>체중</span>
-                <NumberField
-                  className={styles.fieldValue}
-                  value={bodyWeight.value}
-                  allowDecimal
-                  commitSame={bodyWeight.missing > 0}
-                  onCommit={(value) => changeBodyWeight(openedIndex, value)}
-                  aria-label="체중"
-                />
-                <span className={styles.fieldUnit}>kg</span>
-                <span className={styles.bodyWeightHint}>
-                  {bodyWeightHint(bodyWeight, inProgress).map((line) => (
-                    <span key={line}>{line}</span>
-                  ))}
-                </span>
-                {bodyWeight.missing > 0 && bodyWeight.value != null && (
-                  <button
-                    type="button"
-                    className={styles.fillButton}
-                    onClick={() => fillBodyWeight(openedIndex)}
-                    aria-label={`체중이 없는 ${bodyWeight.missing}세트에 ${trimNumber(bodyWeight.value)}kg 채우기`}
-                  >
-                    채우기
-                  </button>
+                <div className={styles.bodyWeightLine}>
+                  <span className={styles.fieldLabel}>체중</span>
+                  <NumberField
+                    className={styles.fieldValue}
+                    value={bodyWeight.value}
+                    allowDecimal
+                    commitSame={bodyWeight.missing > 0}
+                    onCommit={(value) => changeBodyWeight(openedIndex, value)}
+                    aria-label="체중"
+                  />
+                  <span className={styles.fieldUnit}>kg</span>
+                  <span className={styles.bodyWeightHint}>
+                    {bodyWeightHint(bodyWeight, inProgress).map((line) => (
+                      <span key={line}>{line}</span>
+                    ))}
+                  </span>
+                  {bodyWeight.missing > 0 && bodyWeight.value != null && (
+                    <button
+                      type="button"
+                      className={styles.fillButton}
+                      onClick={() => fillBodyWeight(openedIndex)}
+                      aria-label={`체중이 없는 ${bodyWeight.missing}세트에 ${trimNumber(bodyWeight.value)}kg 채우기`}
+                    >
+                      채우기
+                    </button>
+                  )}
+                </div>
+                {opened.rows.some((row) => !takesTyped(row, bodyWeight)) && (
+                  <span className={styles.bodyWeightNote}>빈 세트에만 들어가요. 이미 적힌 체중은 그대로예요</span>
                 )}
               </div>
             )}

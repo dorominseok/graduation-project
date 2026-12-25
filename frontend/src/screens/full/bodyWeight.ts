@@ -148,11 +148,11 @@ export function bodyWeightOf(row: WeightRow, field: BodyWeightField): number | n
 }
 
 /**
- * 체중 칸에 적은 값이 그 줄에 들어가는지. 칸에 보이는 숫자를 고치면 카드 전체가 바뀐다. 체중이 서로 다른데 빠진 세트도 있으면
- * 칸이 비어 있고, 거기 적은 값은 빠진 세트에만 들어간다 — 적혀 있던 70·72를 모르고 덮지 않게.
+ * 체중 칸의 값(적거나 "채우기"로 넣는 값)이 그 줄에 들어가는지. 체중이 빠진 세트가 있으면 빠진 세트에만 들어간다 — 적혀 있던
+ * 체중을 모르고 덮지 않게. 빠진 세트가 없으면 카드 전체를 고치는 것이다.
  */
 export function takesTyped(row: WeightRow, field: BodyWeightField): boolean {
-  return !(field.mixed && field.missing > 0 && isRecorded(row) && row.bodyWeightKg != null)
+  return !(field.missing > 0 && isRecorded(row) && row.bodyWeightKg != null)
 }
 
 /** 이보다 오래 쉬면 이어서 하는 운동으로 보지 않는다. 서버의 구간 간격(app.analysis.bout-gap)과 같다 */
