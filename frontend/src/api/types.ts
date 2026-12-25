@@ -541,7 +541,10 @@ export interface RecoveryMuscle {
   lastTrainedOn: string | null
   /** 마지막 운동일부터 오늘까지 일수. 오늘 했으면 0, 기록이 없으면 null */
   daysSince: number | null
-  /** 마지막으로 운동한 시각(결정 기록 D-27). 나중에 입력한 기록은 그날 18시. 회복 시간이 지났거나 없으면 null */
+  /**
+   * 마지막으로 운동한 시각(결정 기록 D-27·D-32). 나중에 입력하거나 가져온 기록은 그날 18시, 그날 오전에 가져온 기록은
+   * 가져온 시각. 회복 시간이 지났거나 없으면 null
+   */
   trainedAt: string | null
   /** 응답 시각에 남은 피로(0~100). 화면은 trainedAt으로 지금 시각에 다시 계산한다 */
   fatiguePct: number

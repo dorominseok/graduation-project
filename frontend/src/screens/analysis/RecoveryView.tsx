@@ -312,8 +312,9 @@ export function RecoveryView() {
 
       {recoveryHours > 0 && (
         <div className={styles.footnote}>
-          마지막으로 운동한 시각에 피로도 100%, {recoveryHours}시간 동안 고르게 줄어 0%가 돼요. 나중에 입력한 기록은 그날 저녁
-          6시에 한 것으로 봐요. 루틴은 피로도가 {routineThresholdPct}% 이상인 부위와 같은 날 하는 부위를 함께 빼요
+          마지막으로 운동한 시각에 피로도 100%, {recoveryHours}시간 동안 고르게 줄어 0%가 돼요. 나중에 입력하거나 가져온 기록은
+          운동한 날 오후 6시에 한 것으로 봐요. 운동한 날 오전에 가져왔으면 가져온 시각으로 짐작해요. 루틴은 피로도가{' '}
+          {routineThresholdPct}% 이상인 부위와 같은 날 하는 부위를 함께 빼요
         </div>
       )}
     </>

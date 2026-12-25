@@ -74,7 +74,7 @@ public interface MuscleVolumeRepository extends Repository<WorkoutSet, Long> {
      */
     @Query("""
             select new com.fitness.backend.analysis.repository.MuscleSetTime(
-                       e.primaryMuscle, e.deltRegion, s.performedOn, w.recordedAt)
+                       e.primaryMuscle, e.deltRegion, s.performedOn, w.roundNo, w.recordedAt, w.clientSetId)
               from WorkoutSet w, WorkoutSession s, Exercise e
              where w.sessionId = s.id
                and w.exerciseId = e.id
@@ -83,6 +83,7 @@ public interface MuscleVolumeRepository extends Repository<WorkoutSet, Long> {
                and w.roundNo <> 0
                and s.performedOn >= :from
                and s.performedOn <= :to
+             order by w.recordedAt, w.id
             """)
     List<MuscleSetTime> recentSetTimes(@Param("userId") Long userId,
                                        @Param("from") LocalDate from,

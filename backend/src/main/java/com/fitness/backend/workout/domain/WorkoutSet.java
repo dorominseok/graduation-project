@@ -152,6 +152,11 @@ public class WorkoutSet {
      * 저장 시각은 지어낸 값이라 시각·시간 계산에 쓰지 않는다
      */
     public boolean isImported() {
+        return isImported(clientSetId);
+    }
+
+    /** 세트를 다 읽지 않는 조회(회복 지도)도 같은 규칙을 쓴다 */
+    public static boolean isImported(UUID clientSetId) {
         return clientSetId.version() == 5;
     }
 
