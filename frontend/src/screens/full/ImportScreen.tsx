@@ -70,6 +70,11 @@ function conflictsOf(errors: { field: string; reason: string }[]): Record<number
   )
 }
 
+/** 미리보기에서 바로 물어야 하는 일지 — 번호 없는 일지가 같은 날 또 있을 때 */
+function askedAtFirst(days: ImportPreview['days']): Record<number, string> {
+  return Object.fromEntries(days.flatMap((day, index) => (day.conflict === null ? [] : [[index, day.conflict]])))
+}
+
 /** 다 넣은 뒤의 알림. 넣지 않은 세트가 섞여 있으면 수를 나눠 알린다 */
 function doneMessage(days: ImportResult['days']): string {
   const sum = (key: 'added' | 'alreadyThere' | 'skipped') => days.reduce((total, day) => total + day[key], 0)
@@ -107,7 +112,7 @@ export function ImportScreen() {
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [choices, setChoices] = useState<Choices>({})
   const [saving, setSaving] = useState(false)
-  /** 전에 가져온 기록과 겹친다고 서버가 알려 준 일지 — 미리보기의 몇 번째 → 까닭 */
+  /** 전에 가져온 기록이나 같은 글의 앞 일지와 겹친다고 서버가 알려 준 일지 — 미리보기의 몇 번째 → 까닭 */
   const [conflicts, setConflicts] = useState<Record<number, string>>({})
   /** 그 일지를 어떻게 할지 고른 것 */
   const [decisions, setDecisions] = useState<Record<number, ImportChoice>>({})
@@ -132,9 +137,10 @@ export function ImportScreen() {
     setReading(true)
     setPasteError(null)
     try {
-      setPreview(await importApi.preview(text))
+      const next = await importApi.preview(text)
+      setPreview(next)
       setChoices({})
-      setConflicts({})
+      setConflicts(askedAtFirst(next.days))
       setDecisions({})
     } catch (err) {
       if (!isApiError(err)) throw err
@@ -274,13 +280,20 @@ export function ImportScreen() {
               <span className={styles.summaryTitle}>
                 바디캘린더 기록 {dayTotal}일 · {all.length}종목 · {setTotal}세트를 읽었어요
               </span>
+              {preview.repeated > 0 && (
+                <span className={styles.summaryNote}>
+                  {preview.repeated === 1
+                    ? '똑같은 일지가 두 번 있어 한 번만 읽었어요'
+                    : `되풀이된 똑같은 일지 ${preview.repeated}개는 뺐어요`}
+                </span>
+              )}
               {/* 다 맞췄을 때는 아무 말도 붙이지 않는다 — 초록으로 바뀌는 "추가" 버튼이 말한다(설계서 결정 11) */}
               {unresolved > 0 && (
                 <span className={styles.summaryWarn}>미등록 운동 {unresolved}개를 만들거나 고르면 추가할 수 있어요</span>
               )}
               {undecided > 0 && (
                 <span className={styles.summaryWarn}>
-                  전에 가져온 기록과 겹치는 일지 {undecided}개를 어떻게 할지 골라 주세요
+                  겹치는 일지 {undecided}개를 어떻게 할지 골라 주세요
                 </span>
               )}
             </div>
@@ -301,12 +314,14 @@ export function ImportScreen() {
                   {day.exercises.reduce((sum, e) => sum + e.sets.length, 0)}세트
                 </span>
               </div>
-              {/* 그날 기록이 이미 있어도 따로 알리지 않고 다음 회차로 넣는다(설계서 결정 6). 전에 가져온 기록과 겹치는데
-                  같은 일지인지 알 수 없을 때만 묻는다(결정 기록 D-28) */}
+              {/* 그날 기록이 이미 있어도 따로 알리지 않고 다음 회차로 넣는다(설계서 결정 6). 전에 가져온 기록이나
+                  앞 일지와 겹치는데 같은 일지인지 알 수 없을 때만 묻는다(결정 기록 D-28·D-31) */}
               {conflicts[dayIndex] !== undefined && (
                 <div id={`import-day-${dayIndex}`} className={`${group.card} ${styles.conflict}`}>
                   <span className={styles.conflictTitle}>{conflicts[dayIndex]}</span>
-                  <span className={styles.summaryNote}>따로 한 운동이면 새 회차로 추가해 주세요. 전에 가져온 기록은 그대로예요</span>
+                  <span className={styles.summaryNote}>
+                    따로 한 운동이면 새 회차로 추가해 주세요{day.conflict === null && '. 전에 가져온 기록은 그대로예요'}
+                  </span>
                   <div className={styles.conflictActions} role="group" aria-label="겹치는 일지">
                     {(['SKIP', 'ADD'] as const).map((choice) => (
                       <button

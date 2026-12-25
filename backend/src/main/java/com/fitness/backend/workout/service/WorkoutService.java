@@ -215,7 +215,8 @@ public class WorkoutService {
         WorkoutSession session = sessionRepository.findDayForUpdate(userId, date)
                 .orElseThrow(() -> new IllegalStateException("방금 연 기록이 없다"));
         List<WorkoutSet> existing = setRepository.findBySessionIdOrderByRecordedAtAscIdAsc(session.getId());
-        List<ImportPlanner.Placement> placements = ImportPlanner.plan(existing, loadExercises(existing), journals);
+        List<ImportPlanner.Placement> placements = ImportPlanner.plan(existing, loadExercises(existing), journals,
+                session::importedMinutesOf);
 
         OffsetDateTime at = ImportedSetTimes.start(date, clock.getZone(),
                 existing.isEmpty() ? null : existing.get(existing.size() - 1).getRecordedAt(),
@@ -271,10 +272,10 @@ public class WorkoutService {
                 added += setRepository.insertIfAbsent(session.getId(), exercise.getId(), round.shortValue(), setNo,
                         set.weightFor(measureType), set.repsFor(measureType), set.durationFor(measureType),
                         set.warmup(), set.targetFor(measureType), null, recordedAt,
-                        placement.useAddedId() ? set.addedId() : set.clientSetId());
+                        set.idToSave(placement.addedCopy()));
             }
             // 전에 가져온 일지라 넣은 세트가 없어도 시간이 비어 있으면 채운다 — 회차마다 시간을 두기 전(V26)에 가져온 기록이다
-            if (journal.minutes() != null && (added > 0 || session.importedMinutesOf(round) == null)) {
+            if (journal.timed() && placement.timeKnown() && (added > 0 || session.importedMinutesOf(round) == null)) {
                 minutes.merge(round, journal.minutes(), Integer::sum);
                 filled |= placement.round() != null && session.importedMinutesOf(round) == null;
             }
@@ -306,7 +307,7 @@ public class WorkoutService {
             }
         }
         byRound.forEach((round, together) -> {
-            if (together.stream().anyMatch(it -> it.skipped() || it.minutes() == null || it.minutes() == 0)) {
+            if (together.stream().anyMatch(it -> it.skipped() || !it.timed())) {
                 return;
             }
             Set<Integer> sums = new HashSet<>(Set.of(0));

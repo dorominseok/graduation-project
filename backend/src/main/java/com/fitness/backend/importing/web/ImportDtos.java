@@ -32,8 +32,11 @@ public final class ImportDtos {
             @Size(max = 100_000, message = "한 번에 10만 자까지 붙여넣을 수 있어요.") String text) {
     }
 
-    /** 날짜 순. 유산소·미래 날짜는 없다. 같은 날 일지가 둘이면(오전·오후) 날짜가 두 번 나온다 */
-    public record PreviewResponse(List<PreviewDay> days) {
+    /**
+     * @param days     날짜 순. 유산소·미래 날짜는 없다. 같은 날 일지가 둘이면(오전·오후) 날짜가 두 번 나온다
+     * @param repeated 날짜·번호·내용이 모두 같은 일지가 또 있어 뺀 수(D-31). 0이면 없다
+     */
+    public record PreviewResponse(List<PreviewDay> days, int repeated) {
     }
 
     /**
@@ -41,9 +44,11 @@ public final class ImportDtos {
      *
      * @param sourceWorkoutId 원본의 일지 번호({@code 472번째}의 472). 없으면 null. 저장 요청에 그대로 돌려보낸다
      * @param minutes         요약 줄의 {@code N분}. 없으면 null
+     * @param conflict        번호 없는 일지가 같은 날 앞에 또 있어 어떻게 할지 물어야 하면 그 까닭({@code 409}의 {@code reason}과
+     *                        같은 자리에 보인다). 저장 요청에 {@code onConflict}를 꼭 보내야 한다. 아니면 null
      */
     public record PreviewDay(LocalDate date, String sourceWorkoutId, Integer minutes,
-                             List<PreviewExercise> exercises) {
+                             List<PreviewExercise> exercises, String conflict) {
     }
 
     /**
@@ -90,9 +95,11 @@ public final class ImportDtos {
     /**
      * 일지 하나.
      *
-     * @param sourceWorkoutId 미리보기의 {@code sourceWorkoutId} 그대로. 같은 날짜를 두 번 보내려면 이 번호가 달라야 한다
+     * @param sourceWorkoutId 미리보기의 {@code sourceWorkoutId} 그대로. 같은 날짜를 두 번 보내려면 이 번호가 달라야 한다.
+     *                        번호가 없으면 둘째부터 {@code onConflict}가 있어야 한다
      * @param minutes         미리보기의 {@code minutes} 그대로. 그 일지가 들어간 회차의 운동 시간이 된다
-     * @param onConflict      {@code 409 IMPORT_CONFLICT}를 받은 일지를 어떻게 할지. 묻기 전에는 보내지 않는다
+     * @param onConflict      {@code 409 IMPORT_CONFLICT}를 받았거나 미리보기에 {@code conflict}가 있는 일지를 어떻게 할지.
+     *                        묻기 전에는 보내지 않는다
      */
     public record ImportDay(
             @NotNull(message = "필수 항목입니다.") LocalDate date,

@@ -31,7 +31,8 @@ public class ImportController {
             description = "바디캘린더 운동 일지 글을 날짜별로 읽어 우리 종목에 맞춘다. 저장하지 않는다. 유산소·미래 날짜는 뺀다")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "날짜별 종목·세트와 맞춘 결과(MATCHED·SIMILAR·UNREGISTERED)"),
-            @ApiResponse(responseCode = "400", description = "날짜 줄이 없음(IMPORT_FORMAT_UNKNOWN), 10만 자 초과, 31일 초과")
+            @ApiResponse(responseCode = "400", description = "날짜 줄이 없음(IMPORT_FORMAT_UNKNOWN), "
+                    + "번호가 같은 일지의 내용이 서로 다름, 10만 자 초과, 31일 초과")
     })
     @PostMapping("/preview")
     public ImportDtos.PreviewResponse preview(
