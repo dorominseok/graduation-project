@@ -50,11 +50,6 @@ export interface ExerciseCard {
 
 export const DEFAULT_REST_SEC = 90
 
-/** 몸무게가 무게에 들어가는 종목 — 맨몸, 중량 맨몸(몸무게 + 추가), 어시스트(몸무게 − 보조). 카드에 체중 칸이 있다 */
-export function usesBodyWeight(measureType: MeasureType): boolean {
-  return measureType === 'BODYWEIGHT_REPS' || measureType === 'WEIGHTED_BODYWEIGHT' || measureType === 'ASSISTED_BODYWEIGHT'
-}
-
 /** 카드의 체중 — 그 카드 줄에 적힌 몸무게, 없으면 프로필의 마지막 몸무게 */
 export function cardBodyWeight(card: ExerciseCard, profileBodyWeight: number | null | undefined): number | null {
   return card.rows.find((row) => row.bodyWeightKg != null)?.bodyWeightKg ?? profileBodyWeight ?? null

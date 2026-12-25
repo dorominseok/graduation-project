@@ -8,6 +8,7 @@ import { useAuth } from '../../auth'
 import { formatDuration, formatRest } from '../../app/dates'
 import { paths } from '../../app/paths'
 import { primeSound } from '../../app/restAlert'
+import { cardStats, loadOf, usesBodyWeight } from './bodyWeight'
 import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
 import { NumberField } from './NumberField'
@@ -28,7 +29,6 @@ import {
   rowsFromLast,
   saveDraft,
   savedCards,
-  usesBodyWeight,
 } from './sessionPlan'
 import type { ExerciseCard, SetRow } from './sessionPlan'
 import { useDragReorder } from './useDragReorder'
@@ -53,6 +53,9 @@ function kindOf(row: SetRow): SetKind {
   if (row.isWarmup) return 'WARMUP'
   return row.targetReps != null ? 'FAIL' : 'MAIN'
 }
+
+/** 지표를 낼 수 없는 까닭 */
+const MISSING_LABEL = { bodyWeight: '체중 미입력', assist: '보조 무게 미입력' } as const
 
 const FIELD_LABEL = { weightKg: '중량', reps: '횟수', durationSec: '시간' } as const
 const FIELD_UNIT = { weightKg: 'kg', reps: '회', durationSec: '초' } as const
@@ -916,15 +919,9 @@ export function SessionScreen() {
     // 맨몸·중량 맨몸·어시스트는 카드의 체중으로 실제로 든 무게를 낸다(결정 기록 D-26)
     const bodyWeight = usesBodyWeight(opened.measureType) ? cardBodyWeight(opened, user?.bodyWeightKg) : null
     const isAssisted = opened.measureType === 'ASSISTED_BODYWEIGHT'
-    /** 그 줄에서 실제로 든 무게. 모르면 null(체중을 적지 않은 맨몸·어시스트) */
-    const loadOf = (row: SetRow): number | null => {
-      const bw = row.bodyWeightKg ?? bodyWeight
-      if (opened.measureType === 'WEIGHT_REPS') return row.weightKg
-      if (opened.measureType === 'WEIGHTED_BODYWEIGHT') return bw != null ? bw + (row.weightKg ?? 0) : row.weightKg
-      if (opened.measureType === 'BODYWEIGHT_REPS') return bw
-      if (isAssisted) return bw != null ? Math.max(0, bw - (row.weightKg ?? 0)) : null
-      return null
-    }
+    /** 줄 아래 부하. 저장된 세트는 그 세트에 적힌 체중으로만(D-33), 아직 체크하지 않은 줄은 저장될 체중으로 */
+    const rowLoad = (row: SetRow): number | null =>
+      loadOf(opened.measureType, row.weightKg, row.savedId !== null ? row.bodyWeightKg : (row.bodyWeightKg ?? bodyWeight))
     const showStats =
       opened.measureType === 'WEIGHT_REPS' ||
       opened.measureType === 'WEIGHTED_BODYWEIGHT' ||
@@ -939,16 +936,10 @@ export function SessionScreen() {
     const nextCard = roundPos < roundCards.length - 1 ? roundCards[roundPos + 1] : null
 
     const savedRows = opened.rows.filter((row) => row.savedId !== null)
-    const savedWeights = savedRows.map(loadOf).filter((weight): weight is number => weight != null)
-    const savedMaxWeight = savedWeights.length > 0 ? Math.max(...savedWeights) : null
-    const savedWorking = savedRows.filter((row) => !row.isWarmup)
-    const savedVolume =
-      savedWorking.length > 0
-        ? savedWorking.reduce((sum, row) => sum + (loadOf(row) ?? 0) * (row.reps ?? 0), 0)
-        : null
+    const { max: savedMax, volume: savedVolume, addedOnly } = cardStats(opened)
     // 중량 딥스 같은 종목은 체중을 모르면 매단 무게만 안다(+로 적는다). 1RM은 중량 종목만 낸다
-    const isAddedWeight = opened.measureType === 'WEIGHTED_BODYWEIGHT' && bodyWeight == null
-    const withBodyWeight = usesBodyWeight(opened.measureType) && bodyWeight != null
+    const isAddedWeight = addedOnly || (opened.measureType === 'WEIGHTED_BODYWEIGHT' && bodyWeight == null)
+    const withBodyWeight = usesBodyWeight(opened.measureType) && !isAddedWeight
     // 다른 세션의 응답이 남아 있을 수 있어 세션 번호까지 맞춰 본다. 1RM은 그날 그 종목 기준이라, 아직 체크한 세트가 없는
     // 카드(같은 종목의 다음 회차 등)에는 띄우지 않는다 — 최대 무게·볼륨은 비어 있는데 1RM만 있으면 어긋나 보인다
     const isGtgCard = opened.round === GTG_ROUND
@@ -1041,12 +1032,15 @@ export function SessionScreen() {
               {[
                 {
                   label: '최대 무게',
-                  value:
-                    savedMaxWeight == null
-                      ? '—'
-                      : `${isAddedWeight ? '+' : ''}${trimNumber(savedMaxWeight)}`,
-                  unit: savedMaxWeight == null ? '' : 'kg',
-                  note: withBodyWeight ? '체중 포함' : isAddedWeight ? '추가 중량 기준' : '이번 기록',
+                  value: savedMax.value == null ? '—' : `${isAddedWeight ? '+' : ''}${trimNumber(savedMax.value)}`,
+                  unit: savedMax.value == null ? '' : 'kg',
+                  note: savedMax.missing
+                    ? MISSING_LABEL[savedMax.missing]
+                    : withBodyWeight
+                      ? '체중 포함'
+                      : isAddedWeight
+                        ? '추가 중량 기준'
+                        : '이번 기록',
                 },
                 {
                   label: '최대 1RM',
@@ -1057,11 +1051,11 @@ export function SessionScreen() {
                 {
                   label: '볼륨',
                   value:
-                    savedVolume == null
+                    savedVolume.value == null
                       ? '—'
-                      : `${isAddedWeight ? '+' : ''}${savedVolume.toLocaleString('ko-KR')}`,
-                  unit: savedVolume == null ? '' : 'kg',
-                  note: '워밍업 제외',
+                      : `${isAddedWeight ? '+' : ''}${savedVolume.value.toLocaleString('ko-KR')}`,
+                  unit: savedVolume.value == null ? '' : 'kg',
+                  note: savedVolume.missing ? MISSING_LABEL[savedVolume.missing] : '워밍업 제외',
                 },
               ].map((stat) => (
                 <div key={stat.label} className={styles.stat}>
@@ -1279,9 +1273,7 @@ export function SessionScreen() {
                         {!isGtgCard && <span>휴식 {formatRest(row.restSec)}</span>}
                         {row.isWarmup && <span className={styles.subWarmup}>워밍업 · 분석 제외</span>}
                         {/* 어시스트는 몸무게 − 보조 무게가 받은 부하다. 문구는 사용자가 의견을 묻는 중("실제"·"든 무게"·계산식을 거쳐 2026-12-02 "부하") */}
-                        {isAssisted && row.weightKg != null && loadOf(row) != null && (
-                          <span>부하 {trimNumber(loadOf(row) as number)}kg</span>
-                        )}
+                        {isAssisted && rowLoad(row) != null && <span>부하 {trimNumber(rowLoad(row) as number)}kg</span>}
                       </div>
                     </div>
 
