@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { bodyWeightField, bodyWeightOf, cardStats, isInProgress, loadOf, newSetBodyWeight, takesTyped } from './bodyWeight.ts'
+import { bodyWeightField, bodyWeightOf, cardStats, inProgressUntil, isInProgress, loadOf, newSetBodyWeight, takesTyped } from './bodyWeight.ts'
 import type { WeightCard, WeightRow } from './bodyWeight.ts'
 import type { MeasureType } from '../../api/types'
 
@@ -218,5 +218,40 @@ describe('지금 하는 운동인지', () => {
 
   test('그보다 전 기록은 아니다', () => {
     assert.equal(isInProgress(day25(['25 23:50']), at('27 0:10')), false)
+  })
+
+  test('정확히 30분까지는 이어진다 — 서버가 어제 기록을 여는 기준과 같다', () => {
+    const until = at('26 0:20').getTime()
+    assert.equal(isInProgress(day25(['25 23:50']), new Date(until)), true)
+    assert.equal(isInProgress(day25(['25 23:50']), new Date(until + 1)), false)
+  })
+})
+
+describe('화면을 켜 둔 동안 언제 다시 볼지', () => {
+  const V4 = '11111111-1111-4111-8111-111111111111'
+  const at = (day: number, hour: number, minute: number) => new Date(2026, 11, day, hour, minute).getTime()
+  const day25 = (...times: number[]) => ({
+    performedOn: '2026-12-25',
+    exercises: [{ sets: times.map((time) => ({ clientSetId: V4, recordedAt: new Date(time).toISOString() })) }],
+  })
+
+  test('오늘 기록은 자정에 — 바로 뒤에 다시 보면 이어지는 운동인지로 갈린다', () => {
+    const until = inProgressUntil(day25(at(25, 23, 50)), new Date(at(25, 23, 55)))
+    assert.equal(until, at(26, 0, 0) - 1)
+    assert.equal(isInProgress(day25(at(25, 23, 50)), new Date(until + 1)), true)
+    assert.equal(isInProgress(day25(at(25, 20, 0)), new Date(until + 1)), false)
+    assert.equal(isInProgress(day25(), new Date(until + 1)), false)
+  })
+
+  test('어제 기록은 마지막 세트에서 30분 뒤에. 그 뒤로는 아니다', () => {
+    const record = day25(at(25, 23, 50), at(26, 0, 15))
+    const until = inProgressUntil(record, new Date(at(26, 0, 20)))
+    assert.equal(until, at(26, 0, 45))
+    assert.equal(inProgressUntil(record, new Date(until)), until)
+    assert.equal(inProgressUntil(record, new Date(until + 1)), null)
+  })
+
+  test('지난 기록은 다시 볼 것이 없다', () => {
+    assert.equal(inProgressUntil(day25(at(25, 23, 50)), new Date(at(27, 9, 0))), null)
   })
 })

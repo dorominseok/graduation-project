@@ -168,18 +168,28 @@ function isImported(clientSetId: string): boolean {
   return clientSetId[14] === '5'
 }
 
+interface DayRecord {
+  performedOn: string
+  exercises: { sets: { clientSetId: string; recordedAt: string }[] }[]
+}
+
+/** 지금 하고 있는 운동의 기록인지. 시간이 가면 답이 바뀐다 — 화면을 켜 둔 채 언제까지 맞는지는 {@link inProgressUntil} */
+export function isInProgress(session: DayRecord, now: Date): boolean {
+  return inProgressUntil(session, now) !== null
+}
+
 /**
- * 지금 하고 있는 운동의 기록인지. 오늘 기록이거나, 자정을 넘겨 이어서 하는 어제 기록이다.
+ * 지금 하고 있는 운동이면 그 답이 맞는 마지막 시각, 아니면 null. 오늘 기록이거나, 자정을 넘겨 이어서 하는 어제 기록이다. 오늘
+ * 기록은 자정에, 어제 기록은 마지막 세트에서 30분이 지나면 다시 봐야 한다.
  *
  * <p>어제 기록은 지금부터 거슬러 30분 안 간격으로 이어지는 세트가 어제에 닿을 때만이다. 마지막 저장이 방금인 것만으로는
  * 모른다 — 어제 운동을 오늘 몰아 적어도 그렇다.
  */
-export function isInProgress(
-  session: { performedOn: string; exercises: { sets: { clientSetId: string; recordedAt: string }[] }[] },
-  now: Date,
-): boolean {
-  if (session.performedOn === localDay(now.getTime())) return true
-  if (session.performedOn !== localDay(now.getTime() - DAY_MS)) return false
+export function inProgressUntil(session: DayRecord, now: Date): number | null {
+  if (session.performedOn === localDay(now.getTime())) {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - 1
+  }
+  if (session.performedOn !== localDay(now.getTime() - DAY_MS)) return null
   let next = now.getTime()
   const times = session.exercises
     .flatMap((exercise) => exercise.sets)
@@ -187,9 +197,9 @@ export function isInProgress(
     .map((set) => Date.parse(set.recordedAt))
     .sort((a, b) => b - a)
   for (const time of times) {
-    if (next - time > CONTINUING_GAP_MS) return false
-    if (localDay(time) === session.performedOn) return true
+    if (next - time > CONTINUING_GAP_MS) return null
+    if (localDay(time) === session.performedOn) return times[0] + CONTINUING_GAP_MS
     next = time
   }
-  return false
+  return null
 }

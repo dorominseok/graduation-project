@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { TouchEvent as ReactTouchEvent } from 'react'
 import { BottomSheet, RestBar, SegmentedTabs, useRestTimer, useToast } from '../../components'
@@ -20,6 +20,7 @@ import {
   bodyWeightField,
   bodyWeightOf,
   cardStats,
+  inProgressUntil,
   isInProgress,
   isRecorded,
   loadOf,
@@ -364,6 +365,22 @@ export function SessionScreen() {
     }
   }, [sessionId, statsVersion])
 
+  // 화면을 켜 둔 채 자정을 넘기거나 마지막 세트에서 30분이 지나면 지난 기록이 된다(D-33). 그때 한 번, 그리고 다른 앱에서 돌아올 때
+  // 다시 그린다 — 뒤에 있는 동안에는 타이머가 늦는다. 서버에는 묻지 않는다
+  const [recheckedAt, recheck] = useReducer(() => Date.now(), 0)
+  useEffect(() => {
+    const until = session && inProgressUntil(session, new Date())
+    const timer = until === null ? undefined : setTimeout(recheck, until - Date.now() + 1)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recheck()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [session, recheckedAt])
+
   useEffect(() => {
     if (!flashId) return
     const timer = window.setTimeout(() => setFlashId(null), FLASH_MS)
@@ -598,16 +615,19 @@ export function SessionScreen() {
     return null
   }
 
-  // 지금 하는 운동인지, 지난 기록인지. 지난 기록에는 지금 체중을 채우지 않고, 거기 적은 체중도 프로필로 가지 않는다(D-33)
-  const inProgress = session
-    ? isInProgress(session, new Date())
-    : dateParam
-      ? dateParam === toDateString(new Date())
-      : !sessionIdParam
+  // 지금 하는 운동인지, 지난 기록인지. 지난 기록에는 지금 체중을 채우지 않고, 거기 적은 체중도 프로필로 가지 않는다(D-33).
+  // 화면을 켜 둔 채 답이 바뀔 수 있어, 저장할 때는 그려 둔 답을 쓰지 않고 그때 다시 본다
+  const inProgressNow = (record = session) =>
+    record
+      ? isInProgress(record, new Date())
+      : dateParam
+        ? dateParam === toDateString(new Date())
+        : !sessionIdParam
+  const inProgress = inProgressNow()
 
   /** 카드의 체중 칸 — 보이는 값이 곧 새 세트에 저장될 값이다 */
-  const bodyWeightFieldOf = (card: ExerciseCard) =>
-    bodyWeightField(card, newSetBodyWeight(card, cards, inProgress, sendingWeight ?? user?.bodyWeightKg ?? null))
+  const bodyWeightFieldOf = (card: ExerciseCard, live = inProgress) =>
+    bodyWeightField(card, newSetBodyWeight(card, cards, live, sendingWeight ?? user?.bodyWeightKg ?? null))
 
   const toggleSaved = async (cardIndex: number, rowIndex: number) => {
     if (busy) return
@@ -643,7 +663,9 @@ export function SessionScreen() {
     setBusy(true)
     try {
       const target = await ensureSession()
-      const bodyWeightKg = usesBodyWeight(card.measureType) ? bodyWeightOf(row, bodyWeightFieldOf(card)) : null
+      const bodyWeightKg = usesBodyWeight(card.measureType)
+        ? bodyWeightOf(row, bodyWeightFieldOf(card, inProgressNow(target)))
+        : null
       const request = workoutApi.addSet(target.id, {
         clientSetId: row.clientSetId,
         exerciseId: card.exerciseId,
@@ -748,7 +770,7 @@ export function SessionScreen() {
       return
     }
     writeBodyWeight(cards[cardIndex], value)
-    if (inProgress && value !== (sendingWeight ?? user?.bodyWeightKg)) {
+    if (inProgressNow() && value !== (sendingWeight ?? user?.bodyWeightKg)) {
       setSendingWeight(value)
       // 잇달아 적으면 적은 순서대로 보낸다. 겹치면 앞의 값이 나중에 닿아 남을 수 있다
       profileLine.current = profileLine.current
