@@ -12,6 +12,8 @@ import type { MeasureType } from '../../api/types'
 export interface WeightRow {
   /** null이면 아직 서버에 없는 줄 */
   savedId: number | null
+  /** 체크를 푼 세트. 서버에서는 지웠지만 다시 체크하면 같은 세트다 */
+  wasSaved: boolean
   weightKg: number | null
   reps: number | null
   isWarmup: boolean
@@ -20,6 +22,7 @@ export interface WeightRow {
 
 export interface WeightCard<Row extends WeightRow = WeightRow> {
   measureType: MeasureType
+  round: number
   rows: Row[]
 }
 
@@ -91,4 +94,102 @@ export function cardStats(card: WeightCard): CardStats {
     volume: total(working, (loads) => loads.reduce((sum, value, index) => sum + value * (working[index].reps ?? 0), 0)),
     addedOnly,
   }
+}
+
+/** 값이 정해진 세트 — 저장된 세트와 체크를 푼 세트. 체중이 없으면 "없음"이 그 세트의 값이라 다시 체크해도 메우지 않는다 */
+export function isRecorded(row: WeightRow): boolean {
+  return row.savedId !== null || row.wasSaved
+}
+
+/** 그 줄들에 적힌 체중. 같은 값은 한 번만 */
+function writtenWeights(rows: WeightRow[]): number[] {
+  return [...new Set(rows.filter(isRecorded).map((row) => row.bodyWeightKg).filter((value) => value != null))]
+}
+
+/** 카드의 체중 칸 */
+export interface BodyWeightField {
+  /** 칸에 보이는 값이자 새 세트에 저장될 값. 적힌 체중이 서로 다르면 어느 하나를 대표로 보이지 않고 비운다 */
+  value: number | null
+  /** 적힌 체중이 서로 다르다 */
+  mixed: boolean
+  /** 체중이 없는 세트 수 */
+  missing: number
+}
+
+/** @param forNewSets 이 카드에 적힌 체중이 없을 때 새 세트에 채울 값({@link newSetBodyWeight}) */
+export function bodyWeightField(card: WeightCard, forNewSets: number | null): BodyWeightField {
+  const written = writtenWeights(card.rows)
+  const typed = card.rows.find((row) => !isRecorded(row) && row.bodyWeightKg != null)?.bodyWeightKg
+  return {
+    value: written.length > 1 ? null : (written[0] ?? typed ?? forNewSets),
+    mixed: written.length > 1,
+    missing: card.rows.filter((row) => isRecorded(row) && row.bodyWeightKg == null).length,
+  }
+}
+
+/**
+ * 이 카드에 적힌 체중이 없을 때 새 세트에 채울 값. 지금 하는 운동이면 마지막으로 적은 체중이다. 지난 기록에는 지금 체중을 쓰지
+ * 않고, 같은 회차에 적힌 체중 → 같은 날에 적힌 체중을 본다. 서로 다른 값이 있으면 고르지 않고 비운다(D-33).
+ *
+ * <p>새 세트의 기본값일 뿐이다. 체중 없이 저장된 세트를 이것으로 계산하거나 채우지 않는다.
+ */
+export function newSetBodyWeight(card: WeightCard, dayCards: WeightCard[], inProgress: boolean, latest: number | null): number | null {
+  if (inProgress) return latest
+  for (const cards of [dayCards.filter((other) => other.round === card.round), dayCards]) {
+    const written = writtenWeights(cards.flatMap((other) => other.rows))
+    if (written.length > 0) return written.length === 1 ? written[0] : null
+  }
+  return null
+}
+
+/** 그 줄에 저장될 체중. 새 세트는 칸에 보이는 값 — 칸이 비었으면(체중이 서로 다른 카드) 방금 적어 둔 값 */
+export function bodyWeightOf(row: WeightRow, field: BodyWeightField): number | null {
+  return isRecorded(row) ? row.bodyWeightKg : (field.value ?? row.bodyWeightKg)
+}
+
+/**
+ * 체중 칸에 적은 값이 그 줄에 들어가는지. 칸에 보이는 숫자를 고치면 카드 전체가 바뀐다. 체중이 서로 다른데 빠진 세트도 있으면
+ * 칸이 비어 있고, 거기 적은 값은 빠진 세트에만 들어간다 — 적혀 있던 70·72를 모르고 덮지 않게.
+ */
+export function takesTyped(row: WeightRow, field: BodyWeightField): boolean {
+  return !(field.mixed && field.missing > 0 && isRecorded(row) && row.bodyWeightKg != null)
+}
+
+/** 이보다 오래 쉬면 이어서 하는 운동으로 보지 않는다. 서버의 구간 간격(app.analysis.bout-gap)과 같다 */
+const CONTINUING_GAP_MS = 30 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
+
+function localDay(time: number): string {
+  return new Date(time).toLocaleDateString('sv-SE')
+}
+
+/** 가져온 세트의 고정 번호는 UUID v5다. 저장 시각이 지어낸 값이라 언제 했는지 말해 주지 않는다 */
+function isImported(clientSetId: string): boolean {
+  return clientSetId[14] === '5'
+}
+
+/**
+ * 지금 하고 있는 운동의 기록인지. 오늘 기록이거나, 자정을 넘겨 이어서 하는 어제 기록이다.
+ *
+ * <p>어제 기록은 지금부터 거슬러 30분 안 간격으로 이어지는 세트가 어제에 닿을 때만이다. 마지막 저장이 방금인 것만으로는
+ * 모른다 — 어제 운동을 오늘 몰아 적어도 그렇다.
+ */
+export function isInProgress(
+  session: { performedOn: string; exercises: { sets: { clientSetId: string; recordedAt: string }[] }[] },
+  now: Date,
+): boolean {
+  if (session.performedOn === localDay(now.getTime())) return true
+  if (session.performedOn !== localDay(now.getTime() - DAY_MS)) return false
+  let next = now.getTime()
+  const times = session.exercises
+    .flatMap((exercise) => exercise.sets)
+    .filter((set) => !isImported(set.clientSetId))
+    .map((set) => Date.parse(set.recordedAt))
+    .sort((a, b) => b - a)
+  for (const time of times) {
+    if (next - time > CONTINUING_GAP_MS) return false
+    if (localDay(time) === session.performedOn) return true
+    next = time
+  }
+  return false
 }

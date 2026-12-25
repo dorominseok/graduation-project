@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { cardStats, loadOf } from './bodyWeight.ts'
-import type { WeightRow } from './bodyWeight.ts'
+import { bodyWeightField, bodyWeightOf, cardStats, isInProgress, loadOf, newSetBodyWeight, takesTyped } from './bodyWeight.ts'
+import type { WeightCard, WeightRow } from './bodyWeight.ts'
 import type { MeasureType } from '../../api/types'
 
 const BODY = 'BODYWEIGHT_REPS'
@@ -10,10 +10,10 @@ const ASSIST = 'ASSISTED_BODYWEIGHT'
 
 /** 저장된 10회 세트 하나 */
 function set(weightKg: number | null, bodyWeightKg: number | null, more: Partial<WeightRow> = {}): WeightRow {
-  return { savedId: 1, weightKg, reps: 10, isWarmup: false, bodyWeightKg, ...more }
+  return { savedId: 1, wasSaved: false, weightKg, reps: 10, isWarmup: false, bodyWeightKg, ...more }
 }
 const warmup = (weightKg: number | null, bodyWeightKg: number | null) => set(weightKg, bodyWeightKg, { isWarmup: true })
-const stats = (measureType: MeasureType, ...rows: WeightRow[]) => cardStats({ measureType, rows })
+const stats = (measureType: MeasureType, ...rows: WeightRow[]) => cardStats({ measureType, round: 1, rows })
 const known = (value: number) => ({ value, missing: null })
 const unknown = (missing: 'bodyWeight' | 'assist') => ({ value: null, missing })
 
@@ -88,5 +88,126 @@ describe('카드 위 지표', () => {
   test('워밍업만 있으면 볼륨은 비고, 체중과 상관없는 종목은 지금과 같다', () => {
     assert.deepEqual(stats(BODY, warmup(null, 70)), { max: known(70), volume: { value: null, missing: null }, addedOnly: false })
     assert.deepEqual(stats('WEIGHT_REPS', warmup(20, null), set(60, null)), { max: known(60), volume: known(600), addedOnly: false })
+  })
+})
+
+const card = (rows: WeightRow[], round = 1): WeightCard => ({ measureType: ASSIST, round, rows })
+const saved = (bodyWeightKg: number | null) => set(20, bodyWeightKg)
+/** 체크를 푼 세트 */
+const unchecked = (bodyWeightKg: number | null) => set(20, bodyWeightKg, { savedId: null, wasSaved: true })
+/** 아직 체크하지 않은 새 줄 */
+const fresh = (typed: number | null = null) => set(20, typed, { savedId: null })
+
+describe('체중 칸', () => {
+  test('카드에 적힌 체중이 하나면 그것, 없으면 새 세트에 채울 값', () => {
+    assert.deepEqual(bodyWeightField(card([saved(70), saved(70)]), 80), { value: 70, mixed: false, missing: 0 })
+    assert.deepEqual(bodyWeightField(card([fresh()]), 80), { value: 80, mixed: false, missing: 0 })
+    assert.deepEqual(bodyWeightField(card([saved(null)]), null), { value: null, mixed: false, missing: 1 })
+  })
+
+  test('서로 다르면 첫 값을 대표로 보이지 않고 비운다', () => {
+    assert.deepEqual(bodyWeightField(card([saved(70), saved(72)]), 80), { value: null, mixed: true, missing: 0 })
+    assert.deepEqual(bodyWeightField(card([saved(72), saved(70), saved(null)]), 80), { value: null, mixed: true, missing: 1 })
+  })
+
+  test('체크 전에 적어 둔 값은 기본값보다 앞선다', () => {
+    assert.equal(bodyWeightField(card([fresh(75)]), 80).value, 75)
+  })
+
+  test('새 세트에는 칸에 보이는 값이 저장된다', () => {
+    const past = card([saved(70), fresh()])
+    assert.equal(bodyWeightOf(past.rows[1], bodyWeightField(past, null)), 70)
+    const mixed = card([saved(70), saved(72), fresh()])
+    assert.equal(bodyWeightOf(mixed.rows[2], bodyWeightField(mixed, 80)), null)
+  })
+
+  test('체크를 푼 세트는 제 체중을, 없었으면 없는 대로 — 옆 세트나 지금 체중을 받지 않는다', () => {
+    for (const [other, own] of [[70, null], [70, 72], [null, null]] as const) {
+      const rows = card([saved(other), unchecked(own)])
+      assert.equal(bodyWeightOf(rows.rows[1], bodyWeightField(rows, 80)), own)
+    }
+  })
+})
+
+describe('칸에 적은 값이 들어가는 줄', () => {
+  const targets = (rows: WeightRow[]) => rows.map((row) => takesTyped(row, bodyWeightField(card(rows), null)))
+
+  test('보이는 숫자를 고치면 카드 전체', () => {
+    assert.deepEqual(targets([saved(70), saved(70), fresh()]), [true, true, true])
+    assert.deepEqual(targets([saved(70), saved(null)]), [true, true])
+    assert.deepEqual(targets([saved(null), saved(null)]), [true, true])
+  })
+
+  test('70·72·없음이면 없는 세트에만 — 70과 72는 그대로', () => {
+    assert.deepEqual(targets([saved(70), saved(72), saved(null), fresh()]), [false, false, true, true])
+    assert.deepEqual(targets([saved(70), unchecked(72), unchecked(null)]), [false, false, true])
+  })
+
+  test('70·72뿐이면 모두 바뀐다', () => {
+    assert.deepEqual(targets([saved(70), saved(72)]), [true, true])
+  })
+})
+
+describe('새 세트에 채울 체중', () => {
+  const empty = card([fresh()], 2)
+
+  test('지금 하는 운동은 마지막으로 적은 체중', () => {
+    assert.equal(newSetBodyWeight(empty, [empty, card([saved(70)], 2)], true, 80), 80)
+    assert.equal(newSetBodyWeight(empty, [empty], true, null), null)
+  })
+
+  test('지난 기록은 지금 체중을 쓰지 않는다 — 같은 회차, 같은 날 순서로', () => {
+    assert.equal(newSetBodyWeight(empty, [empty], false, 80), null)
+    assert.equal(newSetBodyWeight(empty, [empty, card([saved(70)], 1)], false, 80), 70)
+    assert.equal(newSetBodyWeight(empty, [empty, card([saved(70)], 1), card([saved(72)], 2)], false, 80), 72)
+  })
+
+  test('한 단계에서 체중이 갈리면 다음 단계로 넘어가지 않고 비운다', () => {
+    assert.equal(newSetBodyWeight(empty, [empty, card([saved(70), saved(71)], 2), card([saved(70)], 1)], false, 80), null)
+    assert.equal(newSetBodyWeight(empty, [empty, card([saved(70)], 1), card([saved(72)], 3)], false, 80), null)
+  })
+
+  test('체중 없는 세트와 체크 전에 적은 값은 근거가 아니다', () => {
+    assert.equal(newSetBodyWeight(empty, [empty, card([saved(null), fresh(75)], 2), card([saved(70)], 1)], false, 80), 70)
+  })
+})
+
+describe('지금 하는 운동인지', () => {
+  const V4 = '11111111-1111-4111-8111-111111111111'
+  const V5 = '11111111-1111-5111-8111-111111111111'
+  const at = (text: string) => new Date(2026, 11, ...(text.split(/[ :]/).map(Number) as [number, number, number]))
+  /** 12월 25일 기록. 시각은 "일 시:분" */
+  const day25 = (times: string[], id = V4) => ({
+    performedOn: '2026-12-25',
+    exercises: [{ sets: times.map((time) => ({ clientSetId: id, recordedAt: at(time).toISOString() })) }],
+  })
+
+  test('오늘 기록은 세트가 없어도', () => {
+    assert.equal(isInProgress(day25([]), at('25 09:00')), true)
+  })
+
+  test('자정을 넘겨 이어서 하면 어제 기록도', () => {
+    assert.equal(isInProgress(day25(['25 23:50']), at('26 0:10')), true)
+    assert.equal(isInProgress(day25(['25 23:50', '26 0:15', '26 0:40']), at('26 1:05')), true)
+    assert.equal(isInProgress(day25(['26 0:15', '25 23:50']), at('26 0:45')), true)
+  })
+
+  test('30분 넘게 쉬었으면 아니다 — 마지막 세트와 지금 사이도, 세트 사이도', () => {
+    assert.equal(isInProgress(day25(['25 23:50']), at('26 0:21')), false)
+    assert.equal(isInProgress(day25(['25 23:30', '26 0:05']), at('26 0:10')), false)
+    assert.equal(isInProgress(day25(['25 23:50']), at('26 9:00')), false)
+  })
+
+  test('어제 운동을 오늘 몰아 적은 것은 아니다', () => {
+    assert.equal(isInProgress(day25(['26 5:00', '26 5:01']), at('26 5:02')), false)
+    assert.equal(isInProgress(day25(['25 19:00', '26 0:10']), at('26 0:11')), false)
+  })
+
+  test('가져온 세트의 저장 시각은 근거가 아니다', () => {
+    assert.equal(isInProgress(day25(['25 23:59'], V5), at('26 0:01')), false)
+  })
+
+  test('그보다 전 기록은 아니다', () => {
+    assert.equal(isInProgress(day25(['25 23:50']), at('27 0:10')), false)
   })
 })

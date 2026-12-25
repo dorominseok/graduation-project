@@ -8,7 +8,17 @@ import { useAuth } from '../../auth'
 import { formatDuration, formatRest } from '../../app/dates'
 import { paths } from '../../app/paths'
 import { primeSound } from '../../app/restAlert'
-import { cardStats, loadOf, usesBodyWeight } from './bodyWeight'
+import {
+  bodyWeightField,
+  bodyWeightOf,
+  cardStats,
+  isInProgress,
+  isRecorded,
+  loadOf,
+  newSetBodyWeight,
+  takesTyped,
+  usesBodyWeight,
+} from './bodyWeight'
 import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
 import { NumberField } from './NumberField'
@@ -17,7 +27,6 @@ import { describeSet, trimNumber } from './setFormat'
 import {
   buildCards,
   byRound,
-  cardBodyWeight,
   emptyRow,
   GTG_ROUND,
   MAX_ROUND,
@@ -340,6 +349,9 @@ export function SessionScreen() {
         ...row,
         clientSetId: crypto.randomUUID(),
         savedId: null,
+        wasSaved: false,
+        // 체중은 베끼지 않는다. 새 카드의 체중 칸이 정한다
+        bodyWeightKg: null,
         reps: row.targetReps ?? row.reps,
         targetReps: null,
       }))
@@ -517,6 +529,17 @@ export function SessionScreen() {
     return null
   }
 
+  // 지금 하는 운동인지, 지난 기록인지. 지난 기록에는 지금 체중을 채우지 않고, 거기 적은 체중도 프로필로 가지 않는다(D-33)
+  const inProgress = session
+    ? isInProgress(session, new Date())
+    : dateParam
+      ? dateParam === toDateString(new Date())
+      : !sessionIdParam
+
+  /** 카드의 체중 칸 — 보이는 값이 곧 새 세트에 저장될 값이다 */
+  const bodyWeightFieldOf = (card: ExerciseCard) =>
+    bodyWeightField(card, newSetBodyWeight(card, cards, inProgress, user?.bodyWeightKg ?? null))
+
   const toggleSaved = async (cardIndex: number, rowIndex: number) => {
     if (busy) return
     const card = cards[cardIndex]
@@ -530,7 +553,7 @@ export function SessionScreen() {
         // 줄 세워 둔 수정이 있으면 먼저 닿게 한 뒤 지운다
         await patchQueue.current.get(row.clientSetId)
         await workoutApi.deleteSet(session.id, row.savedId)
-        updateRowById(row.clientSetId, () => ({ savedId: null }))
+        updateRowById(row.clientSetId, () => ({ savedId: null, wasSaved: true }))
         bumpStats()
       } catch (err) {
         fail(err)
@@ -541,7 +564,11 @@ export function SessionScreen() {
     }
 
     // 값이 아직 없는 줄은 체크할 것이 아니라 채울 것이다. 패널을 열어준다.
-    const missing = fieldsOf(card.measureType).filter((field) => row[field] == null)
+    // 체크를 푼 어시스트 세트는 보조 무게가 없었어도 그대로 되돌린다 — 다른 앱에서 가져온 횟수만 있는 세트다
+    const missing = fieldsOf(card.measureType).filter(
+      (field) =>
+        row[field] == null && !(row.wasSaved && field === 'weightKg' && card.measureType === 'ASSISTED_BODYWEIGHT'),
+    )
     if (missing.length > 0) {
       setExpandedId(row.clientSetId)
       return
@@ -562,10 +589,14 @@ export function SessionScreen() {
         isWarmup: row.isWarmup,
         targetReps: row.isWarmup ? null : row.targetReps,
         round: card.round,
-        // 맨몸·어시스트 종목은 그때 몸무게를 함께(결정 기록 D-26). 적은 적이 없으면 비운다
-        bodyWeightKg: usesBodyWeight(card.measureType) ? cardBodyWeight(card, user?.bodyWeightKg) : null,
+        // 맨몸·어시스트 종목은 그때 몸무게를 함께(결정 기록 D-26). 모르면 비운다
+        bodyWeightKg: usesBodyWeight(card.measureType) ? bodyWeightOf(row, bodyWeightFieldOf(card)) : null,
       })
-      updateRowById(row.clientSetId, () => ({ savedId: saved.id, bodyWeightKg: saved.bodyWeightKg ?? null }))
+      updateRowById(row.clientSetId, () => ({
+        savedId: saved.id,
+        wasSaved: false,
+        bodyWeightKg: saved.bodyWeightKg ?? null,
+      }))
       bumpStats()
       setFlashId(row.clientSetId)
       setExpandedId(null)
@@ -639,8 +670,10 @@ export function SessionScreen() {
   }
 
   /**
-   * 카드의 체중 칸(결정 기록 D-26). 그 카드의 줄을 모두 바꾸고 이미 체크한 세트는 서버도 고친다. 프로필에도 남겨 다음 카드를
-   * 채운다 — 몸무게는 운동 중에 잘 바뀌지 않아 줄마다 적지 않는다
+   * 카드의 체중 칸(결정 기록 D-26). 그 카드의 줄을 모두 바꾸고 이미 체크한 세트는 서버도 고친다 — 몸무게는 운동 중에 잘 바뀌지
+   * 않아 줄마다 적지 않는다. 체중이 서로 다르고 빠진 세트도 있는 카드면 빠진 세트에만 넣는다({@link takesTyped}).
+   *
+   * <p>지금 하는 운동이면 프로필에도 남겨 다음 카드를 채운다. 지난 기록에 적은 것은 그때 체중이라 남기지 않는다(D-33).
    */
   const changeBodyWeight = (cardIndex: number, value: number) => {
     if (value < 20 || value > 300) {
@@ -648,16 +681,16 @@ export function SessionScreen() {
       return
     }
     const card = cards[cardIndex]
-    setCards((prev) =>
-      prev.map((c, ci) => (ci !== cardIndex ? c : { ...c, rows: c.rows.map((row) => ({ ...row, bodyWeightKg: value })) })),
-    )
+    const field = bodyWeightFieldOf(card)
+    const targets = card.rows.filter((row) => takesTyped(row, field))
+    for (const row of targets) updateRowById(row.clientSetId, () => ({ bodyWeightKg: value }))
     if (session) {
-      for (const row of card.rows) {
-        if (row.savedId === null) continue
+      for (const row of targets) {
+        if (row.savedId === null || row.bodyWeightKg === value) continue
         sendPatch(session.id, row, { bodyWeightKg: value }, () => ({ bodyWeightKg: row.bodyWeightKg }), false)
       }
     }
-    if (value !== user?.bodyWeightKg) {
+    if (inProgress && value !== user?.bodyWeightKg) {
       authApi
         .updateMe({ bodyWeightKg: value })
         .then(applyUser)
@@ -679,7 +712,14 @@ export function SessionScreen() {
         // 직전 세트를 복사해 채운다. 보통 같은 무게로 이어간다.
         const last = card.rows[card.rows.length - 1]
         const next = last
-          ? { ...last, clientSetId: crypto.randomUUID(), savedId: null }
+          ? {
+              ...last,
+              clientSetId: crypto.randomUUID(),
+              savedId: null,
+              wasSaved: false,
+              // 저장된 세트의 체중은 베끼지 않는다. 칸에 보이는 값이 들어간다
+              bodyWeightKg: isRecorded(last) ? null : last.bodyWeightKg,
+            }
           : emptyRow()
         return { ...card, rows: [...card.rows, next] }
       }),
@@ -916,16 +956,16 @@ export function SessionScreen() {
     const fields = fieldsOf(opened.measureType)
     const primaryField = fields[0]
     const hasReps = fields.includes('reps') && fields.length > 1
-    // 맨몸·중량 맨몸·어시스트는 카드의 체중으로 실제로 든 무게를 낸다(결정 기록 D-26)
-    const bodyWeight = usesBodyWeight(opened.measureType) ? cardBodyWeight(opened, user?.bodyWeightKg) : null
+    // 맨몸·중량 맨몸·어시스트는 체중으로 실제로 든 무게를 낸다(결정 기록 D-26)
+    const bodyWeight = bodyWeightFieldOf(opened)
     const isAssisted = opened.measureType === 'ASSISTED_BODYWEIGHT'
     /** 줄 아래 부하. 저장된 세트는 그 세트에 적힌 체중으로만(D-33), 아직 체크하지 않은 줄은 저장될 체중으로 */
     const rowLoad = (row: SetRow): number | null =>
-      loadOf(opened.measureType, row.weightKg, row.savedId !== null ? row.bodyWeightKg : (row.bodyWeightKg ?? bodyWeight))
+      loadOf(opened.measureType, row.weightKg, bodyWeightOf(row, bodyWeight))
     const showStats =
       opened.measureType === 'WEIGHT_REPS' ||
       opened.measureType === 'WEIGHTED_BODYWEIGHT' ||
-      (usesBodyWeight(opened.measureType) && bodyWeight != null)
+      (usesBodyWeight(opened.measureType) && (bodyWeight.value != null || bodyWeight.mixed))
     /** 무게 칸 이름 — 어시스트 머신은 보조 무게다 */
     const labelOf = (field: Field) => (field === 'weightKg' && isAssisted ? '보조' : FIELD_LABEL[field])
     const step = primaryField === 'weightKg' ? STEP_WEIGHT : 1
@@ -938,7 +978,8 @@ export function SessionScreen() {
     const savedRows = opened.rows.filter((row) => row.savedId !== null)
     const { max: savedMax, volume: savedVolume, addedOnly } = cardStats(opened)
     // 중량 딥스 같은 종목은 체중을 모르면 매단 무게만 안다(+로 적는다). 1RM은 중량 종목만 낸다
-    const isAddedWeight = addedOnly || (opened.measureType === 'WEIGHTED_BODYWEIGHT' && bodyWeight == null)
+    const isAddedWeight =
+      addedOnly || (opened.measureType === 'WEIGHTED_BODYWEIGHT' && savedRows.length === 0 && bodyWeight.value == null)
     const withBodyWeight = usesBodyWeight(opened.measureType) && !isAddedWeight
     // 다른 세션의 응답이 남아 있을 수 있어 세션 번호까지 맞춰 본다. 1RM은 그날 그 종목 기준이라, 아직 체크한 세트가 없는
     // 카드(같은 종목의 다음 회차 등)에는 띄우지 않는다 — 최대 무게·볼륨은 비어 있는데 1RM만 있으면 어긋나 보인다
@@ -1085,13 +1126,14 @@ export function SessionScreen() {
                 <span className={styles.fieldLabel}>체중</span>
                 <NumberField
                   className={styles.fieldValue}
-                  value={bodyWeight}
+                  value={bodyWeight.value}
                   allowDecimal
+                  commitSame={bodyWeight.missing > 0}
                   onCommit={(value) => changeBodyWeight(openedIndex, value)}
                   aria-label="체중"
                 />
                 <span className={styles.fieldUnit}>kg</span>
-                {bodyWeight == null && <span className={styles.bodyWeightHint}>적으면 무게·볼륨에 들어가요</span>}
+                {bodyWeight.value == null && <span className={styles.bodyWeightHint}>적으면 무게·볼륨에 들어가요</span>}
               </div>
             )}
             <div className={styles.setList}>

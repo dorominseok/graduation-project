@@ -27,9 +27,11 @@ export interface SetRow {
   restSec: number
   /** 저장된 세트의 서버 id. null이면 아직 계획 행이다 */
   savedId: number | null
+  /** 체크를 푼 세트. 서버에서는 지웠지만 값이 정해져 있던 세트라, 다시 체크하면 체중(없으면 없는 대로)을 그대로 쓴다(D-33) */
+  wasSaved: boolean
   /**
-   * 그때의 몸무게(맨몸·중량 맨몸·어시스트 종목, 결정 기록 D-26). 계획 행은 비워 두고 체크할 때 카드의 체중(저장된 세트의 몸무게,
-   * 없으면 프로필의 마지막 몸무게)을 담는다. 카드의 체중 칸을 고치면 그 카드의 줄이 모두 바뀐다
+   * 그때의 몸무게(맨몸·중량 맨몸·어시스트 종목, 결정 기록 D-26). 계획 행은 비워 두고 체크할 때 체중 칸의 값을 담는다. 체크 전에
+   * 칸에 적으면 여기 남는다. 저장된 세트에 없으면 모르는 것이다 — 다른 값으로 메워 계산하지 않는다
    */
   bodyWeightKg: number | null
 }
@@ -49,11 +51,6 @@ export interface ExerciseCard {
 }
 
 export const DEFAULT_REST_SEC = 90
-
-/** 카드의 체중 — 그 카드 줄에 적힌 몸무게, 없으면 프로필의 마지막 몸무게 */
-export function cardBodyWeight(card: ExerciseCard, profileBodyWeight: number | null | undefined): number | null {
-  return card.rows.find((row) => row.bodyWeightKg != null)?.bodyWeightKg ?? profileBodyWeight ?? null
-}
 
 /** 하루에 나눌 수 있는 회차 수. 서버(V23)와 같다 */
 export const MAX_ROUND = 20
@@ -94,6 +91,7 @@ export function emptyRow(): SetRow {
     targetReps: null,
     restSec: DEFAULT_REST_SEC,
     savedId: null,
+    wasSaved: false,
     bodyWeightKg: null,
   }
 }
@@ -112,6 +110,7 @@ export function rowsFromLast(sets: LastPerformance['sets']): SetRow[] {
     targetReps: null,
     restSec: DEFAULT_REST_SEC,
     savedId: null,
+    wasSaved: false,
     bodyWeightKg: null,
   }))
 }
@@ -143,6 +142,7 @@ export function savedCards(session: WorkoutSession): ExerciseCard[] {
       targetReps: set.targetReps,
       restSec: DEFAULT_REST_SEC,
       savedId: set.id,
+      wasSaved: false,
       bodyWeightKg: set.bodyWeightKg ?? null,
     })),
   }))
@@ -224,8 +224,13 @@ export function loadDraft(userId: number, performedOn: string): Draft | null {
       cards: draft.cards.map((card) => ({
         ...card,
         round: card.round ?? 1,
-        // 몸무게(D-26) 전에 남긴 것에는 몸무게가 없다
-        rows: card.rows.map((row) => ({ ...row, targetReps: row.targetReps ?? null, bodyWeightKg: row.bodyWeightKg ?? null })),
+        // 몸무게(D-26) 전에 남긴 것에는 몸무게가, D-33 전에 남긴 것에는 체크를 푼 표시가 없다
+        rows: card.rows.map((row) => ({
+          ...row,
+          targetReps: row.targetReps ?? null,
+          wasSaved: row.wasSaved ?? false,
+          bodyWeightKg: row.bodyWeightKg ?? null,
+        })),
       })),
     }
   } catch {
