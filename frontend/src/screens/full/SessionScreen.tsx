@@ -1,13 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { TouchEvent as ReactTouchEvent } from 'react'
 import { BottomSheet, RestBar, SegmentedTabs, useRestTimer, useToast } from '../../components'
 import { authApi, isApiError, routineApi, statsApi, workoutApi } from '../../api'
-import type { Exercise, MeasureType, MuscleGroupKey, Routine, SessionIntensity, WorkoutSession } from '../../api'
+import type {
+  Exercise,
+  MeasureType,
+  MuscleGroupKey,
+  Routine,
+  SessionIntensity,
+  UpdateSetRequest,
+  WorkoutSession,
+} from '../../api'
 import { useAuth } from '../../auth'
 import { formatDuration, formatRest } from '../../app/dates'
 import { paths } from '../../app/paths'
 import { primeSound } from '../../app/restAlert'
+import {
+  bodyWeightField,
+  bodyWeightOf,
+  cardStats,
+  inProgressUntil,
+  isInProgress,
+  isRecorded,
+  loadOf,
+  newSetBodyWeight,
+  takesTyped,
+  usesBodyWeight,
+} from './bodyWeight'
+import type { BodyWeightField } from './bodyWeight'
+import { EditQueue } from './editQueue'
 import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
 import { NumberField } from './NumberField'
@@ -16,7 +38,6 @@ import { describeSet, trimNumber } from './setFormat'
 import {
   buildCards,
   byRound,
-  cardBodyWeight,
   emptyRow,
   GTG_ROUND,
   MAX_ROUND,
@@ -28,7 +49,6 @@ import {
   rowsFromLast,
   saveDraft,
   savedCards,
-  usesBodyWeight,
 } from './sessionPlan'
 import type { ExerciseCard, SetRow } from './sessionPlan'
 import { useDragReorder } from './useDragReorder'
@@ -37,8 +57,34 @@ import styles from './session.module.css'
 /** 세트에서 숫자로 입력하는 값 */
 type Field = 'weightKg' | 'reps' | 'durationSec'
 
+/** 서버에 저장되는 세트의 값 */
+type SetValues = Pick<SetRow, 'weightKg' | 'reps' | 'durationSec' | 'isWarmup' | 'targetReps' | 'bodyWeightKg'>
+
 /** 줄에서 고치는 값 — 실패 세트의 목표를 지우는 것(null)은 서버에 0으로 보낸다 */
-type RowChange = Partial<Pick<SetRow, 'weightKg' | 'reps' | 'durationSec' | 'isWarmup' | 'targetReps'>>
+type RowChange = Partial<Omit<SetValues, 'bodyWeightKg'>>
+
+function valuesOf(set: SetValues): SetValues {
+  const { weightKg, reps, durationSec, isWarmup, targetReps, bodyWeightKg } = set
+  return { weightKg, reps, durationSec, isWarmup, targetReps, bodyWeightKg }
+}
+
+/**
+ * 저장된 세트의 수정이 서는 줄. 화면을 떠나도 보낸 것은 이어지고, 돌아왔을 때 끝나길 기다렸다 읽어야 해서 화면 밖에 둔다
+ */
+const edits = new EditQueue<SetValues>()
+/** 기록을 열 때 앞서 보낸 저장을 기다리는 시간. 넘으면 먼저 연다 */
+const SAVE_WAIT_MS = 3000
+
+/** 서버가 받았는지 알 수 없는 실패 — 응답을 못 받았거나(끊긴 응답 포함) 서버 오류 */
+function isUnsure(err: unknown): boolean {
+  return !isApiError(err) || err.status === 0 || err.status >= 500
+}
+
+/** 서버에 있는 그 세트. 없으면 null */
+async function readSet(sessionId: number, clientSetId: string): Promise<(SetValues & { id: number }) | null> {
+  const { exercises } = await workoutApi.getSession(sessionId)
+  return exercises.flatMap((group) => group.sets).find((set) => set.clientSetId === clientSetId) ?? null
+}
 
 /**
  * 세트 종류(결정 기록 D-15). 숫자 칸을 눌러 고르고, 번호는 줄 위치 그대로 두고 숫자 색으로만 가른다(사용자 결정).
@@ -52,6 +98,16 @@ const KIND_COLOR: Record<SetKind, string> = { MAIN: '', WARMUP: styles.kindWarmu
 function kindOf(row: SetRow): SetKind {
   if (row.isWarmup) return 'WARMUP'
   return row.targetReps != null ? 'FAIL' : 'MAIN'
+}
+
+/** 지표를 낼 수 없는 까닭 */
+const MISSING_LABEL = { bodyWeight: '체중 미입력', assist: '보조 무게 미입력' } as const
+
+/** 체중 칸 옆 안내. 체중이 빠진 세트가 있는지, 여기 적으면 어떻게 되는지 */
+function bodyWeightHint({ value, mixed, missing }: BodyWeightField, inProgress: boolean): string[] {
+  if (mixed && missing === 0) return ['세트마다 달라요', '적으면 모두 바뀌어요']
+  if (!mixed && value == null) return [inProgress ? '적으면 무게·볼륨에 들어가요' : '그때 체중을 적으면 계산해요']
+  return missing > 0 ? [`${missing}세트 미입력`] : []
 }
 
 const FIELD_LABEL = { weightKg: '중량', reps: '횟수', durationSec: '시간' } as const
@@ -196,9 +252,14 @@ export function SessionScreen() {
   const [statsVersion, setStatsVersion] = useState(0)
   const bumpStats = () => setStatsVersion((v) => v + 1)
 
-  // 같은 세트의 수정은 앞 요청이 끝난 뒤 보낸다. 서버는 세트 한 줄을 통째로 덮어써서, 한 세트에 요청이
-  // 둘 겹치면 늦게 끝난 쪽이 앞선 변경을 되돌린다 — 화면은 65kg·8회인데 서버는 65kg·10회로 남는다
-  const patchQueue = useRef(new Map<string, Promise<void>>())
+  // 저장을 기다린 뒤에 그 사이 고친 값을 보려고 — 기다리는 함수가 잡고 있는 cards는 누를 때의 것이다
+  const cardsRef = useRef(cards)
+  useEffect(() => {
+    cardsRef.current = cards
+  }, [cards])
+  // 프로필에 보내는 중인 체중. 답이 오기 전에 연 다음 카드에도 방금 적은 값을 채운다
+  const [sendingWeight, setSendingWeight] = useState<number | null>(null)
+  const profileLine = useRef<Promise<void>>(Promise.resolve())
   // 서버에서 지우는 중인 줄. 응답을 기다리는 동안 ✕를 또 눌러도 다시 보내지 않는다
   const removing = useRef(new Set<string>())
 
@@ -224,6 +285,9 @@ export function SessionScreen() {
     let alive = true
     void (async () => {
       try {
+        // 방금 고치고 나갔다 돌아왔으면 그 저장이 끝난 뒤에 읽는다 — 먼저 읽으면 옛 값이 보인다
+        await edits.idle(SAVE_WAIT_MS)
+        if (!alive) return
         const current = sessionIdParam
           ? await workoutApi.getSession(Number(sessionIdParam))
           : await workoutApi.openDay(dateParam ? { performedOn: dateParam } : {})
@@ -301,6 +365,22 @@ export function SessionScreen() {
     }
   }, [sessionId, statsVersion])
 
+  // 화면을 켜 둔 채 자정을 넘기거나 마지막 세트에서 30분이 지나면 지난 기록이 된다(D-33). 그때 한 번, 그리고 다른 앱에서 돌아올 때
+  // 다시 그린다 — 뒤에 있는 동안에는 타이머가 늦는다. 서버에는 묻지 않는다
+  const [recheckedAt, recheck] = useReducer(() => Date.now(), 0)
+  useEffect(() => {
+    const until = session && inProgressUntil(session, new Date())
+    const timer = until === null ? undefined : setTimeout(recheck, until - Date.now() + 1)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recheck()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [session, recheckedAt])
+
   useEffect(() => {
     if (!flashId) return
     const timer = window.setTimeout(() => setFlashId(null), FLASH_MS)
@@ -337,6 +417,9 @@ export function SessionScreen() {
         ...row,
         clientSetId: crypto.randomUUID(),
         savedId: null,
+        wasSaved: false,
+        // 체중은 베끼지 않는다. 새 카드의 체중 칸이 정한다
+        bodyWeightKg: null,
         reps: row.targetReps ?? row.reps,
         targetReps: null,
       }))
@@ -455,44 +538,62 @@ export function SessionScreen() {
     )
   }
 
+  /** 저장 실패를 알린다. {@link fail}과 달리 던지지 않는다 — 줄 세운 요청이 끊기지 않게 */
+  const notify = (err: unknown) => {
+    if (!isApiError(err)) console.error('저장 실패', err)
+    showToast({ message: isApiError(err) ? err.message : '저장했는지 확인하지 못했어요', tone: 'danger' })
+  }
+
   /**
-   * 저장된 세트의 값을 서버에 맞춘다. 화면은 이미 바뀌어 있고, 실패하면 {@code revert}로 되돌린다.
-   * 같은 세트의 요청은 한 줄로 세워 보낸 순서대로 닿게 한다 — +2.5를 빠르게 여러 번 눌러도 마지막 값이 남는다.
+   * 저장된 세트의 값을 서버에 맞춘다. 화면은 이미 바뀌어 있고, 실패하면 서버가 마지막으로 확인해 준 값으로 되돌린다({@link EditQueue}).
+   * 같은 세트의 요청은 앞 요청이 끝난 뒤 보낸다. 서버는 세트 한 줄을 통째로 덮어써서, 둘이 겹치면 늦게 끝난 쪽이 앞선 변경을
+   * 되돌린다 — 화면은 65kg·8회인데 서버는 65kg·10회로 남는다. +2.5를 빠르게 여러 번 눌러도 마지막 값이 남는다.
+   *
+   * @param row 고치기 전의 줄
    */
-  const sendPatch = (
-    targetSessionId: number,
-    row: SetRow,
-    body: {
-      weightKg?: number
-      reps?: number
-      durationSec?: number
-      isWarmup?: boolean
-      targetReps?: number
-      bodyWeightKg?: number
-    },
-    revert: (current: SetRow) => Partial<SetRow>,
-    affectsStats: boolean,
-  ) => {
-    const savedId = row.savedId
+  const sendPatch = (targetSessionId: number, row: SetRow, change: Partial<SetValues>, affectsStats: boolean) => {
+    const { savedId, clientSetId } = row
     if (savedId === null) return
-    const key = row.clientSetId
-    const previous = patchQueue.current.get(key) ?? Promise.resolve()
-    const next = previous.then(async () => {
-      try {
-        await workoutApi.updateSet(targetSessionId, savedId, body)
+    // 비우는 신호가 있는 것은 목표 횟수(0)뿐이다. 다른 칸의 null은 보내지 않는다
+    const body = Object.fromEntries(
+      Object.entries({ ...change, ...('targetReps' in change ? { targetReps: change.targetReps ?? 0 } : {}) }).filter(
+        ([, value]) => value !== null,
+      ),
+    ) as UpdateSetRequest
+    void edits.push(clientSetId, {
+      before: valuesOf(row),
+      change,
+      save: async () => {
+        const saved = await workoutApi.updateSet(targetSessionId, savedId, body)
         if (affectsStats) bumpStats()
-      } catch (err) {
-        updateRowById(key, revert)
-        if (isApiError(err)) showToast({ message: err.message, tone: 'danger' })
-        else throw err
+        return valuesOf(saved)
+      },
+      reload: async () => {
+        const set = await readSet(targetSessionId, clientSetId)
+        return set && valuesOf(set)
+      },
+      show: (values) => updateRowById(clientSetId, () => values),
+      fail: notify,
+      isUnsure,
+    })
+  }
+
+  /** 서버에서 세트를 지운다. 응답을 못 받았으면 다시 읽어 지워졌는지 본다. 남아 있으면 알리고 false */
+  const deleteSaved = async (targetSessionId: number, row: SetRow & { savedId: number }): Promise<boolean> => {
+    try {
+      // 줄 세워 둔 수정이 있으면 먼저 닿게 한 뒤 지운다
+      await edits.settled(row.clientSetId)
+      await edits.track(workoutApi.deleteSet(targetSessionId, row.savedId))
+      return true
+    } catch (err) {
+      // 앞서 지웠는데 응답만 잃었으면 다시 지울 때 404가 온다
+      if (isUnsure(err) || (isApiError(err) && err.status === 404)) {
+        const left = await readSet(targetSessionId, row.clientSetId).catch(() => undefined)
+        if (left === null) return true
       }
-    })
-    // 줄이 끊기지 않게 오류는 여기서 받는다. API 오류는 위에서 이미 알렸고, 그 밖의 뜻밖의 오류는 콘솔에 남긴다
-    const settled = next.catch((err: unknown) => console.error('세트 수정 실패', err))
-    patchQueue.current.set(key, settled)
-    void settled.then(() => {
-      if (patchQueue.current.get(key) === settled) patchQueue.current.delete(key)
-    })
+      notify(err)
+      return false
+    }
   }
 
   /**
@@ -514,6 +615,20 @@ export function SessionScreen() {
     return null
   }
 
+  // 지금 하는 운동인지, 지난 기록인지. 지난 기록에는 지금 체중을 채우지 않고, 거기 적은 체중도 프로필로 가지 않는다(D-33).
+  // 화면을 켜 둔 채 답이 바뀔 수 있어, 저장할 때는 그려 둔 답을 쓰지 않고 그때 다시 본다
+  const inProgressNow = (record = session) =>
+    record
+      ? isInProgress(record, new Date())
+      : dateParam
+        ? dateParam === toDateString(new Date())
+        : !sessionIdParam
+  const inProgress = inProgressNow()
+
+  /** 카드의 체중 칸 — 보이는 값이 곧 새 세트에 저장될 값이다 */
+  const bodyWeightFieldOf = (card: ExerciseCard, live = inProgress) =>
+    bodyWeightField(card, newSetBodyWeight(card, cards, live, sendingWeight ?? user?.bodyWeightKg ?? null))
+
   const toggleSaved = async (cardIndex: number, rowIndex: number) => {
     if (busy) return
     const card = cards[cardIndex]
@@ -523,22 +638,20 @@ export function SessionScreen() {
     if (row.savedId !== null) {
       if (!session) return
       setBusy(true)
-      try {
-        // 줄 세워 둔 수정이 있으면 먼저 닿게 한 뒤 지운다
-        await patchQueue.current.get(row.clientSetId)
-        await workoutApi.deleteSet(session.id, row.savedId)
-        updateRowById(row.clientSetId, () => ({ savedId: null }))
+      if (await deleteSaved(session.id, { ...row, savedId: row.savedId })) {
+        updateRowById(row.clientSetId, () => ({ savedId: null, wasSaved: true }))
         bumpStats()
-      } catch (err) {
-        fail(err)
-      } finally {
-        setBusy(false)
       }
+      setBusy(false)
       return
     }
 
     // 값이 아직 없는 줄은 체크할 것이 아니라 채울 것이다. 패널을 열어준다.
-    const missing = fieldsOf(card.measureType).filter((field) => row[field] == null)
+    // 체크를 푼 어시스트 세트는 보조 무게가 없었어도 그대로 되돌린다 — 다른 앱에서 가져온 횟수만 있는 세트다
+    const missing = fieldsOf(card.measureType).filter(
+      (field) =>
+        row[field] == null && !(row.wasSaved && field === 'weightKg' && card.measureType === 'ASSISTED_BODYWEIGHT'),
+    )
     if (missing.length > 0) {
       setExpandedId(row.clientSetId)
       return
@@ -550,7 +663,10 @@ export function SessionScreen() {
     setBusy(true)
     try {
       const target = await ensureSession()
-      const saved = await workoutApi.addSet(target.id, {
+      const bodyWeightKg = usesBodyWeight(card.measureType)
+        ? bodyWeightOf(row, bodyWeightFieldOf(card, inProgressNow(target)))
+        : null
+      const request = workoutApi.addSet(target.id, {
         clientSetId: row.clientSetId,
         exerciseId: card.exerciseId,
         weightKg: row.weightKg,
@@ -559,10 +675,30 @@ export function SessionScreen() {
         isWarmup: row.isWarmup,
         targetReps: row.isWarmup ? null : row.targetReps,
         round: card.round,
-        // 맨몸·어시스트 종목은 그때 몸무게를 함께(결정 기록 D-26). 적은 적이 없으면 비운다
-        bodyWeightKg: usesBodyWeight(card.measureType) ? cardBodyWeight(card, user?.bodyWeightKg) : null,
+        // 맨몸·어시스트 종목은 그때 몸무게를 함께(결정 기록 D-26). 모르면 비운다
+        bodyWeightKg,
       })
-      updateRowById(row.clientSetId, () => ({ savedId: saved.id, bodyWeightKg: saved.bodyWeightKg ?? null }))
+      const saved: SetValues & { id: number } = await edits.track(request).catch(async (err: unknown) => {
+        // 응답만 잃었을 수 있다. 서버에 있으면 저장된 것이다
+        const found = isUnsure(err) ? await readSet(target.id, row.clientSetId).catch(() => null) : null
+        if (found === null) throw err
+        return found
+      })
+      // 저장을 기다리는 사이 고친 값이 있으면 이어서 보낸다. 전에 저장되고 응답만 잃은 세트를 고쳐서 다시 체크해도 그렇다 —
+      // 서버는 처음 저장한 값을 그대로 돌려준다
+      const current = cardsRef.current.flatMap((c) => c.rows).find((r) => r.clientSetId === row.clientSetId) ?? row
+      const wanted: SetValues = {
+        ...valuesOf(current),
+        targetReps: current.isWarmup ? null : current.targetReps,
+        bodyWeightKg: current.bodyWeightKg !== row.bodyWeightKg ? current.bodyWeightKg : bodyWeightKg,
+      }
+      const change: Partial<SetValues> = Object.fromEntries(
+        [...fieldsOf(card.measureType), 'isWarmup' as const, 'targetReps' as const, 'bodyWeightKg' as const]
+          .filter((key) => wanted[key] !== saved[key] && (wanted[key] !== null || key === 'targetReps'))
+          .map((key) => [key, wanted[key]]),
+      )
+      updateRowById(row.clientSetId, () => ({ savedId: saved.id, wasSaved: false, bodyWeightKg: saved.bodyWeightKg, ...change }))
+      if (Object.keys(change).length > 0) sendPatch(target.id, { ...row, ...valuesOf(saved), savedId: saved.id }, change, true)
       bumpStats()
       setFlashId(row.clientSetId)
       setExpandedId(null)
@@ -581,7 +717,7 @@ export function SessionScreen() {
         restTimer.dismiss()
       }
     } catch (err) {
-      fail(err)
+      notify(err)
     } finally {
       setBusy(false)
     }
@@ -590,24 +726,11 @@ export function SessionScreen() {
   /**
    * 줄의 값을 고친다. 이미 저장된 세트면 서버 값까지 맞춘다 — 여러 값을 같이 고칠 때(일괄 수정, 종류 바꾸기)도
    * 요청은 한 번이다.
-   *
-   * <p>실패하면 고치기 전 값으로 되돌리되, 그 뒤로 사용자가 다시 고친 칸은 건드리지 않는다.
    */
   const patchRow = (cardIndex: number, rowIndex: number, change: RowChange) => {
     const row = cards[cardIndex].rows[rowIndex]
-    const keys = Object.keys(change) as (keyof RowChange)[]
     updateRow(cardIndex, rowIndex, change)
-    if (!session) return
-    const body = Object.fromEntries(
-      keys.map((key) => [key, key === 'targetReps' ? (change.targetReps ?? 0) : change[key]]),
-    ) as Parameters<typeof sendPatch>[2]
-    sendPatch(
-      session.id,
-      row,
-      body,
-      (current) => Object.fromEntries(keys.filter((key) => current[key] === change[key]).map((key) => [key, row[key]])),
-      true,
-    )
+    if (session) sendPatch(session.id, row, change, true)
   }
 
   const patchValues = (cardIndex: number, rowIndex: number, values: Partial<Record<Field, number>>) =>
@@ -636,29 +759,42 @@ export function SessionScreen() {
   }
 
   /**
-   * 카드의 체중 칸(결정 기록 D-26). 그 카드의 줄을 모두 바꾸고 이미 체크한 세트는 서버도 고친다. 프로필에도 남겨 다음 카드를
-   * 채운다 — 몸무게는 운동 중에 잘 바뀌지 않아 줄마다 적지 않는다
+   * 카드의 체중 칸(결정 기록 D-26). 그 카드의 줄을 모두 바꾸고 이미 체크한 세트는 서버도 고친다 — 몸무게는 운동 중에 잘 바뀌지
+   * 않아 줄마다 적지 않는다. 체중이 빠진 세트가 있으면 빠진 세트에만 넣는다({@link takesTyped}).
+   *
+   * <p>지금 하는 운동이면 프로필에도 남겨 다음 카드를 채운다. 지난 기록에 적은 것은 그때 체중이라 남기지 않는다(D-33).
    */
   const changeBodyWeight = (cardIndex: number, value: number) => {
     if (value < 20 || value > 300) {
       showToast({ message: '체중은 20~300kg으로 적어 주세요', tone: 'danger' })
       return
     }
-    const card = cards[cardIndex]
-    setCards((prev) =>
-      prev.map((c, ci) => (ci !== cardIndex ? c : { ...c, rows: c.rows.map((row) => ({ ...row, bodyWeightKg: value })) })),
-    )
-    if (session) {
-      for (const row of card.rows) {
-        if (row.savedId === null) continue
-        sendPatch(session.id, row, { bodyWeightKg: value }, () => ({ bodyWeightKg: row.bodyWeightKg }), false)
-      }
-    }
-    if (value !== user?.bodyWeightKg) {
-      authApi
-        .updateMe({ bodyWeightKg: value })
+    writeBodyWeight(cards[cardIndex], value)
+    if (inProgressNow() && value !== (sendingWeight ?? user?.bodyWeightKg)) {
+      setSendingWeight(value)
+      // 잇달아 적으면 적은 순서대로 보낸다. 겹치면 앞의 값이 나중에 닿아 남을 수 있다
+      profileLine.current = profileLine.current
+        .then(() => edits.track(authApi.updateMe({ bodyWeightKg: value })))
         .then(applyUser)
-        .catch(fail)
+        .catch(async (err: unknown) => {
+          notify(err)
+          if (isUnsure(err)) await authApi.getMe().then(applyUser).catch(() => undefined)
+        })
+        .then(() => setSendingWeight((sending) => (sending === value ? null : sending)))
+    }
+  }
+
+  /** 칸에 보이는 체중을 그대로 넣는다. 그 숫자를 다시 적는 것과 같은 세트에 들어가고, 프로필은 그대로다 */
+  const fillBodyWeight = (cardIndex: number) => {
+    const { value } = bodyWeightFieldOf(cards[cardIndex])
+    if (value != null) writeBodyWeight(cards[cardIndex], value)
+  }
+
+  const writeBodyWeight = (card: ExerciseCard, value: number) => {
+    const field = bodyWeightFieldOf(card)
+    for (const row of card.rows.filter((row) => takesTyped(row, field))) {
+      updateRowById(row.clientSetId, () => ({ bodyWeightKg: value }))
+      if (session && row.bodyWeightKg !== value) sendPatch(session.id, row, { bodyWeightKg: value }, false)
     }
   }
 
@@ -676,7 +812,14 @@ export function SessionScreen() {
         // 직전 세트를 복사해 채운다. 보통 같은 무게로 이어간다.
         const last = card.rows[card.rows.length - 1]
         const next = last
-          ? { ...last, clientSetId: crypto.randomUUID(), savedId: null }
+          ? {
+              ...last,
+              clientSetId: crypto.randomUUID(),
+              savedId: null,
+              wasSaved: false,
+              // 저장된 세트의 체중은 베끼지 않는다. 칸에 보이는 값이 들어간다
+              bodyWeightKg: isRecorded(last) ? null : last.bodyWeightKg,
+            }
           : emptyRow()
         return { ...card, rows: [...card.rows, next] }
       }),
@@ -688,16 +831,10 @@ export function SessionScreen() {
     if (removing.current.has(row.clientSetId)) return
     if (row.savedId !== null && session) {
       removing.current.add(row.clientSetId)
-      try {
-        await patchQueue.current.get(row.clientSetId)
-        await workoutApi.deleteSet(session.id, row.savedId)
-        bumpStats()
-      } catch (err) {
-        fail(err)
-        return
-      } finally {
-        removing.current.delete(row.clientSetId)
-      }
+      const removed = await deleteSaved(session.id, { ...row, savedId: row.savedId })
+      removing.current.delete(row.clientSetId)
+      if (!removed) return
+      bumpStats()
     }
     // 지우는 동안 다른 줄이 먼저 사라졌을 수 있다. 줄 번호가 아니라 그 줄을 찾아 지운다
     setCards((prev) =>
@@ -913,22 +1050,16 @@ export function SessionScreen() {
     const fields = fieldsOf(opened.measureType)
     const primaryField = fields[0]
     const hasReps = fields.includes('reps') && fields.length > 1
-    // 맨몸·중량 맨몸·어시스트는 카드의 체중으로 실제로 든 무게를 낸다(결정 기록 D-26)
-    const bodyWeight = usesBodyWeight(opened.measureType) ? cardBodyWeight(opened, user?.bodyWeightKg) : null
+    // 맨몸·중량 맨몸·어시스트는 체중으로 실제로 든 무게를 낸다(결정 기록 D-26)
+    const bodyWeight = bodyWeightFieldOf(opened)
     const isAssisted = opened.measureType === 'ASSISTED_BODYWEIGHT'
-    /** 그 줄에서 실제로 든 무게. 모르면 null(체중을 적지 않은 맨몸·어시스트) */
-    const loadOf = (row: SetRow): number | null => {
-      const bw = row.bodyWeightKg ?? bodyWeight
-      if (opened.measureType === 'WEIGHT_REPS') return row.weightKg
-      if (opened.measureType === 'WEIGHTED_BODYWEIGHT') return bw != null ? bw + (row.weightKg ?? 0) : row.weightKg
-      if (opened.measureType === 'BODYWEIGHT_REPS') return bw
-      if (isAssisted) return bw != null ? Math.max(0, bw - (row.weightKg ?? 0)) : null
-      return null
-    }
+    /** 줄 아래 부하. 저장된 세트는 그 세트에 적힌 체중으로만(D-33), 아직 체크하지 않은 줄은 저장될 체중으로 */
+    const rowLoad = (row: SetRow): number | null =>
+      loadOf(opened.measureType, row.weightKg, bodyWeightOf(row, bodyWeight))
     const showStats =
       opened.measureType === 'WEIGHT_REPS' ||
       opened.measureType === 'WEIGHTED_BODYWEIGHT' ||
-      (usesBodyWeight(opened.measureType) && bodyWeight != null)
+      (usesBodyWeight(opened.measureType) && (bodyWeight.value != null || bodyWeight.mixed))
     /** 무게 칸 이름 — 어시스트 머신은 보조 무게다 */
     const labelOf = (field: Field) => (field === 'weightKg' && isAssisted ? '보조' : FIELD_LABEL[field])
     const step = primaryField === 'weightKg' ? STEP_WEIGHT : 1
@@ -939,16 +1070,11 @@ export function SessionScreen() {
     const nextCard = roundPos < roundCards.length - 1 ? roundCards[roundPos + 1] : null
 
     const savedRows = opened.rows.filter((row) => row.savedId !== null)
-    const savedWeights = savedRows.map(loadOf).filter((weight): weight is number => weight != null)
-    const savedMaxWeight = savedWeights.length > 0 ? Math.max(...savedWeights) : null
-    const savedWorking = savedRows.filter((row) => !row.isWarmup)
-    const savedVolume =
-      savedWorking.length > 0
-        ? savedWorking.reduce((sum, row) => sum + (loadOf(row) ?? 0) * (row.reps ?? 0), 0)
-        : null
+    const { max: savedMax, volume: savedVolume, addedOnly } = cardStats(opened)
     // 중량 딥스 같은 종목은 체중을 모르면 매단 무게만 안다(+로 적는다). 1RM은 중량 종목만 낸다
-    const isAddedWeight = opened.measureType === 'WEIGHTED_BODYWEIGHT' && bodyWeight == null
-    const withBodyWeight = usesBodyWeight(opened.measureType) && bodyWeight != null
+    const isAddedWeight =
+      addedOnly || (opened.measureType === 'WEIGHTED_BODYWEIGHT' && savedRows.length === 0 && bodyWeight.value == null)
+    const withBodyWeight = usesBodyWeight(opened.measureType) && !isAddedWeight
     // 다른 세션의 응답이 남아 있을 수 있어 세션 번호까지 맞춰 본다. 1RM은 그날 그 종목 기준이라, 아직 체크한 세트가 없는
     // 카드(같은 종목의 다음 회차 등)에는 띄우지 않는다 — 최대 무게·볼륨은 비어 있는데 1RM만 있으면 어긋나 보인다
     const isGtgCard = opened.round === GTG_ROUND
@@ -1041,12 +1167,15 @@ export function SessionScreen() {
               {[
                 {
                   label: '최대 무게',
-                  value:
-                    savedMaxWeight == null
-                      ? '—'
-                      : `${isAddedWeight ? '+' : ''}${trimNumber(savedMaxWeight)}`,
-                  unit: savedMaxWeight == null ? '' : 'kg',
-                  note: withBodyWeight ? '체중 포함' : isAddedWeight ? '추가 중량 기준' : '이번 기록',
+                  value: savedMax.value == null ? '—' : `${isAddedWeight ? '+' : ''}${trimNumber(savedMax.value)}`,
+                  unit: savedMax.value == null ? '' : 'kg',
+                  note: savedMax.missing
+                    ? MISSING_LABEL[savedMax.missing]
+                    : withBodyWeight
+                      ? '체중 포함'
+                      : isAddedWeight
+                        ? '추가 중량 기준'
+                        : '이번 기록',
                 },
                 {
                   label: '최대 1RM',
@@ -1057,11 +1186,11 @@ export function SessionScreen() {
                 {
                   label: '볼륨',
                   value:
-                    savedVolume == null
+                    savedVolume.value == null
                       ? '—'
-                      : `${isAddedWeight ? '+' : ''}${savedVolume.toLocaleString('ko-KR')}`,
-                  unit: savedVolume == null ? '' : 'kg',
-                  note: '워밍업 제외',
+                      : `${isAddedWeight ? '+' : ''}${savedVolume.value.toLocaleString('ko-KR')}`,
+                  unit: savedVolume.value == null ? '' : 'kg',
+                  note: savedVolume.missing ? MISSING_LABEL[savedVolume.missing] : '워밍업 제외',
                 },
               ].map((stat) => (
                 <div key={stat.label} className={styles.stat}>
@@ -1088,16 +1217,36 @@ export function SessionScreen() {
           >
             {usesBodyWeight(opened.measureType) && (
               <div className={styles.bodyWeightRow}>
-                <span className={styles.fieldLabel}>체중</span>
-                <NumberField
-                  className={styles.fieldValue}
-                  value={bodyWeight}
-                  allowDecimal
-                  onCommit={(value) => changeBodyWeight(openedIndex, value)}
-                  aria-label="체중"
-                />
-                <span className={styles.fieldUnit}>kg</span>
-                {bodyWeight == null && <span className={styles.bodyWeightHint}>적으면 무게·볼륨에 들어가요</span>}
+                <div className={styles.bodyWeightLine}>
+                  <span className={styles.fieldLabel}>체중</span>
+                  <NumberField
+                    className={styles.fieldValue}
+                    value={bodyWeight.value}
+                    allowDecimal
+                    commitSame={bodyWeight.missing > 0}
+                    onCommit={(value) => changeBodyWeight(openedIndex, value)}
+                    aria-label="체중"
+                  />
+                  <span className={styles.fieldUnit}>kg</span>
+                  <span className={styles.bodyWeightHint}>
+                    {bodyWeightHint(bodyWeight, inProgress).map((line) => (
+                      <span key={line}>{line}</span>
+                    ))}
+                  </span>
+                  {bodyWeight.missing > 0 && bodyWeight.value != null && (
+                    <button
+                      type="button"
+                      className={styles.fillButton}
+                      onClick={() => fillBodyWeight(openedIndex)}
+                      aria-label={`체중이 없는 ${bodyWeight.missing}세트에 ${trimNumber(bodyWeight.value)}kg 채우기`}
+                    >
+                      채우기
+                    </button>
+                  )}
+                </div>
+                {opened.rows.some((row) => !takesTyped(row, bodyWeight)) && (
+                  <span className={styles.bodyWeightNote}>빈 세트에만 들어가요. 이미 적힌 체중은 그대로예요</span>
+                )}
               </div>
             )}
             <div className={styles.setList}>
@@ -1105,6 +1254,11 @@ export function SessionScreen() {
                 const done = row.savedId !== null
                 const expanded = expandedId === row.clientSetId
                 const kind = kindOf(row)
+                // 체중 칸 하나로 말할 수 없을 때만 줄마다 적는다 — 세트마다 다르거나, 칸에 값이 있는데 빠진 세트가 있을 때
+                const showWeight =
+                  usesBodyWeight(opened.measureType) &&
+                  (bodyWeight.mixed || (bodyWeight.missing > 0 && bodyWeight.value != null))
+                const rowWeight = showWeight ? bodyWeightOf(row, bodyWeight) : null
                 return (
                   <div
                     key={row.clientSetId}
@@ -1279,9 +1433,9 @@ export function SessionScreen() {
                         {!isGtgCard && <span>휴식 {formatRest(row.restSec)}</span>}
                         {row.isWarmup && <span className={styles.subWarmup}>워밍업 · 분석 제외</span>}
                         {/* 어시스트는 몸무게 − 보조 무게가 받은 부하다. 문구는 사용자가 의견을 묻는 중("실제"·"든 무게"·계산식을 거쳐 2026-12-02 "부하") */}
-                        {isAssisted && row.weightKg != null && loadOf(row) != null && (
-                          <span>부하 {trimNumber(loadOf(row) as number)}kg</span>
-                        )}
+                        {rowWeight != null && <span>체중 {trimNumber(rowWeight)}kg</span>}
+                        {showWeight && rowWeight == null && isRecorded(row) && <span>체중 미입력</span>}
+                        {isAssisted && rowLoad(row) != null && <span>부하 {trimNumber(rowLoad(row) as number)}kg</span>}
                       </div>
                     </div>
 

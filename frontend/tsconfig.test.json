@@ -1,0 +1,9 @@
+{
+  // 자동 테스트(*.test.ts). Node가 돌려 전역이 화면과 다르다
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.test.ts"]
+}

@@ -24,6 +24,6 @@
     "noUncheckedSideEffectImports": true
   },
   "include": ["src"],
-  // 서비스워커는 화면과 전역(window ↔ self)이 달라 tsconfig.sw.json이 따로 검사한다
-  "exclude": ["src/sw.ts"]
+  // 서비스워커는 화면과 전역(window ↔ self)이 달라 tsconfig.sw.json이, 자동 테스트는 Node라 tsconfig.test.json이 따로 검사한다
+  "exclude": ["src/sw.ts", "src/**/*.test.ts"]
 }
