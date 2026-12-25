@@ -1,5 +1,5 @@
 import type { MeasureType } from '../../api'
-import { trimNumber } from './setFormat'
+import { setLabels, trimNumber } from './setFormat'
 import styles from './setGrid.module.css'
 
 export interface GridSet {
@@ -18,10 +18,7 @@ export interface GridSet {
  * 본세트라 번호를 매기고, 빨간 "9/10회"(해낸 횟수/목표)로 보인다(결정 기록 D-15).
  */
 export function SetGrid({ measureType, sets }: { measureType: MeasureType; sets: GridSet[] }) {
-  const labels = sets.reduce<string[]>((acc, set) => {
-    const done = acc.filter((label) => label !== '워밍업').length
-    return [...acc, set.isWarmup ? '워밍업' : `${done + 1}세트`]
-  }, [])
+  const labels = setLabels(sets)
   return (
     <div className={styles.grid}>
       {sets.map((set, index) => (

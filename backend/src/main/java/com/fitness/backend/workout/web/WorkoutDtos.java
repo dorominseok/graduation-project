@@ -427,8 +427,31 @@ public final class WorkoutDtos {
         }
     }
 
-    /** 종목 기록의 하루 — 그날 그 종목의 세트. 워밍업도 담고 {@code isWarmup}으로 구분한다 */
-    public record ExerciseHistoryDay(Long sessionId, LocalDate performedOn, List<LastPerformanceSet> sets) {
+    /** 종목 기록의 하루 — 그날 그 종목의 세트. 회차 순이고 GTG는 맨 뒤다 */
+    public record ExerciseHistoryDay(Long sessionId, LocalDate performedOn, List<ExerciseHistorySet> sets) {
+    }
+
+    /**
+     * 종목 기록의 세트. 워밍업도 담고 {@code isWarmup}으로 구분한다.
+     *
+     * <p>직전 기록의 세트({@link LastPerformanceSet})와 따로 둔다 — 그쪽은 회차 하나만 골라 줘서 회차가 필요 없지만, 여기는
+     * 하루의 모든 회차를 담아 어느 회차인지 알아야 한다(결정 기록 D-34).
+     *
+     * @param round 하루 기록 안의 회차. 0은 GTG
+     */
+    public record ExerciseHistorySet(int round,
+                                     Short setNo,
+                                     BigDecimal weightKg,
+                                     Short reps,
+                                     Integer durationSec,
+                                     boolean isWarmup,
+                                     Short targetReps,
+                                     BigDecimal bodyWeightKg) {
+
+        public static ExerciseHistorySet of(WorkoutSet s) {
+            return new ExerciseHistorySet(s.getRoundNo(), s.getSetNo(), s.getWeightKg(), s.getReps(),
+                    s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg());
+        }
     }
 
     /** 캘린더 월별 요약 */

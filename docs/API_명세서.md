@@ -24,6 +24,7 @@
 > 개정: 2026-12-02 사용자 요청 — 회복 지도를 남은 피로 %로(결정 기록 D-27). 8.6 `trainedAt`·`fatiguePct`·`recoveredAt`·`recoveryHours`·`routineThresholdPct`(`recoveryDays`·`heavySets`는 없앰), 11장 루틴 설정 `recovery-hours`·`recovery-threshold-pct`
 > 개정: 2026-12-02 사용자 요청(친구 피드백) — 몸무게(V25, 결정 기록 D-26). 4.5·4.6 `bodyWeightKg`, 5.1 `ASSISTED_BODYWEIGHT`(보조 무게 + 횟수), 5.5·6.4·6.5·6.11 세트의 `bodyWeightKg`. 엔드포인트 수는 그대로
 > 개정: 2026-12-26 코드 리뷰 — 지난 기록의 체중(결정 기록 D-33). API는 그대로고 기록 화면이 쓰는 방식만 바뀌었다 — 4.5·4.6·6.11
+> 개정: 2026-12-26 코드 리뷰 — 종목 기록의 회차(결정 기록 D-34). 5.8 `sets[].round`, GTG는 맨 뒤. 5.5는 그대로
 > 개정: 2026-12-25 코드 리뷰 — 가져오기가 직접 고친 하루 시간을 지우지 않고, 번호 없던 기록과 일부만 같으면 묻고, 한 회차에 합쳐진 옛 일지들의 시간을 합으로 채운다(결정 기록 D-30). 6.9, 13.2
 > 개정: 2026-12-25 코드 리뷰 — 한 글에 되풀이된 일지(결정 기록 D-31). 13.1 `repeated`·`days[].conflict`·번호가 같은데 내용이 다르면 `400`·읽는 규칙, 13.2 번호 없는 같은 날짜·운동 시간이 다르거나 어느 회차인지 모르면 `409`
 > 개정: 2026-12-26 가져온 세트의 운동 시각(결정 기록 D-32) — 8.6 `trainedAt`이 정오가 아니라 그날 18시, 그날 오전에 가져왔으면 가져온 시각. `trainedAt`·`recoveredAt`은 언제 물어도 같고, 오늘 18시로 본 기록은 18시 전에 아직 오지 않은 시각일 수 있다(전에는 묻는 시각으로 잘랐다). 11장 루틴의 회복 제외도 같다. 13.2 저장 시각은 그대로. 필드·엔드포인트는 그대로
@@ -980,8 +981,10 @@ Authorization: Bearer {accessToken}
   "sessionId": 41,
   "performedOn": "2026-10-23",
   "sets": [
-    { "setNo": 1, "weightKg": 20.0, "reps": 15, "durationSec": null, "isWarmup": true },
-    { "setNo": 2, "weightKg": 35.0, "reps": 12, "durationSec": null, "isWarmup": false }
+    { "round": 1, "setNo": 1, "weightKg": 20.0, "reps": 15, "durationSec": null, "isWarmup": true, "targetReps": null, "bodyWeightKg": null },
+    { "round": 1, "setNo": 2, "weightKg": 35.0, "reps": 12, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null },
+    { "round": 2, "setNo": 1, "weightKg": 40.0, "reps": 8, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null },
+    { "round": 0, "setNo": 1, "weightKg": 15.0, "reps": 5, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null }
   ]
 }
 ```
@@ -989,7 +992,11 @@ Authorization: Bearer {accessToken}
 | 필드 | 설명 |
 |---|---|
 | `content[]` | 그 종목의 세트가 하나라도 있는 날만. 다른 종목의 세트는 담지 않는다 |
-| `sets[]` | 5.5와 같은 모양. 회차 순이고 회차 안은 저장 순서, 워밍업도 담고 `isWarmup`으로 구분한다 |
+| `sets[]` | 5.5의 세트에 `round`를 더한 모양. 일반 회차는 번호 순이고 **GTG는 맨 뒤**(6.5와 같다), 회차 안은 저장 순서. 워밍업도 담고 `isWarmup`으로 구분한다 |
+| `sets[].round` | 하루 기록 안의 회차. **0은 GTG**(2026-12-26, D-34). 가운데 회차를 지웠으면 1·3처럼 빈 번호가 있다 |
+| `sets[].setNo` | 회차마다 따로 매긴 참고용 번호라 하루 안에서 겹친다. 화면은 이 값을 쓰지 않고 회차마다 1부터 다시 매긴다 |
+
+> 화면은 회차가 둘 이상인 날만 카드 안을 회차로 나눈다. 회차가 하나면 나누지 않고, 1회차가 아닐 때만 날짜 옆에 "· 2회차", "· GTG"로 적는다(D-34). `round`가 없는 응답은 1회차로 본다.
 
 > 6.6(`GET /workout-sessions?exerciseId=`)은 같은 날들을 고르지만 세트를 담지 않는 하루 요약이라, 날짜별 세트를 보려면 날마다 6.5를 한 번 더 불러야 했다. 여기서는 한 페이지의 날들의 세트를 쿼리 한 번으로 읽는다. 종목 이름·측정 방식은 담지 않는다 — 화면이 5.3으로 이미 갖고 있다.
 

@@ -5,7 +5,7 @@ import { SegmentedTabs } from '../../components'
 import { formatDuration } from '../../app/dates'
 import { exerciseImage, hideOnError } from '../full/exerciseImage'
 import { SetGrid } from '../full/SetGrid'
-import { GTG_ROUND, roundLabel } from '../full/sessionPlan'
+import { GTG_ROUND, roundLabel } from '../full/rounds'
 import type { GridSet } from '../full/SetGrid'
 import styles from './group.module.css'
 

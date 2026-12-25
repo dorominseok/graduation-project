@@ -34,17 +34,15 @@ import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
 import { NumberField } from './NumberField'
 import { RestField } from './RestField'
+import { GTG_ROUND, roundLabel, roundRank } from './rounds'
 import { describeSet, trimNumber } from './setFormat'
 import {
   buildCards,
   byRound,
   emptyRow,
-  GTG_ROUND,
   MAX_ROUND,
   lastPerformanceOf,
   loadDraft,
-  roundLabel,
-  roundRank,
   routineKeyOf,
   rowsFromLast,
   saveDraft,

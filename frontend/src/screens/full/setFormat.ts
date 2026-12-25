@@ -1,8 +1,21 @@
-import type { MeasureType } from '../../api'
+import type { MeasureType } from '../../api/types'
 
 /** 중량은 2.5처럼 소수가 나오지만 60.0으로 적지는 않는다 */
 export function trimNumber(value: number): string {
   return String(Math.round(value * 10) / 10)
+}
+
+/**
+ * 세트 칸의 이름 — "1세트", "2세트". 워밍업은 번호를 매기지 않고, 실패 세트는 해낸 횟수의 본세트라 매긴다(결정 기록 D-15).
+ */
+export function setLabels(sets: { isWarmup: boolean }[]): string[] {
+  let done = 0
+  return sets.map((set) => (set.isWarmup ? '워밍업' : `${++done}세트`))
+}
+
+/** 본세트 수. 워밍업은 세지 않는다 — 번호를 매기는 세트와 같다 */
+export function workingCount(sets: { isWarmup: boolean }[]): number {
+  return sets.filter((set) => !set.isWarmup).length
 }
 
 /**

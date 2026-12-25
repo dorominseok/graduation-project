@@ -352,8 +352,12 @@ export interface LastPerformance {
 export interface ExerciseHistoryDay {
   sessionId: number
   performedOn: string
-  sets: LastPerformance['sets']
+  /** 회차 순(GTG는 맨 뒤), 회차 안은 저장 순서 */
+  sets: ExerciseHistorySet[]
 }
+
+/** 종목 기록의 세트. {@code round}는 하루 기록 안의 회차, 0은 GTG(결정 기록 D-34). 예전 서버의 응답에는 없다 */
+export type ExerciseHistorySet = LastPerformance['sets'][number] & { round?: number }
 
 // ── 통계
 

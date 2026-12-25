@@ -1,6 +1,7 @@
 import { exerciseApi, isApiError } from '../../api'
 import type { CardRef, LastPerformance, MeasureType, Routine, RoutineItem, WorkoutSession } from '../../api'
 import { activeItems, repRangeLabel } from '../routine/format'
+import { roundRank } from './rounds'
 
 /**
  * 기록 화면의 카드 만들기 — 체크한 세트 + 오늘 루틴의 남은 계획 + 브라우저 임시 저장.
@@ -54,22 +55,6 @@ export const DEFAULT_REST_SEC = 90
 
 /** 하루에 나눌 수 있는 회차 수. 서버(V23)와 같다 */
 export const MAX_ROUND = 20
-
-/**
- * 그날의 GTG(틈틈이 하는 가벼운 세트) 회차(서버 V24, 결정 기록 D-23). 하루 하나이고 탭은 맨 뒤다. 운동 시간·분석·직전 기록에
- * 넣지 않는다
- */
-export const GTG_ROUND = 0
-
-/** 회차를 늘어놓는 순위 — 일반 회차는 번호 순, GTG는 맨 뒤 */
-export function roundRank(round: number): number {
-  return round === GTG_ROUND ? Number.MAX_SAFE_INTEGER : round
-}
-
-/** 탭·머리에 쓰는 회차 이름 */
-export function roundLabel(round: number): string {
-  return round === GTG_ROUND ? 'GTG' : `${round}회차`
-}
 
 /** 카드를 가리키는 열쇠 */
 export function cardKey(card: { exerciseId: number; round: number }): string {
