@@ -3,7 +3,15 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import type { TouchEvent as ReactTouchEvent } from 'react'
 import { BottomSheet, RestBar, SegmentedTabs, useRestTimer, useToast } from '../../components'
 import { authApi, isApiError, routineApi, statsApi, workoutApi } from '../../api'
-import type { Exercise, MeasureType, MuscleGroupKey, Routine, SessionIntensity, WorkoutSession } from '../../api'
+import type {
+  Exercise,
+  MeasureType,
+  MuscleGroupKey,
+  Routine,
+  SessionIntensity,
+  UpdateSetRequest,
+  WorkoutSession,
+} from '../../api'
 import { useAuth } from '../../auth'
 import { formatDuration, formatRest } from '../../app/dates'
 import { paths } from '../../app/paths'
@@ -19,6 +27,7 @@ import {
   takesTyped,
   usesBodyWeight,
 } from './bodyWeight'
+import { EditQueue } from './editQueue'
 import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
 import { NumberField } from './NumberField'
@@ -46,8 +55,34 @@ import styles from './session.module.css'
 /** 세트에서 숫자로 입력하는 값 */
 type Field = 'weightKg' | 'reps' | 'durationSec'
 
+/** 서버에 저장되는 세트의 값 */
+type SetValues = Pick<SetRow, 'weightKg' | 'reps' | 'durationSec' | 'isWarmup' | 'targetReps' | 'bodyWeightKg'>
+
 /** 줄에서 고치는 값 — 실패 세트의 목표를 지우는 것(null)은 서버에 0으로 보낸다 */
-type RowChange = Partial<Pick<SetRow, 'weightKg' | 'reps' | 'durationSec' | 'isWarmup' | 'targetReps'>>
+type RowChange = Partial<Omit<SetValues, 'bodyWeightKg'>>
+
+function valuesOf(set: SetValues): SetValues {
+  const { weightKg, reps, durationSec, isWarmup, targetReps, bodyWeightKg } = set
+  return { weightKg, reps, durationSec, isWarmup, targetReps, bodyWeightKg }
+}
+
+/**
+ * 저장된 세트의 수정이 서는 줄. 화면을 떠나도 보낸 것은 이어지고, 돌아왔을 때 끝나길 기다렸다 읽어야 해서 화면 밖에 둔다
+ */
+const edits = new EditQueue<SetValues>()
+/** 기록을 열 때 앞서 보낸 저장을 기다리는 시간. 넘으면 먼저 연다 */
+const SAVE_WAIT_MS = 3000
+
+/** 서버가 받았는지 알 수 없는 실패 — 응답을 못 받았거나(끊긴 응답 포함) 서버 오류 */
+function isUnsure(err: unknown): boolean {
+  return !isApiError(err) || err.status === 0 || err.status >= 500
+}
+
+/** 서버에 있는 그 세트. 없으면 null */
+async function readSet(sessionId: number, clientSetId: string): Promise<(SetValues & { id: number }) | null> {
+  const { exercises } = await workoutApi.getSession(sessionId)
+  return exercises.flatMap((group) => group.sets).find((set) => set.clientSetId === clientSetId) ?? null
+}
 
 /**
  * 세트 종류(결정 기록 D-15). 숫자 칸을 눌러 고르고, 번호는 줄 위치 그대로 두고 숫자 색으로만 가른다(사용자 결정).
@@ -208,9 +243,14 @@ export function SessionScreen() {
   const [statsVersion, setStatsVersion] = useState(0)
   const bumpStats = () => setStatsVersion((v) => v + 1)
 
-  // 같은 세트의 수정은 앞 요청이 끝난 뒤 보낸다. 서버는 세트 한 줄을 통째로 덮어써서, 한 세트에 요청이
-  // 둘 겹치면 늦게 끝난 쪽이 앞선 변경을 되돌린다 — 화면은 65kg·8회인데 서버는 65kg·10회로 남는다
-  const patchQueue = useRef(new Map<string, Promise<void>>())
+  // 저장을 기다린 뒤에 그 사이 고친 값을 보려고 — 기다리는 함수가 잡고 있는 cards는 누를 때의 것이다
+  const cardsRef = useRef(cards)
+  useEffect(() => {
+    cardsRef.current = cards
+  }, [cards])
+  // 프로필에 보내는 중인 체중. 답이 오기 전에 연 다음 카드에도 방금 적은 값을 채운다
+  const [sendingWeight, setSendingWeight] = useState<number | null>(null)
+  const profileLine = useRef<Promise<void>>(Promise.resolve())
   // 서버에서 지우는 중인 줄. 응답을 기다리는 동안 ✕를 또 눌러도 다시 보내지 않는다
   const removing = useRef(new Set<string>())
 
@@ -236,6 +276,9 @@ export function SessionScreen() {
     let alive = true
     void (async () => {
       try {
+        // 방금 고치고 나갔다 돌아왔으면 그 저장이 끝난 뒤에 읽는다 — 먼저 읽으면 옛 값이 보인다
+        await edits.idle(SAVE_WAIT_MS)
+        if (!alive) return
         const current = sessionIdParam
           ? await workoutApi.getSession(Number(sessionIdParam))
           : await workoutApi.openDay(dateParam ? { performedOn: dateParam } : {})
@@ -470,44 +513,62 @@ export function SessionScreen() {
     )
   }
 
+  /** 저장 실패를 알린다. {@link fail}과 달리 던지지 않는다 — 줄 세운 요청이 끊기지 않게 */
+  const notify = (err: unknown) => {
+    if (!isApiError(err)) console.error('저장 실패', err)
+    showToast({ message: isApiError(err) ? err.message : '저장했는지 확인하지 못했어요', tone: 'danger' })
+  }
+
   /**
-   * 저장된 세트의 값을 서버에 맞춘다. 화면은 이미 바뀌어 있고, 실패하면 {@code revert}로 되돌린다.
-   * 같은 세트의 요청은 한 줄로 세워 보낸 순서대로 닿게 한다 — +2.5를 빠르게 여러 번 눌러도 마지막 값이 남는다.
+   * 저장된 세트의 값을 서버에 맞춘다. 화면은 이미 바뀌어 있고, 실패하면 서버가 마지막으로 확인해 준 값으로 되돌린다({@link EditQueue}).
+   * 같은 세트의 요청은 앞 요청이 끝난 뒤 보낸다. 서버는 세트 한 줄을 통째로 덮어써서, 둘이 겹치면 늦게 끝난 쪽이 앞선 변경을
+   * 되돌린다 — 화면은 65kg·8회인데 서버는 65kg·10회로 남는다. +2.5를 빠르게 여러 번 눌러도 마지막 값이 남는다.
+   *
+   * @param row 고치기 전의 줄
    */
-  const sendPatch = (
-    targetSessionId: number,
-    row: SetRow,
-    body: {
-      weightKg?: number
-      reps?: number
-      durationSec?: number
-      isWarmup?: boolean
-      targetReps?: number
-      bodyWeightKg?: number
-    },
-    revert: (current: SetRow) => Partial<SetRow>,
-    affectsStats: boolean,
-  ) => {
-    const savedId = row.savedId
+  const sendPatch = (targetSessionId: number, row: SetRow, change: Partial<SetValues>, affectsStats: boolean) => {
+    const { savedId, clientSetId } = row
     if (savedId === null) return
-    const key = row.clientSetId
-    const previous = patchQueue.current.get(key) ?? Promise.resolve()
-    const next = previous.then(async () => {
-      try {
-        await workoutApi.updateSet(targetSessionId, savedId, body)
+    // 비우는 신호가 있는 것은 목표 횟수(0)뿐이다. 다른 칸의 null은 보내지 않는다
+    const body = Object.fromEntries(
+      Object.entries({ ...change, ...('targetReps' in change ? { targetReps: change.targetReps ?? 0 } : {}) }).filter(
+        ([, value]) => value !== null,
+      ),
+    ) as UpdateSetRequest
+    void edits.push(clientSetId, {
+      before: valuesOf(row),
+      change,
+      save: async () => {
+        const saved = await workoutApi.updateSet(targetSessionId, savedId, body)
         if (affectsStats) bumpStats()
-      } catch (err) {
-        updateRowById(key, revert)
-        if (isApiError(err)) showToast({ message: err.message, tone: 'danger' })
-        else throw err
+        return valuesOf(saved)
+      },
+      reload: async () => {
+        const set = await readSet(targetSessionId, clientSetId)
+        return set && valuesOf(set)
+      },
+      show: (values) => updateRowById(clientSetId, () => values),
+      fail: notify,
+      isUnsure,
+    })
+  }
+
+  /** 서버에서 세트를 지운다. 응답을 못 받았으면 다시 읽어 지워졌는지 본다. 남아 있으면 알리고 false */
+  const deleteSaved = async (targetSessionId: number, row: SetRow & { savedId: number }): Promise<boolean> => {
+    try {
+      // 줄 세워 둔 수정이 있으면 먼저 닿게 한 뒤 지운다
+      await edits.settled(row.clientSetId)
+      await edits.track(workoutApi.deleteSet(targetSessionId, row.savedId))
+      return true
+    } catch (err) {
+      // 앞서 지웠는데 응답만 잃었으면 다시 지울 때 404가 온다
+      if (isUnsure(err) || (isApiError(err) && err.status === 404)) {
+        const left = await readSet(targetSessionId, row.clientSetId).catch(() => undefined)
+        if (left === null) return true
       }
-    })
-    // 줄이 끊기지 않게 오류는 여기서 받는다. API 오류는 위에서 이미 알렸고, 그 밖의 뜻밖의 오류는 콘솔에 남긴다
-    const settled = next.catch((err: unknown) => console.error('세트 수정 실패', err))
-    patchQueue.current.set(key, settled)
-    void settled.then(() => {
-      if (patchQueue.current.get(key) === settled) patchQueue.current.delete(key)
-    })
+      notify(err)
+      return false
+    }
   }
 
   /**
@@ -538,7 +599,7 @@ export function SessionScreen() {
 
   /** 카드의 체중 칸 — 보이는 값이 곧 새 세트에 저장될 값이다 */
   const bodyWeightFieldOf = (card: ExerciseCard) =>
-    bodyWeightField(card, newSetBodyWeight(card, cards, inProgress, user?.bodyWeightKg ?? null))
+    bodyWeightField(card, newSetBodyWeight(card, cards, inProgress, sendingWeight ?? user?.bodyWeightKg ?? null))
 
   const toggleSaved = async (cardIndex: number, rowIndex: number) => {
     if (busy) return
@@ -549,17 +610,11 @@ export function SessionScreen() {
     if (row.savedId !== null) {
       if (!session) return
       setBusy(true)
-      try {
-        // 줄 세워 둔 수정이 있으면 먼저 닿게 한 뒤 지운다
-        await patchQueue.current.get(row.clientSetId)
-        await workoutApi.deleteSet(session.id, row.savedId)
+      if (await deleteSaved(session.id, { ...row, savedId: row.savedId })) {
         updateRowById(row.clientSetId, () => ({ savedId: null, wasSaved: true }))
         bumpStats()
-      } catch (err) {
-        fail(err)
-      } finally {
-        setBusy(false)
       }
+      setBusy(false)
       return
     }
 
@@ -580,7 +635,8 @@ export function SessionScreen() {
     setBusy(true)
     try {
       const target = await ensureSession()
-      const saved = await workoutApi.addSet(target.id, {
+      const bodyWeightKg = usesBodyWeight(card.measureType) ? bodyWeightOf(row, bodyWeightFieldOf(card)) : null
+      const request = workoutApi.addSet(target.id, {
         clientSetId: row.clientSetId,
         exerciseId: card.exerciseId,
         weightKg: row.weightKg,
@@ -590,13 +646,29 @@ export function SessionScreen() {
         targetReps: row.isWarmup ? null : row.targetReps,
         round: card.round,
         // 맨몸·어시스트 종목은 그때 몸무게를 함께(결정 기록 D-26). 모르면 비운다
-        bodyWeightKg: usesBodyWeight(card.measureType) ? bodyWeightOf(row, bodyWeightFieldOf(card)) : null,
+        bodyWeightKg,
       })
-      updateRowById(row.clientSetId, () => ({
-        savedId: saved.id,
-        wasSaved: false,
-        bodyWeightKg: saved.bodyWeightKg ?? null,
-      }))
+      const saved: SetValues & { id: number } = await edits.track(request).catch(async (err: unknown) => {
+        // 응답만 잃었을 수 있다. 서버에 있으면 저장된 것이다
+        const found = isUnsure(err) ? await readSet(target.id, row.clientSetId).catch(() => null) : null
+        if (found === null) throw err
+        return found
+      })
+      // 저장을 기다리는 사이 고친 값이 있으면 이어서 보낸다. 전에 저장되고 응답만 잃은 세트를 고쳐서 다시 체크해도 그렇다 —
+      // 서버는 처음 저장한 값을 그대로 돌려준다
+      const current = cardsRef.current.flatMap((c) => c.rows).find((r) => r.clientSetId === row.clientSetId) ?? row
+      const wanted: SetValues = {
+        ...valuesOf(current),
+        targetReps: current.isWarmup ? null : current.targetReps,
+        bodyWeightKg: current.bodyWeightKg !== row.bodyWeightKg ? current.bodyWeightKg : bodyWeightKg,
+      }
+      const change: Partial<SetValues> = Object.fromEntries(
+        [...fieldsOf(card.measureType), 'isWarmup' as const, 'targetReps' as const, 'bodyWeightKg' as const]
+          .filter((key) => wanted[key] !== saved[key] && (wanted[key] !== null || key === 'targetReps'))
+          .map((key) => [key, wanted[key]]),
+      )
+      updateRowById(row.clientSetId, () => ({ savedId: saved.id, wasSaved: false, bodyWeightKg: saved.bodyWeightKg, ...change }))
+      if (Object.keys(change).length > 0) sendPatch(target.id, { ...row, ...valuesOf(saved), savedId: saved.id }, change, true)
       bumpStats()
       setFlashId(row.clientSetId)
       setExpandedId(null)
@@ -615,7 +687,7 @@ export function SessionScreen() {
         restTimer.dismiss()
       }
     } catch (err) {
-      fail(err)
+      notify(err)
     } finally {
       setBusy(false)
     }
@@ -624,24 +696,11 @@ export function SessionScreen() {
   /**
    * 줄의 값을 고친다. 이미 저장된 세트면 서버 값까지 맞춘다 — 여러 값을 같이 고칠 때(일괄 수정, 종류 바꾸기)도
    * 요청은 한 번이다.
-   *
-   * <p>실패하면 고치기 전 값으로 되돌리되, 그 뒤로 사용자가 다시 고친 칸은 건드리지 않는다.
    */
   const patchRow = (cardIndex: number, rowIndex: number, change: RowChange) => {
     const row = cards[cardIndex].rows[rowIndex]
-    const keys = Object.keys(change) as (keyof RowChange)[]
     updateRow(cardIndex, rowIndex, change)
-    if (!session) return
-    const body = Object.fromEntries(
-      keys.map((key) => [key, key === 'targetReps' ? (change.targetReps ?? 0) : change[key]]),
-    ) as Parameters<typeof sendPatch>[2]
-    sendPatch(
-      session.id,
-      row,
-      body,
-      (current) => Object.fromEntries(keys.filter((key) => current[key] === change[key]).map((key) => [key, row[key]])),
-      true,
-    )
+    if (session) sendPatch(session.id, row, change, true)
   }
 
   const patchValues = (cardIndex: number, rowIndex: number, values: Partial<Record<Field, number>>) =>
@@ -687,14 +746,20 @@ export function SessionScreen() {
     if (session) {
       for (const row of targets) {
         if (row.savedId === null || row.bodyWeightKg === value) continue
-        sendPatch(session.id, row, { bodyWeightKg: value }, () => ({ bodyWeightKg: row.bodyWeightKg }), false)
+        sendPatch(session.id, row, { bodyWeightKg: value }, false)
       }
     }
-    if (inProgress && value !== user?.bodyWeightKg) {
-      authApi
-        .updateMe({ bodyWeightKg: value })
+    if (inProgress && value !== (sendingWeight ?? user?.bodyWeightKg)) {
+      setSendingWeight(value)
+      // 잇달아 적으면 적은 순서대로 보낸다. 겹치면 앞의 값이 나중에 닿아 남을 수 있다
+      profileLine.current = profileLine.current
+        .then(() => edits.track(authApi.updateMe({ bodyWeightKg: value })))
         .then(applyUser)
-        .catch(fail)
+        .catch(async (err: unknown) => {
+          notify(err)
+          if (isUnsure(err)) await authApi.getMe().then(applyUser).catch(() => undefined)
+        })
+        .then(() => setSendingWeight((sending) => (sending === value ? null : sending)))
     }
   }
 
@@ -731,16 +796,10 @@ export function SessionScreen() {
     if (removing.current.has(row.clientSetId)) return
     if (row.savedId !== null && session) {
       removing.current.add(row.clientSetId)
-      try {
-        await patchQueue.current.get(row.clientSetId)
-        await workoutApi.deleteSet(session.id, row.savedId)
-        bumpStats()
-      } catch (err) {
-        fail(err)
-        return
-      } finally {
-        removing.current.delete(row.clientSetId)
-      }
+      const removed = await deleteSaved(session.id, { ...row, savedId: row.savedId })
+      removing.current.delete(row.clientSetId)
+      if (!removed) return
+      bumpStats()
     }
     // 지우는 동안 다른 줄이 먼저 사라졌을 수 있다. 줄 번호가 아니라 그 줄을 찾아 지운다
     setCards((prev) =>
