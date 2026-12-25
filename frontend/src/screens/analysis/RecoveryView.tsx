@@ -29,7 +29,7 @@ const TICK_MS = 60_000
 
 /**
  * 지금 남은 피로(0~100). 서버(`RecoveryEvaluation.fatiguePct`)와 같은 계산이다 — 마지막 운동 시각에 100, 회복 시간이 지나면 0.
- * 0은 회복 시간이 다 지났을 때뿐이다.
+ * 0은 회복 시간이 다 지났을 때뿐이고, 운동 시각이 아직 오지 않았으면(오늘 낮에 가져온 일지는 18시) 그때까지 100이다.
  */
 function fatigueAt(trainedAt: string | null, recoveryHours: number, now: number): number {
   if (trainedAt === null || recoveryHours <= 0) return 0
@@ -51,6 +51,14 @@ function agoLabel(daysSince: number): string {
   if (daysSince === 0) return '오늘'
   if (daysSince === 1) return '어제'
   return `${daysSince}일 전`
+}
+
+/**
+ * 운동 시각이 아직 오지 않았는지 — 오늘 낮에 가져온 일지는 18시로 보지만 실제로 언제 했는지는 모른다. 휴대폰 시계가 서버보다
+ * 조금 늦을 수 있어, 방금 체크한 세트까지 걸리지 않게 1분은 봐준다.
+ */
+function isAhead(trainedAt: string, now: number): boolean {
+  return new Date(trainedAt).getTime() - now > TICK_MS
 }
 
 /** "오늘 오후 7:10" · "어제 오전 9:05" · "11월 30일 오후 6:00" */
@@ -79,13 +87,18 @@ function subjectParticle(word: string): string {
  * 상세 카드의 한 줄 설명. 오늘 루틴에서 빠지는지는 서버가 루틴과 같은 함수로 정해 준다(피로 30% 이상인 부위와 그 묶음).
  * 루틴은 묶음을 통째로 빼서, 회복된 삼두도 가슴 때문에 빠진다 — 그때는 누구 때문인지를 적는다.
  *
+ * <p>서버가 정한 뒤 열어 둔 동안 기준 아래로 내려간 부위는 이유로 적지 않는다 — "피로도 29%"와 "30% 이상이라 빠져요"가 같이 뜬다.
+ *
  * <p>빠지지 않는 부위에 "오늘 루틴에 들어가요"라고는 적지 않는다. 회복 때문에 빠지지 않는다는 것까지만 알고, 오늘 루틴이 어느
  * 묶음을 고를지는 여기서 알 수 없다.
  */
-function noteOf(muscle: LiveMuscle, threshold: number, labelOf: (key: MuscleGroupKey) => string): string | null {
-  if (muscle.routineExclusionReason === 'SELF_RECOVERING') return `피로도가 ${threshold}% 이상이라 오늘 루틴에서 빠져요`
+function noteOf(muscle: LiveMuscle, muscles: LiveMuscle[], threshold: number): string | null {
+  if (muscle.routineExclusionReason === 'SELF_RECOVERING') {
+    return muscle.live >= threshold ? `피로도가 ${threshold}% 이상이라 오늘 루틴에서 빠져요` : null
+  }
   if (muscle.routineExclusionReason === 'BUNDLE_RECOVERING') {
-    const names = muscle.routineExcludedBy.map(labelOf)
+    const names = muscles.filter((m) => muscle.routineExcludedBy.includes(m.key) && m.live >= threshold).map((m) => m.label)
+    if (names.length === 0) return null
     return `${names.join(', ')}${subjectParticle(names[names.length - 1])} 회복 중이라 오늘 루틴에서 같이 빠져요`
   }
   // 종아리·전완은 루틴이 원래 고르지 않는 부위라 "빠진다"고 하면 틀린 말이 된다
@@ -96,6 +109,18 @@ function noteOf(muscle: LiveMuscle, threshold: number, labelOf: (key: MuscleGrou
 /** 화면에 그리는 부위 — 서버 값에 지금 시각의 피로와 그 색을 얹는다 */
 type LiveMuscle = RecoveryMuscle & { live: number }
 
+/**
+ * 서버가 "피로가 기준 이상이라 빠진다"고 한 뒤, 열어 둔 동안 기준 아래로 내려간 부위. 비어 있지 않으면 루틴 제외를 다시 물어야
+ * 한다 — 그 부위와 같은 묶음까지 풀리는지는 서버만 안다.
+ */
+function crossedKeys(recovery: Recovery, now: number): string {
+  return recovery.muscles
+    .filter((m) => m.routineExclusionReason === 'SELF_RECOVERING')
+    .filter((m) => fatigueAt(m.trainedAt, recovery.recoveryHours, now) < recovery.routineThresholdPct)
+    .map((m) => m.key)
+    .join()
+}
+
 function Swatch({ state }: { state: RecoveryState }) {
   return <span className={`${styles.swatch} ${SWATCH_CLASS[state]}`} aria-hidden="true" />
 }
@@ -104,7 +129,8 @@ function Swatch({ state }: { state: RecoveryState }) {
  * 회복 서브탭 — 부위별 남은 피로를 앞·뒤 그림으로(결정 기록 D-27).
  *
  * <p>마지막으로 운동한 시각에 피로 100%, 회복 시간(48시간) 동안 고르게 줄어 0%가 된다. 서버가 운동 시각을 주고 화면이 지금 시각으로
- * 계산해, 열어 둔 동안에도 1분마다 줄어든다. 오늘 루틴에서 빠지는지는 서버가 루틴과 같은 함수로 정한다.
+ * 계산해, 열어 둔 동안에도 1분마다 줄어든다. 오늘 루틴에서 빠지는지는 서버가 루틴과 같은 함수로 정한다 — 열어 둔 동안 기준을
+ * 지난 부위가 생기면 그때 한 번만 다시 받는다.
  *
  * <p>그림의 팔 부위는 손가락보다 작다. 그래서 피로도가 남은 부위는 그림 아래 카드에 한 줄씩(이름 · 막대 · %) 두고, 줄을 눌러도
  * 같은 부위가 골라진다. 그림의 색을 글로 옮긴 것이기도 하다.
@@ -149,6 +175,26 @@ export function RecoveryView() {
     const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
     return () => window.clearInterval(timer)
   }, [])
+
+  // 기준(30%)을 지난 부위가 생겼을 때만 다시 받는다. 값이 바뀔 때 한 번이라, 휴대폰 시계가 서버와 달라도 되풀이해 묻지 않는다.
+  // 못 받으면 보던 화면을 그대로 둔다 — 피로도는 화면이 계산하고, 틀리게 된 안내는 noteOf가 감춘다
+  const crossed = loaded ? crossedKeys(loaded.recovery, now) : ''
+  useEffect(() => {
+    if (crossed === '') return
+    let alive = true
+    const refresh = async () => {
+      try {
+        const recovery = await analysisApi.getRecovery()
+        if (alive) setLoaded((prev) => prev && { ...prev, recovery })
+      } catch (err) {
+        if (!isApiError(err)) throw err
+      }
+    }
+    void refresh()
+    return () => {
+      alive = false
+    }
+  }, [crossed])
 
   if (!loaded) {
     return <div className={shared.status}>{failed ? '회복 상태를 불러오지 못했어요' : '불러오는 중…'}</div>
@@ -195,7 +241,7 @@ export function RecoveryView() {
   const tired = muscles.filter((m) => m.live > 0).sort((a, b) => b.live - a.live)
   const selectedKey = picked ?? tired[0]?.key ?? null
   const selected = muscles.find((m) => m.key === selectedKey) ?? null
-  const note = selected && noteOf(selected, routineThresholdPct, (key) => muscles.find((m) => m.key === key)?.label ?? key)
+  const note = selected && noteOf(selected, muscles, routineThresholdPct)
 
   // 작은 화면에서는 상세가 그림 아래로 밀려 있어, 그림을 눌러도 바뀐 게 안 보인다.
   // 가려져 있을 때만 보이는 데까지 올린다
@@ -260,7 +306,7 @@ export function RecoveryView() {
               <div className={styles.fact}>
                 <dt>마지막 운동</dt>
                 <dd>
-                  {selected.trainedAt !== null
+                  {selected.trainedAt !== null && !isAhead(selected.trainedAt, now)
                     ? whenLabel(selected.trainedAt, now)
                     : selected.lastTrainedOn !== null && selected.daysSince !== null
                       ? `${formatMonthDay(selected.lastTrainedOn)} · ${agoLabel(selected.daysSince)}`
@@ -312,8 +358,9 @@ export function RecoveryView() {
 
       {recoveryHours > 0 && (
         <div className={styles.footnote}>
-          마지막으로 운동한 시각에 피로도 100%, {recoveryHours}시간 동안 고르게 줄어 0%가 돼요. 나중에 입력한 기록은 그날 저녁
-          6시에 한 것으로 봐요. 루틴은 피로도가 {routineThresholdPct}% 이상인 부위와 같은 날 하는 부위를 함께 빼요
+          마지막으로 운동한 시각에 피로도 100%, {recoveryHours}시간 동안 고르게 줄어 0%가 돼요. 나중에 입력하거나 가져온 기록은
+          운동한 날 오후 6시에 한 것으로 보고, 그 전까지는 100%로 둬요. 운동한 날 오전에 가져왔으면 가져온 시각으로 짐작해요.
+          루틴은 피로도가 {routineThresholdPct}% 이상인 부위와 같은 날 하는 부위를 함께 빼요
         </div>
       )}
     </>

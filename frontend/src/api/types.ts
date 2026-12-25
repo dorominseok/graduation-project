@@ -541,16 +541,20 @@ export interface RecoveryMuscle {
   lastTrainedOn: string | null
   /** 마지막 운동일부터 오늘까지 일수. 오늘 했으면 0, 기록이 없으면 null */
   daysSince: number | null
-  /** 마지막으로 운동한 시각(결정 기록 D-27). 나중에 입력한 기록은 그날 18시. 회복 시간이 지났거나 없으면 null */
+  /**
+   * 마지막으로 운동한 시각(결정 기록 D-27·D-32). 나중에 입력하거나 가져온 기록은 그날 18시, 그날 오전에 가져온 기록은
+   * 가져온 시각. 언제 물어도 같은 값이라, 오늘 18시로 본 기록은 18시 전에 아직 오지 않은 시각이다(그동안 피로 100).
+   * 회복 시간이 지났거나 없으면 null
+   */
   trainedAt: string | null
   /** 응답 시각에 남은 피로(0~100). 화면은 trainedAt으로 지금 시각에 다시 계산한다 */
   fatiguePct: number
-  /** 피로가 0이 되는 시각. trainedAt이 없으면 null */
+  /** 피로가 0이 되는 시각(trainedAt + recoveryHours). trainedAt이 없으면 null */
   recoveredAt: string | null
   /** 회복 시간(recoveryHours) 안에 한 본세트 수 */
   recentSets: number
   /**
-   * 회복 때문에 오늘 루틴에서 빠지는지. 루틴과 같은 함수로 정한 값이라 화면이 따로 따지지 않는다.
+   * 회복 때문에 오늘 루틴에서 빠지는지(응답 시각 기준). 루틴과 같은 함수로 정한 값이라 화면이 따로 따지지 않는다.
    * 루틴은 회복 중인 부위의 묶음(밀기·당기기·하체)을 통째로 빼므로 회복된 부위도 true일 수 있다.
    * 종아리·전완은 루틴이 원래 고르지 않아 늘 false
    */
