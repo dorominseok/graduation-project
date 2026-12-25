@@ -614,8 +614,9 @@
 /* 체크 옆이 아니라 아래에 둔다. 값보다 덜 중요한 것들이라 작게 깔린다. */
 .subLine {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
+  gap: 2px 9px;
   padding: 0 var(--space-4) 11px 44px;
   font-size: 10.5px;
   color: var(--text-tertiary);
@@ -870,9 +871,26 @@
 }
 
 .bodyWeightHint {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   font-size: var(--font-3xs);
+  line-height: 1.4;
   color: var(--text-tertiary);
+  word-break: keep-all;
+}
+
+.fillButton {
+  height: 34px;
+  margin-left: auto;
+  padding: 0 var(--space-12);
+  flex-shrink: 0;
+  border: none;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--font-xs);
+  font-weight: var(--weight-heavy);
 }
 
 /* ── 유리 테마 (재질은 glass.css. 기본 테마에서는 아래 규칙이 하나도 걸리지 않는다) */

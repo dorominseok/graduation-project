@@ -27,6 +27,7 @@ import {
   takesTyped,
   usesBodyWeight,
 } from './bodyWeight'
+import type { BodyWeightField } from './bodyWeight'
 import { EditQueue } from './editQueue'
 import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
@@ -100,6 +101,17 @@ function kindOf(row: SetRow): SetKind {
 
 /** 지표를 낼 수 없는 까닭 */
 const MISSING_LABEL = { bodyWeight: '체중 미입력', assist: '보조 무게 미입력' } as const
+
+/** 체중 칸 옆 안내. 체중이 빠진 세트가 있는지, 여기 적으면 어느 세트에 들어가는지 */
+function bodyWeightHint({ value, mixed, missing }: BodyWeightField, inProgress: boolean): string[] {
+  if (mixed) {
+    return missing > 0
+      ? [`${missing}세트 미입력`, '적으면 빈 세트만 채워요']
+      : ['세트마다 달라요', '적으면 모두 바뀌어요']
+  }
+  if (value == null) return [inProgress ? '적으면 무게·볼륨에 들어가요' : '그때 체중을 적으면 계산해요']
+  return missing > 0 ? [`${missing}세트 미입력`] : []
+}
 
 const FIELD_LABEL = { weightKg: '중량', reps: '횟수', durationSec: '시간' } as const
 const FIELD_UNIT = { weightKg: 'kg', reps: '회', durationSec: '초' } as const
@@ -741,14 +753,7 @@ export function SessionScreen() {
     }
     const card = cards[cardIndex]
     const field = bodyWeightFieldOf(card)
-    const targets = card.rows.filter((row) => takesTyped(row, field))
-    for (const row of targets) updateRowById(row.clientSetId, () => ({ bodyWeightKg: value }))
-    if (session) {
-      for (const row of targets) {
-        if (row.savedId === null || row.bodyWeightKg === value) continue
-        sendPatch(session.id, row, { bodyWeightKg: value }, false)
-      }
-    }
+    writeBodyWeight(card.rows.filter((row) => takesTyped(row, field)), value)
     if (inProgress && value !== (sendingWeight ?? user?.bodyWeightKg)) {
       setSendingWeight(value)
       // 잇달아 적으면 적은 순서대로 보낸다. 겹치면 앞의 값이 나중에 닿아 남을 수 있다
@@ -760,6 +765,20 @@ export function SessionScreen() {
           if (isUnsure(err)) await authApi.getMe().then(applyUser).catch(() => undefined)
         })
         .then(() => setSendingWeight((sending) => (sending === value ? null : sending)))
+    }
+  }
+
+  /** 체중이 빠진 세트에만 칸에 보이는 체중을 넣는다. 적힌 체중과 프로필은 그대로다 */
+  const fillBodyWeight = (cardIndex: number) => {
+    const card = cards[cardIndex]
+    const { value } = bodyWeightFieldOf(card)
+    if (value != null) writeBodyWeight(card.rows.filter((row) => isRecorded(row) && row.bodyWeightKg == null), value)
+  }
+
+  const writeBodyWeight = (rows: SetRow[], value: number) => {
+    for (const row of rows) {
+      updateRowById(row.clientSetId, () => ({ bodyWeightKg: value }))
+      if (session && row.bodyWeightKg !== value) sendPatch(session.id, row, { bodyWeightKg: value }, false)
     }
   }
 
@@ -1192,7 +1211,21 @@ export function SessionScreen() {
                   aria-label="체중"
                 />
                 <span className={styles.fieldUnit}>kg</span>
-                {bodyWeight.value == null && <span className={styles.bodyWeightHint}>적으면 무게·볼륨에 들어가요</span>}
+                <span className={styles.bodyWeightHint}>
+                  {bodyWeightHint(bodyWeight, inProgress).map((line) => (
+                    <span key={line}>{line}</span>
+                  ))}
+                </span>
+                {bodyWeight.missing > 0 && bodyWeight.value != null && (
+                  <button
+                    type="button"
+                    className={styles.fillButton}
+                    onClick={() => fillBodyWeight(openedIndex)}
+                    aria-label={`체중이 없는 ${bodyWeight.missing}세트에 ${trimNumber(bodyWeight.value)}kg 채우기`}
+                  >
+                    채우기
+                  </button>
+                )}
               </div>
             )}
             <div className={styles.setList}>
@@ -1200,6 +1233,11 @@ export function SessionScreen() {
                 const done = row.savedId !== null
                 const expanded = expandedId === row.clientSetId
                 const kind = kindOf(row)
+                // 체중 칸 하나로 말할 수 없을 때만 줄마다 적는다 — 세트마다 다르거나, 칸에 값이 있는데 빠진 세트가 있을 때
+                const showWeight =
+                  usesBodyWeight(opened.measureType) &&
+                  (bodyWeight.mixed || (bodyWeight.missing > 0 && bodyWeight.value != null))
+                const rowWeight = showWeight ? bodyWeightOf(row, bodyWeight) : null
                 return (
                   <div
                     key={row.clientSetId}
@@ -1374,6 +1412,8 @@ export function SessionScreen() {
                         {!isGtgCard && <span>휴식 {formatRest(row.restSec)}</span>}
                         {row.isWarmup && <span className={styles.subWarmup}>워밍업 · 분석 제외</span>}
                         {/* 어시스트는 몸무게 − 보조 무게가 받은 부하다. 문구는 사용자가 의견을 묻는 중("실제"·"든 무게"·계산식을 거쳐 2026-12-02 "부하") */}
+                        {rowWeight != null && <span>체중 {trimNumber(rowWeight)}kg</span>}
+                        {showWeight && rowWeight == null && isRecorded(row) && <span>체중 미입력</span>}
                         {isAssisted && rowLoad(row) != null && <span>부하 {trimNumber(rowLoad(row) as number)}kg</span>}
                       </div>
                     </div>

@@ -118,7 +118,7 @@ npm run dev
 
 ```bash
 cd backend && ./gradlew test          # DB가 떠 있어야 한다 — 실제 PostgreSQL로 돈다
-cd frontend && npm run lint && npm run build
+cd frontend && npm run lint && npm test && npm run build
 ```
 
 API 문서(Swagger UI)는 로컬에서 `http://localhost:8080/swagger-ui.html`, 손으로 쓴 명세는 [docs/API_명세서.md](docs/API_명세서.md).
