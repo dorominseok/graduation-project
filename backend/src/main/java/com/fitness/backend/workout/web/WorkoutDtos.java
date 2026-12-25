@@ -269,7 +269,8 @@ public final class WorkoutDtos {
      *
      * @param own    이 세트의 {@code clientSetId}. 일지 번호가 있으면 그 번호까지 넣어 만든다
      * @param added  겹치는 일지를 사용자가 "새 회차로 추가"했는데 {@code own}이 이미 쓰였을 때의 {@code clientSetId}
-     * @param legacy 일지 번호를 넣지 않던 때(2026-12 이전)의 {@code clientSetId} 후보. 찾기만 하고 저장에는 쓰지 않는다
+     * @param legacy 같은 날 일지를 하나로 합쳐 넣던 때(번호 있는 일지는 2026-12 이전)의 {@code clientSetId} 후보. 찾기만 하고
+     *               저장에는 쓰지 않는다
      */
     public record ImportedSetIds(UUID own, UUID added, List<UUID> legacy) {
     }

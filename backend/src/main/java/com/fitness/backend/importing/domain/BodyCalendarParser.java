@@ -5,13 +5,14 @@ import com.fitness.backend.common.error.ErrorCode;
 import com.fitness.backend.importing.domain.ParsedLog.ParsedDay;
 import com.fitness.backend.importing.domain.ParsedLog.ParsedExercise;
 import com.fitness.backend.importing.domain.ParsedLog.ParsedSet;
+import com.fitness.backend.importing.domain.ParsedLog.Repeat;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -22,6 +23,9 @@ import java.util.regex.Pattern;
  *
  * <p>줄 단위로 읽는다. 날짜 줄이 새 일지를 열고(같은 날짜라도 {@code N번째}가 다르면 따로), 세트 줄이 아닌 줄이 종목 이름이며, 그 아래 세트 줄이 그 종목의
  * 세트다. 빈 줄은 종목의 끝이다 — 빈 줄이 빠져도 세트 줄 다음의 이름 줄이 새 종목을 연다.
+ *
+ * <p>한 글에 같은 일지가 되풀이되면(결정 기록 D-31) 번호까지 똑같은 것은 한 번만 읽고, 번호가 같은데 내용이 다르면 읽지 않고
+ * 알린다. 번호가 없으면 같은 일지인지 알 수 없어 모두 읽고 표시만 한다. 세트끼리는 견주지 않는다.
  *
  * <pre>
  * 2026-11-18 바디캘린더 472번째 운동 일지   ← 날짜
@@ -37,6 +41,12 @@ public final class BodyCalendarParser {
     /** {@code 2026-11-18 바디캘린더 472번째 운동 일지}. 번호는 없을 수 있다 */
     private static final Pattern DATE =
             Pattern.compile("^(\\d{4}-\\d{2}-\\d{2}) 바디캘린더(?: (\\d[\\d,]{0,18}) ?번째)?");
+    /**
+     * 앞 줄 끝에 날짜 줄이 붙은 자리 — 줄바꿈 없이 이어 붙여넣은 글. 메모에 적힌 날짜에서 나누지 않게 바디캘린더의 날짜 줄
+     * 전체를 본다
+     */
+    private static final Pattern GLUED =
+            Pattern.compile("(?<=.)(?=\\d{4}-\\d{2}-\\d{2} 바디캘린더(?: \\d[\\d,]{0,18} ?번째)? 운동 일지)");
     /** 날짜 줄 다음, "낱말+숫자"만 있는 줄 — {@code 가슴2 등3 어깨3} */
     private static final Pattern PARTS = Pattern.compile("^[^\\d ]+\\d+(?: [^\\d ]+\\d+)*$");
     /** {@code 자유 운동 110분 18.4톤}, {@code 자유 운동 3분 10세트 2.8톤}. 앞의 이름은 루틴마다 다를 수 있다 */
@@ -60,16 +70,16 @@ public final class BodyCalendarParser {
     }
 
     /**
-     * @throws ApiException 날짜 줄이 하나도 없으면 {@code IMPORT_FORMAT_UNKNOWN}
+     * @throws ApiException 날짜 줄이 하나도 없으면 {@code IMPORT_FORMAT_UNKNOWN}, 번호가 같은 일지의 내용이 서로 다르면
+     *                      {@code VALIDATION_ERROR}
      */
     public static ParsedLog parse(String text) {
-        Map<Header, DayBuilder> days = new LinkedHashMap<>();
+        List<DayBuilder> days = new ArrayList<>();
         List<String> unknown = new ArrayList<>();
         DayBuilder day = null;
         ExerciseBuilder current = null;
 
-        for (String raw : (text == null ? "" : text).lines().toList()) {
-            String line = normalize(raw);
+        for (String line : linesOf(text)) {
             if (line.isEmpty()) {
                 current = null;
                 continue;
@@ -77,7 +87,10 @@ public final class BodyCalendarParser {
 
             Header header = headerOf(line);
             if (header != null) {
-                day = days.computeIfAbsent(header, DayBuilder::new);
+                if (day == null || !day.header.equals(header) || !day.exercises.isEmpty()) {
+                    day = new DayBuilder(header);
+                    days.add(day);
+                }
                 day.inHeader = true;
                 current = null;
                 continue;
@@ -86,6 +99,7 @@ public final class BodyCalendarParser {
                 unknown.add(line);
                 continue;
             }
+            day.lines.add(line);
 
             Matcher set = SET.matcher(line);
             if (set.matches()) {
@@ -119,17 +133,53 @@ public final class BodyCalendarParser {
             throw new ApiException(ErrorCode.IMPORT_FORMAT_UNKNOWN);
         }
 
-        List<ParsedDay> result = days.values().stream()
+        days.forEach(builder -> builder.read(unknown));
+        List<ParsedDay> result = settleRepeats(days.stream().filter(builder -> !builder.parsed.isEmpty()).toList())
+                .stream()
                 .sorted(Comparator.comparing(builder -> builder.header.date()))
-                .map(builder -> builder.build(unknown))
-                .filter(parsed -> !parsed.exercises().isEmpty())
+                .map(DayBuilder::build)
                 .toList();
         return new ParsedLog(result, List.copyOf(unknown));
     }
 
-    /** 줄 앞뒤 공백을 떼고, 줄 안의 공백(다른 앱이 넣는 줄바꿈 없는 공백 포함)을 한 칸으로 */
+    /** 날짜와 번호가 같은 일지가 또 나왔을 때 — 하나로 볼지, 알릴지, 물을지 */
+    private static List<DayBuilder> settleRepeats(List<DayBuilder> days) {
+        Map<Header, List<DayBuilder>> seen = new HashMap<>();
+        List<DayBuilder> kept = new ArrayList<>();
+        for (DayBuilder day : days) {
+            List<DayBuilder> before = seen.computeIfAbsent(day.header, header -> new ArrayList<>());
+            boolean same = before.stream().anyMatch(day::sameContent);
+            if (!before.isEmpty() && day.header.workoutId() != null) {
+                if (!same) {
+                    throw new ApiException(ErrorCode.VALIDATION_ERROR,
+                            "%d월 %d일 %s번째 일지가 두 번 있는데 내용이 달라요. 하나씩 따로 붙여넣어 주세요.".formatted(
+                                    day.header.date().getMonthValue(), day.header.date().getDayOfMonth(),
+                                    day.header.workoutId()));
+                }
+                before.get(0).dropped++;
+                continue;
+            }
+            if (!before.isEmpty()) {
+                day.repeat = same ? Repeat.SAME : Repeat.OTHER;
+            }
+            before.add(day);
+            kept.add(day);
+        }
+        return kept;
+    }
+
+    /** 줄로 나누고 공백을 정리한다. 줄바꿈은 어느 꼴이든(CRLF·U+2028 등) 받고, 앞 줄 끝에 붙은 날짜 줄은 떼어 낸다 */
+    private static List<String> linesOf(String text) {
+        return Pattern.compile("\\R").splitAsStream(text == null ? "" : text)
+                .map(BodyCalendarParser::normalize)
+                .flatMap(GLUED::splitAsStream)
+                .map(String::strip)
+                .toList();
+    }
+
+    /** 줄 앞뒤 공백을 떼고, 줄 안의 공백(탭, 줄바꿈 없는 공백 같은 유니코드 공백 포함)을 한 칸으로. 폭 없는 공백은 지운다 */
     private static String normalize(String raw) {
-        return raw.replace(' ', ' ').replace('　', ' ').strip().replaceAll("\\s+", " ");
+        return raw.replaceAll("[\\u200B\\u2060\\uFEFF]", "").replaceAll("[\\s\\h]+", " ").strip();
     }
 
     /** 날짜 줄. 일지 번호까지 같아야 같은 일지다 */
@@ -225,17 +275,23 @@ public final class BodyCalendarParser {
     private static final class DayBuilder {
         private final Header header;
         private final List<ExerciseBuilder> exercises = new ArrayList<>();
+        /** 날짜 줄 아래의 빈 줄 아닌 줄들. 정리한 뒤의 글이라 공백·줄바꿈만 다른 것은 같다 */
+        private final List<String> lines = new ArrayList<>();
+        /** 저장할 수 있는 종목 */
+        private final List<ParsedExercise> parsed = new ArrayList<>();
         private Integer minutes;
         /** 날짜 줄 바로 다음, 첫 세트 전 — 요약 줄이 올 자리 */
         private boolean inHeader;
+        /** 똑같아서 뺀 되풀이의 수 */
+        private int dropped;
+        private Repeat repeat;
 
         private DayBuilder(Header header) {
             this.header = header;
         }
 
         /** 유산소와 세트 없는 이름은 뺀다. 세트 없는 이름은 모르는 줄로 남긴다 */
-        private ParsedDay build(List<String> unknown) {
-            List<ParsedExercise> parsed = new ArrayList<>();
+        private void read(List<String> unknown) {
             for (ExerciseBuilder exercise : exercises) {
                 if (exercise.cardio) {
                     continue;
@@ -247,7 +303,15 @@ public final class BodyCalendarParser {
                     parsed.add(built);
                 }
             }
-            return new ParsedDay(header.date(), header.workoutId(), minutes, List.copyOf(parsed));
+        }
+
+        /** 글이 줄 하나까지 같고 읽은 결과도 같은지. 세트 줄의 순서(`4세트`)와 `N분`도 글에 들어 있다 */
+        private boolean sameContent(DayBuilder other) {
+            return lines.equals(other.lines) && parsed.equals(other.parsed);
+        }
+
+        private ParsedDay build() {
+            return new ParsedDay(header.date(), header.workoutId(), minutes, List.copyOf(parsed), dropped, repeat);
         }
     }
 

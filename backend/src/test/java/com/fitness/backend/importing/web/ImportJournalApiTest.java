@@ -44,7 +44,8 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * 같은 날 일지가 여럿일 때와, 전에 가져온 기록과 겹칠 때(결정 기록 D-28·D-30), 가져온 회차의 운동 시간(D-29).
+ * 같은 날 일지가 여럿일 때와, 전에 가져온 기록과 겹칠 때(결정 기록 D-28·D-30), 가져온 회차의 운동 시간(D-29),
+ * 한 글 안에서 되풀이된 일지(D-31).
  *
  * <p>{@code 409}가 정말 모두 되돌리는지 봐야 해서 테스트에 트랜잭션을 걸지 않는다. 만든 계정은 끝나고 지운다.
  * 번호를 모르던 때(2026-12 이전)의 기록은 {@code sourceWorkoutId} 없이 저장해 만든다 — 고정 번호가 그때와 같다.
@@ -704,7 +705,190 @@ class ImportJournalApiTest {
         assertThat(dayTime()).isEqualTo("-:5700");
     }
 
+    // ── 한 글 안에서 되풀이된 일지(D-31)
+
+    @Test
+    @DisplayName("같은 일지를 두 번, 세 번 붙여넣어도 한 번만 들어간다 — 줄바꿈 없이 붙었거나 공백·줄바꿈 꼴이 달라도")
+    void repeatedJournalIsReadOnce() throws Exception {
+        String a = timed(1, 40, A);
+        List<String> texts = List.of(a + "\n" + a, a + a + a, a.strip() + a,
+                a + "\n" + a.replace("\n", "\r\n").replace(" ", "\u00a0"),
+                a + "\u2028" + a.replace("\n", "\u2028").replace(" ", " \u2009\t") + "\ufeff",
+                "\ufeff" + a + a.replace("\n\n", "\n"));
+        for (String text : texts) {
+            jdbc.update("delete from workout_sessions where user_id = ?", userId);
+            save(text).andExpect(status().isCreated()).andExpect(counts(0, 2, 0));
+            assertThat(rows()).isEqualTo(A_ROWS);
+            assertThat(roundTimes()).containsExactly("1:-:2400");
+            // 이미 있는 기록에 다시 두 번
+            save(text).andExpect(counts(0, 0, 2));
+            assertThat(rows()).isEqualTo(A_ROWS);
+        }
+        assertThat(om.readTree(preview(a + "\n" + a)).get("repeated").asInt()).isEqualTo(1);
+        assertThat(om.readTree(preview(a)).get("repeated").asInt()).isZero();
+    }
+
+    @Test
+    @DisplayName("여러 날 글을 통째로 두 번 붙여넣어도 일지마다 한 번씩")
+    void repeatedDays() throws Exception {
+        String both = journal(day.minusDays(1), 1, A) + "\n" + journal(day, 2, B);
+        save(both.strip() + both).andExpect(counts(0, 2, 0)).andExpect(counts(1, 2, 0));
+        assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "1:1:80x5", "1:2:80x5");
+    }
+
+    @Test
+    @DisplayName("줄바꿈 없이 이어 붙인 다른 날 일지는 제 날짜로 들어가고 세트를 잃지 않는다")
+    void gluedJournalsKeepTheirDates() throws Exception {
+        String text = timed(1, 40, A).replace(day.toString(), day.minusDays(1).toString()).strip()
+                + timed(2, 25, B).strip() + " " + timed(3, 30, A);
+        save(text).andExpect(status().isCreated());
+        assertThat(jdbc.queryForList("select s.performed_on || '=' || w.round_no || ':' || trim_scale(w.weight_kg) || 'x'"
+                + " || w.reps from workout_sets w join workout_sessions s on s.id = w.session_id where s.user_id = ?"
+                + " order by s.performed_on, w.round_no, w.recorded_at, w.id", String.class, userId))
+                .containsExactly(day.minusDays(1) + "=1:60x10", day.minusDays(1) + "=1:60x10",
+                        day + "=1:80x5", day + "=1:80x5", day + "=2:60x10", day + "=2:60x10");
+    }
+
+    @Test
+    @DisplayName("번호가 같은데 내용이 다르면 아무것도 읽지 않고 알린다 — 따로 붙여넣으면 덧붙인 것만 들어가거나 묻는다")
+    void sameNumberWithOtherContent() throws Exception {
+        String longer = journal(1, A[0], A[1], "3세트 65kg 8회");
+        for (String text : List.of(journal(1, A) + "\n" + longer, journal(1, A) + "\n" + journal(1, B),
+                timed(1, 40, A) + "\n" + timed(1, 45, A), journal(1, A) + "\n" + curls(1, 10))) {
+            readAnyway(text).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.message").value("%d월 %d일 1번째 일지가 두 번 있는데 내용이 달라요. 하나씩 따로 붙여넣어 주세요."
+                            .formatted(day.getMonthValue(), day.getDayOfMonth())));
+        }
+
+        save(journal(1, A)).andExpect(counts(0, 2, 0));
+        save(longer).andExpect(counts(0, 1, 2));
+        save(journal(1, B)).andExpect(status().isConflict());
+        assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "1:3:65x8");
+    }
+
+    @Test
+    @DisplayName("한 일지 안에서 되풀이한 세트·종목과, 번호가 다른 똑같은 일지는 그대로 둔다")
+    void realRepetitionIsKept() throws Exception {
+        String[] five = {"1세트 60kg 10회", "2세트 60kg 10회", "3세트 60kg 10회", "4세트 60kg 10회", "5세트 60kg 10회"};
+        String twice = journal(1, five) + "\n벤치 프레스: 바벨\n" + String.join("\n", five) + "\n";
+        String text = twice + "\n" + twice.replace("1번째", "2번째");
+        for (int i = 0; i < 2; i++) {
+            save(text + "\n" + text).andExpect(counts(0, i == 0 ? 10 : 0, i == 0 ? 0 : 10))
+                    .andExpect(counts(1, i == 0 ? 10 : 0, i == 0 ? 0 : 10));
+            assertThat(rows()).hasSize(20).filteredOn(row -> row.startsWith("1:")).hasSize(10);
+        }
+    }
+
+    @Test
+    @DisplayName("번호 없는 똑같은 일지가 또 있으면 묻는다 — 건너뛰면 하나, 추가하면 새 회차. 다시 넣어도 늘지 않는다")
+    void unnumberedRepeatIsAsked() throws Exception {
+        String a = unnumbered(timed(1, 40, A));
+        ObjectNode request = requestOf(preview(a + "\n" + a));
+        assertThat(asked(a + "\n" + a)).containsExactly("-", "번호 없는 똑같은 일지가 또 있어요");
+
+        // 고르지 않으면 넣지 않는다
+        send(request).andExpect(status().isBadRequest());
+        assertThat(rows()).isEmpty();
+
+        choose(request, 1, "SKIP");
+        send(request).andExpect(counts(0, 2, 0)).andExpect(jsonPath("$.days[1].skipped").value(2));
+        assertThat(rows()).isEqualTo(A_ROWS);
+
+        choose(request, 1, "ADD");
+        send(request).andExpect(counts(0, 0, 2)).andExpect(counts(1, 2, 0));
+        assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "2:1:60x10", "2:2:60x10");
+        assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:2400");
+        send(request).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+        choose(request, 1, "SKIP");
+        send(request).andExpect(counts(0, 0, 2));
+        save(a).andExpect(counts(0, 0, 2));
+        assertThat(rows()).hasSize(4);
+        assertThat(dayTime()).isEqualTo("-:4800");
+    }
+
+    @Test
+    @DisplayName("번호 없는 일지 셋도 고른 것만큼만 — 빈 날에 한 번에 추가해도, 가운데를 건너뛰어도, 여러 번 보내도")
+    void unnumberedThreeTimes() throws Exception {
+        String a = unnumbered(timed(1, 40, A));
+        ObjectNode request = requestOf(preview(a + a + a));
+        choose(request, 1, "SKIP");
+        choose(request, 2, "ADD");
+        for (int i = 0; i < 2; i++) {
+            send(request).andExpect(status().isCreated());
+            assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "2:1:60x10", "2:2:60x10");
+        }
+        choose(request, 1, "ADD");
+        for (int i = 0; i < 2; i++) {
+            send(request).andExpect(status().isCreated());
+            assertThat(rows()).hasSize(6);
+            assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:2400", "3:-:2400");
+        }
+    }
+
+    @Test
+    @DisplayName("번호 없는 다른 일지가 같은 날 또 있어도 합치지 않고 묻는다 — 순서를 바꿔 다시 넣어도 늘지 않는다")
+    void unnumberedOtherJournal() throws Exception {
+        String a = unnumbered(timed(1, 40, A));
+        String b = unnumbered(timed(2, 25, B));
+        assertThat(asked(a + b)).containsExactly("-", "번호 없는 일지가 같은 날 또 있어요");
+        for (String text : List.of(a + b, a + b, b + a)) {
+            ObjectNode request = requestOf(preview(text));
+            choose(request, 1, "ADD");
+            send(request).andExpect(status().isCreated());
+            assertThat(rows()).containsExactly("1:1:60x10", "1:2:60x10", "2:1:80x5", "2:2:80x5");
+            assertThat(roundTimes()).containsExactly("1:-:2400", "2:-:1500");
+        }
+    }
+
+    @Test
+    @DisplayName("전에 두 배로 들어간 기록은 지우지도 고치지도 않는다 — 다시 넣어도 더 늘지 않는다")
+    void doubledRecordsAreLeftAlone() throws Exception {
+        String a = journal(1, A);
+        ObjectNode doubled = requestOf(preview(a));
+        ArrayNode exercises = (ArrayNode) doubled.get("days").get(0).get("exercises");
+        exercises.add(exercises.get(0).deepCopy());
+        send(doubled).andExpect(counts(0, 4, 0));
+        List<Map<String, Object>> before = rawRows();
+        save(a + "\n" + a).andExpect(counts(0, 0, 2));
+        assertThat(rawRows()).isEqualTo(before);
+
+        // 번호를 모르던 때 두 배로 들어간 것은 어느 쪽인지 몰라 묻는다
+        jdbc.update("delete from workout_sessions where user_id = ?", userId);
+        ((ObjectNode) doubled.get("days").get(0)).remove("sourceWorkoutId");
+        send(doubled).andExpect(counts(0, 4, 0));
+        before = rawRows();
+        save(a + "\n" + a).andExpect(status().isConflict());
+        assertThat(rawRows()).isEqualTo(before);
+
+        // 번호 없는 글로 합쳐 넣었던 것은 같은 글을 다시 넣으면 알아본다
+        ObjectNode request = requestOf(preview(unnumbered(a) + "\n" + unnumbered(a)));
+        choose(request, 1, "ADD");
+        send(request).andExpect(counts(0, 0, 2)).andExpect(counts(1, 0, 2));
+        assertThat(rawRows()).isEqualTo(before);
+    }
+
     // ── 도우미
+
+    private static String unnumbered(String journal) {
+        return journal.replaceFirst(" \\d+번째", "");
+    }
+
+    /** 미리보기에서 일지마다 묻는 까닭. 없으면 - */
+    private List<String> asked(String text) throws Exception {
+        List<String> out = new ArrayList<>();
+        for (JsonNode each : om.readTree(preview(text)).get("days")) {
+            out.add(each.get("conflict").isNull() ? "-" : each.get("conflict").asString());
+        }
+        return out;
+    }
+
+    private ResultActions readAnyway(String text) throws Exception {
+        ObjectNode body = om.createObjectNode();
+        body.put("text", text);
+        return mvc.perform(post("/api/v1/imports/preview").header(HttpHeaders.AUTHORIZATION, me)
+                .contentType(MediaType.APPLICATION_JSON).content(om.writeValueAsString(body)));
+    }
 
     /** 벤치프레스가 아닌 한 세트짜리 일지 */
     private String curls(int number, int minutes) {

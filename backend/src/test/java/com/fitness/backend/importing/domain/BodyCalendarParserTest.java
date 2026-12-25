@@ -106,10 +106,10 @@ class BodyCalendarParserTest {
     }
 
     @Test
-    @DisplayName("모르는 줄은 건너뛰고 남긴다. 같은 날짜는 한 날로 합치고, 유산소만 있는 날은 빠진다")
-    void unknownLinesAndMerging() {
+    @DisplayName("모르는 줄은 건너뛰고 남긴다. 유산소만 있는 날은 빠진다")
+    void unknownLines() {
         String text = BodyCalendarSamples.one(D1, "벤치 프레스: 바벨", "1세트 40kg 10회", "2세트 90lb 10회")
-                + "\n" + BodyCalendarSamples.one(D1, "덤벨 컬", "1세트 10kg 12회")
+                + "\n덤벨 컬\n1세트 10kg 12회\n"
                 + "\n" + BodyCalendarSamples.one(D2, "런닝: 트레드밀", "1구간 9.0km/h 04:30 1");
         ParsedLog log = BodyCalendarParser.parse(text);
 
@@ -131,5 +131,75 @@ class BodyCalendarParserTest {
         assertThat(BodyCalendarParser.parse(text).days())
                 .extracting(ParsedDay::date, ParsedDay::sourceWorkoutId, ParsedDay::minutes)
                 .containsExactly(tuple(D1, "1472", 40), tuple(D1, "1471", 20), tuple(D1, null, 10));
+    }
+
+    @Test
+    @DisplayName("줄 끝에 붙은 날짜 줄에서 나눈다 — 세트가 무게·횟수든 시간이든, 번호가 있든 없든")
+    void gluedHeaders() {
+        String first = BodyCalendarSamples.second(D1).strip();
+        String text = first + D2 + " 바디캘린더 운동 일지\n\n플랭크: 기본\n1세트 02:00"
+                + D2 + " 바디캘린더 1,473번째 운동 일지\n\n덤벨 컬\n1세트 10kg 12회";
+        ParsedLog log = BodyCalendarParser.parse(text);
+
+        assertThat(log.unknownLines()).isEmpty();
+        assertThat(log.days()).extracting(ParsedDay::date, ParsedDay::sourceWorkoutId)
+                .containsExactly(tuple(D1, "472"), tuple(D2, null), tuple(D2, "1473"));
+        assertThat(log.days().get(0).exercises()).isEqualTo(BodyCalendarParser.parse(first).days().get(0).exercises());
+        assertThat(log.days().get(1).exercises().get(0).sets()).containsExactly(new ParsedSet(SetKind.SET, null, null, 120));
+    }
+
+    @Test
+    @DisplayName("날짜만 적힌 줄이나 줄 가운데의 '바디캘린더'에서는 나누지 않는다")
+    void datesInNotes() {
+        String text = BodyCalendarSamples.one(D1, "벤치 프레스: 바벨", "1세트 40kg 10회", "메모 " + D2 + " 다시",
+                D2.toString(), "메모 " + D2 + " 바디캘린더에서 봄", "2세트 40kg 10회");
+        assertThat(BodyCalendarParser.parse(text).days()).extracting(ParsedDay::date).containsExactly(D1);
+    }
+
+    @Test
+    @DisplayName("샘플을 통째로 되풀이해도 한 번 읽은 것과 같고, 뺀 수를 센다. 공백·줄바꿈 꼴이 달라도 같다")
+    void repeatedSamples() {
+        String once = BodyCalendarSamples.first(D1) + "\n" + BodyCalendarSamples.second(D2);
+        List<ParsedDay> expected = BodyCalendarParser.parse(once).days();
+        String odd = once.replace("\n", "\u2028").replace(" ", "\u202f ").replace("바디캘린더", "\u200b바디캘린더");
+
+        List<ParsedDay> days = BodyCalendarParser.parse(once.strip() + once + odd).days();
+        assertThat(days).extracting(ParsedDay::exercises)
+                .containsExactly(expected.get(0).exercises(), expected.get(1).exercises());
+        assertThat(days).extracting(ParsedDay::minutes).containsExactly(110, 3);
+        assertThat(days).extracting(ParsedDay::dropped).containsExactly(2, 2);
+        assertThat(expected).extracting(ParsedDay::dropped).containsExactly(0, 0);
+    }
+
+    @Test
+    @DisplayName("번호가 같은데 세트 하나·세트 번호·N분·유산소라도 다르면 알린다. 근력 세트가 없는 되풀이(잘린 글)는 없는 것과 같다")
+    void sameNumberOtherContent() {
+        String once = BodyCalendarSamples.second(D2);
+        for (String other : List.of(once.replace("2세트 40kg 10회", "2세트 40kg 9회"), once.replace("5세트 40kg 10회\n", ""),
+                once.replace("5세트 40kg", "6세트 40kg"), once.replace("3분", "4분"), once.replace("9.0km/h", "8.0km/h"))) {
+            assertThat(other).isNotEqualTo(once);
+            assertThatThrownBy(() -> BodyCalendarParser.parse(once + other))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR))
+                    .hasMessageContaining("11월 18일 472번째 일지가 두 번 있는데 내용이 달라요");
+        }
+
+        String cut = once.substring(0, once.indexOf("플랭크"));
+        for (String text : List.of(cut + once, once + cut, cut.lines().findFirst().orElseThrow() + "\n" + once)) {
+            assertThat(BodyCalendarParser.parse(text).days()).singleElement()
+                    .satisfies(day -> assertThat(day.exercises()).hasSize(3))
+                    .satisfies(day -> assertThat(day.minutes()).isEqualTo(3));
+        }
+    }
+
+    @Test
+    @DisplayName("번호가 없으면 똑같아도 빼지 않고 표시한다")
+    void unnumberedRepeats() {
+        String a = BodyCalendarSamples.one(D1, "덤벨 컬", "1세트 10kg 12회").replace(" 1번째", "");
+        String b = BodyCalendarSamples.one(D1, "덤벨 컬", "1세트 12kg 8회").replace(" 1번째", "");
+        assertThat(BodyCalendarParser.parse(a + a + b + a.replace(D1.toString(), D2.toString())).days())
+                .extracting(ParsedDay::date, ParsedDay::repeat, ParsedDay::dropped)
+                .containsExactly(tuple(D1, null, 0), tuple(D1, ParsedLog.Repeat.SAME, 0),
+                        tuple(D1, ParsedLog.Repeat.OTHER, 0), tuple(D2, null, 0));
     }
 }

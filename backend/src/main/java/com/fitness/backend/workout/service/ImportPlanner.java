@@ -83,6 +83,8 @@ final class ImportPlanner {
         Set<Integer> partial = releasePartial(matches, open);
         Set<Integer> whole = wholeRounds(existing, matches, journals);
 
+        // 번호 없는 일지끼리는 고정 번호가 겹친다 — 앞 일지가 쓸 번호도 이미 쓰는 것으로 본다
+        Set<UUID> used = new HashSet<>(all);
         List<Placement> result = new ArrayList<>();
         for (int j = 0; j < matches.length; j++) {
             ImportedJournal journal = journals.get(j);
@@ -91,7 +93,10 @@ final class ImportPlanner {
                 result.add(new Placement(round, matches[j].present(), false, null, whole.contains(round)));
                 continue;
             }
-            boolean ownTaken = journal.sets().stream().anyMatch(set -> all.contains(set.clientSetId()));
+            boolean ownTaken = journal.sets().stream().anyMatch(set -> used.contains(set.clientSetId()));
+            if (!ownTaken && !journal.skipped()) {
+                journal.sets().forEach(set -> used.add(set.clientSetId()));
+            }
             result.add(new Placement(null, Set.of(), ownTaken,
                     partial.contains(j) ? ImportConflict.PARTIAL : conflictOf(journal, open, exercises), false));
         }

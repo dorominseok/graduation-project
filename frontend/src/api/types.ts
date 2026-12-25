@@ -847,10 +847,14 @@ export interface ImportPreviewDay {
   /** 요약 줄의 "N분". 없으면 null */
   minutes: number | null
   exercises: ImportPreviewExercise[]
+  /** 번호 없는 일지가 같은 날 앞에 또 있어 물어야 하면 그 까닭. 저장할 때 onConflict를 꼭 보낸다. 아니면 null */
+  conflict: string | null
 }
 
 export interface ImportPreview {
   days: ImportPreviewDay[]
+  /** 날짜·번호·내용이 모두 같은 일지가 또 있어 뺀 수 */
+  repeated: number
 }
 
 /** 전에 가져온 기록과 겹치는 일지(409 IMPORT_CONFLICT)를 어떻게 할지 — 새 회차로 추가, 건너뛰기 */
@@ -862,7 +866,7 @@ export interface ImportRequest {
     sourceWorkoutId: string | null
     minutes: number | null
     exercises: { source: string; exerciseId: number; remember: boolean; sets: ImportSet[] }[]
-    /** 409를 받은 일지만 보낸다 */
+    /** 409를 받았거나 미리보기에 conflict가 있던 일지만 보낸다 */
     onConflict?: ImportChoice
   }[]
 }
