@@ -20,12 +20,25 @@ function sidesOf(pair: Pair) {
   return { bigger, smaller: bigger === pair.left ? pair.right : pair.left }
 }
 
+/**
+ * 기준을 넘었는데 비율은 기준과 같은 숫자로 보이는가. 서버는 반올림하기 전 값으로 판정하고 비율만 소수 2자리로 반올림해
+ * 주므로, 2.00495배는 "2배"이면서 불균형이다(결정 기록 D-37). 판정은 서버 것을 그대로 쓰고 여기서 다시 하지 않는다.
+ */
+function barelyOver(pair: Pair, threshold: number): boolean {
+  return pair.verdict === 'IMBALANCED' && pair.ratio !== null && pair.ratio <= threshold
+}
+
+/** 비율 — "2.01배". 숫자만으로는 넘은 줄 모를 때만 "2배 초과" */
+function timesText(pair: Pair, threshold: number): string {
+  return barelyOver(pair, threshold) ? `${threshold}배 초과` : `${pair.ratio}배`
+}
+
 /** 홈 균형 카드의 배지 옆 한 줄. 처방("당기기를 늘리세요")은 하지 않고 비율만 적는다 */
-export function pairLine(pair: Pair): string {
+export function pairLine(pair: Pair, threshold: number): string {
   if (pair.verdict === 'INSUFFICIENT_DATA') return '분석할 세트가 없어요'
   const { bigger, smaller } = sidesOf(pair)
   if (pair.smallerSideZero) return `분석할 ${smaller.label} 세트가 없어요`
-  return `${bigger.label}가 ${pair.ratio}배`
+  return `${bigger.label}가 ${timesText(pair, threshold)}`
 }
 
 /**
@@ -38,5 +51,7 @@ export function balanceSentence(pair: Pair, threshold: number): string {
   if (pair.verdict === 'INSUFFICIENT_DATA') return '두 쪽 모두 분석할 세트가 없어요'
   const { bigger, smaller } = sidesOf(pair)
   if (pair.smallerSideZero) return `분석할 ${smaller.label} 세트가 없어 비율을 낼 수 없어요`
-  return `${bigger.label}가 ${pair.ratio}배 · 기준 ${threshold}배${pair.verdict === 'IMBALANCED' ? ' 초과' : ' 이하'}`
+  // "2배 초과 · 기준 2배 초과"가 되지 않게, 앞에서 넘었다고 적었으면 기준만 적는다
+  const against = barelyOver(pair, threshold) ? '' : pair.verdict === 'IMBALANCED' ? ' 초과' : ' 이하'
+  return `${bigger.label}가 ${timesText(pair, threshold)} · 기준 ${threshold}배${against}`
 }

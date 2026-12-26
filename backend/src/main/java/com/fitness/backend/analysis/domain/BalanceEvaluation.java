@@ -7,7 +7,9 @@ import java.math.RoundingMode;
  * 밀기/당기기·상하체 균형 판정 결과.
  *
  * @param verdict          판정
- * @param ratio            큰 쪽 ÷ 작은 쪽, 소수 2자리. 작은 쪽이 0이면 {@code null}
+ * @param ratio            큰 쪽 ÷ 작은 쪽을 소수 2자리로 반올림한 <b>표시용</b> 값. 작은 쪽이 0이면 {@code null}.
+ *                         판정은 반올림하기 전 값으로 하므로 이 값으로 {@code verdict}를 다시 계산하면 안 된다 —
+ *                         기준을 아주 조금 넘으면 {@code 2.00}이면서 불균형이다
  * @param smallerSideZero  작은 쪽이 0이면 {@code true} — 화면은 "비율 계산 불가"로 표기한다
  */
 public record BalanceEvaluation(BalanceVerdict verdict, BigDecimal ratio, boolean smallerSideZero) {
@@ -16,7 +18,8 @@ public record BalanceEvaluation(BalanceVerdict verdict, BigDecimal ratio, boolea
     public static final BigDecimal DEFAULT_RATIO_THRESHOLD = BigDecimal.valueOf(2.0);
 
     /**
-     * 두 쪽의 주당 평균 세트로 균형을 판정한다.
+     * 부위 수를 맞춘 두 쪽의 세트로 균형을 판정한다. 비율만 보므로 단위는 상관없지만, <b>반올림하지 않은 값</b>을
+     * 넘겨야 한다(결정 기록 D-37).
      *
      * <pre>
      *   양쪽 다 0        → INSUFFICIENT_DATA (ratio null)
@@ -49,7 +52,8 @@ public record BalanceEvaluation(BalanceVerdict verdict, BigDecimal ratio, boolea
         }
 
         BigDecimal ratio = bigger.divide(smaller, 2, RoundingMode.HALF_UP);
-        BalanceVerdict verdict = ratio.compareTo(ratioThreshold) > 0
+        // 나누지 않고 곱해서 견준다. 반올림한 비율로 견주면 2.00495배가 2.00배로 읽혀 정상이 된다
+        BalanceVerdict verdict = bigger.compareTo(smaller.multiply(ratioThreshold)) > 0
                 ? BalanceVerdict.IMBALANCED
                 : BalanceVerdict.BALANCED;
         return new BalanceEvaluation(verdict, ratio, false);

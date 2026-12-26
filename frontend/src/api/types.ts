@@ -520,7 +520,7 @@ export interface Balance {
     right: BalanceSide
     /** 양쪽 다 0이면 null */
     biggerSide: BalanceSideKey | null
-    /** 작은 쪽이 0이면 null */
+    /** 소수 2자리로 반올림한 표시용 값. 판정은 verdict로만 본다(결정 기록 D-37). 작은 쪽이 0이면 null */
     ratio: number | null
     smallerSideZero: boolean
     verdict: BalanceVerdict

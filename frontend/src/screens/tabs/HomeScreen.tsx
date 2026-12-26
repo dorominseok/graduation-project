@@ -555,7 +555,7 @@ function BalanceCard({ volume, balance }: { volume: MuscleVolume; balance: Balan
           <div key={pair.key} className={styles.pair}>
             <div className={styles.pairHead}>
               <span className={styles.pairTitle}>{pair.label}</span>
-              <span className={styles.pairLine}>{pairLine(pair)}</span>
+              <span className={styles.pairLine}>{pairLine(pair, balance.ratioThreshold)}</span>
               <span className={`${styles.pill} ${PAIR_VERDICT_CLASS[pair.verdict]}`}>{pair.verdictLabel}</span>
             </div>
             {/* 가운데 축에서 양쪽으로 자란다. 축 쪽은 각지고 바깥 끝만 둥글다 */}
