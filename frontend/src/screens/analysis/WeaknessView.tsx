@@ -300,6 +300,10 @@ export function WeaknessView({ volume, balance }: WeaknessViewProps) {
             </div>
           )
         })}
+        {/* 위의 두 평균은 소수 1자리라 직접 나누면 비율과 다를 수 있다(결정 기록 D-37). 비율이 없으면 할 말이 아니다 */}
+        {balance.pairs.some((pair) => pair.ratio !== null) && (
+          <div className={styles.components}>균형 비율은 반올림 전 세트 수를 기준으로 계산해요</div>
+        )}
       </section>
     </>
   )
