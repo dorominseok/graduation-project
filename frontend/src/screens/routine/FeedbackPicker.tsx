@@ -8,6 +8,8 @@ const REASONS: FeedbackReason[] = ['EXERCISE', 'TOO_MUCH', 'TOO_LITTLE', 'OTHER'
 
 interface FeedbackPickerProps {
   disabled?: boolean
+  /** 보통·별로를 골라 이유를 고르기 시작했다 */
+  onStart?: () => void
   onSubmit: (rating: FeedbackRating, reason?: FeedbackReason) => void
 }
 
@@ -17,8 +19,13 @@ interface FeedbackPickerProps {
  *
  * <p>홈 카드 아래와 다음 방문 시트가 같은 것을 쓴다.
  */
-export function FeedbackPicker({ disabled = false, onSubmit }: FeedbackPickerProps) {
+export function FeedbackPicker({ disabled = false, onStart, onSubmit }: FeedbackPickerProps) {
   const [pending, setPending] = useState<FeedbackRating | null>(null)
+  const choose = (rating: FeedbackRating) => {
+    if (rating === 'GOOD') return onSubmit(rating)
+    setPending(rating)
+    onStart?.()
+  }
 
   if (pending) {
     return (
@@ -57,7 +64,7 @@ export function FeedbackPicker({ disabled = false, onSubmit }: FeedbackPickerPro
           type="button"
           className={styles.ratingButton}
           disabled={disabled}
-          onClick={() => (rating === 'GOOD' ? onSubmit(rating) : setPending(rating))}
+          onClick={() => choose(rating)}
         >
           {RATING_LABEL[rating]}
         </button>
