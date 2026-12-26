@@ -44,7 +44,7 @@ export function watchDay(win: Win, onDay: (day: string) => void): () => void {
 const MAX_LAG_MS = 5 * 60_000
 
 /** 서버의 오늘은 한국 날짜다. 기기가 어느 시간대에 있든 그때의 한국 날짜를 낸다 */
-function koreaDay(ms: number): string {
+export function koreaDay(ms: number): string {
   return new Date(ms).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })
 }
 
