@@ -268,7 +268,7 @@ function RoutineDetail({ routineId }: { routineId: number }) {
             <button
               type="button"
               className={styles.primary}
-              onClick={() => ifToday(() => navigate(paths.session, { state: { fromRoutine: true } }))}
+              onClick={() => ifToday(() => navigate(paths.sessionOfRoutine(routine.routineDate), { state: { fromRoutine: true } }))}
             >
               이 루틴으로 기록
             </button>

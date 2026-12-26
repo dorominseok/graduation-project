@@ -19,6 +19,8 @@ export const paths = {
 
   // 탭 밖 — 하단바를 보일지는 router.tsx가 정한다
   session: '/session',
+  /** 고른 루틴의 날 기록. 날짜를 주지 않으면 서버가 이어서 하는 어제 운동을 열 수 있다(결정 기록 D-40) */
+  sessionOfRoutine: (routineDate: string) => `/session?routineDay=${routineDate}`,
   sessionDetail: (sessionId: number | string = ':sessionId') => `/session/${sessionId}`,
   /** 그날 운동 일지 보기 — 그룹 멤버의 하루 기록과 같은 모양으로 내 기록을 본다. 기록 화면 ⋮에서 */
   sessionOverview: (sessionId: number | string = ':sessionId') => `/session/${sessionId}/overview`,

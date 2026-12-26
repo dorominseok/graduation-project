@@ -217,6 +217,9 @@ export function SessionScreen() {
   const openedRound = roundParam === null ? 1 : Number(roundParam)
   // 날짜를 들고 들어온 경우(달력, 날짜 이동). 없으면 오늘이다 — 자정을 넘긴 운동이면 서버가 어제로 잇는다
   const dateParam = params.get('date')
+  // "이 루틴으로 기록"으로 왔으면 그 루틴의 날. 그날인 동안만 쓴다 — 어제 운동이 이어지는 중이어도 고른 루틴의 기록을 연다(D-40).
+  // 주소에 두어 종목을 열거나 휴식 띠로 돌아와도 같은 기록이다. 날이 지난 주소로 다시 들어오면 없는 것과 같다
+  const routineDay = params.get('routineDay')
 
   const [session, setSession] = useState<WorkoutSession | null>(null)
   const [cards, setCards] = useState<ExerciseCard[]>([])
@@ -300,6 +303,12 @@ export function SessionScreen() {
     setParams(next, { replace: true })
   }, [pickParam, params, setParams])
 
+  // "이 루틴으로 기록"으로 들어온 표시는 한 번만 쓴다. 브라우저가 방문 기록에 들고 있어서, 두면 새로고침할 때마다 뺀 종목이 돌아온다
+  const { search, state: entryState } = location
+  useEffect(() => {
+    if (entryState?.fromRoutine) navigate({ search }, { replace: true, state: null })
+  }, [entryState, search, navigate])
+
   /**
    * 그날 기록을 읽어 카드를 만든다. id로 들어왔으면 그 기록, 아니면 날짜(없으면 서버가 고른 오늘)의 기록이다. 계획은 지금 하는
    * 운동에만 펼치고, 지난 날은 한 것만 보인다({@link planSourceOf})
@@ -307,9 +316,11 @@ export function SessionScreen() {
   const openRecord = useCallback(async (): Promise<OpenedRecord> => {
     // 서버가 고르기 전의 시각으로 본다. 답을 기다리는 사이 30분이 지나 서버와 갈리지 않게
     const now = new Date()
+    const today = serverToday()
+    const day = dateParam ?? (routineDay === today ? today : null)
     const opened = sessionIdParam
       ? await workoutApi.getSession(Number(sessionIdParam))
-      : await workoutApi.openDay(dateParam ? { performedOn: dateParam } : {})
+      : await workoutApi.openDay(day ? { performedOn: day } : {})
     const { performedOn, routineId } = opened
     if (userId === null) return { session: opened, cards: savedCards(opened), slot: null, complete: false, routineError: null }
 
@@ -328,7 +339,7 @@ export function SessionScreen() {
     const leftKey = left.draft?.routineKey?.startsWith(`${routineId}/`) ? left.draft.routineKey : null
     const planKey = routine ? routineKeyOf(routine) : leftKey
     const cards = await buildCards(opened, routine, left.draft, lastPerformanceOf, {
-      restoreRoutine: restoreRoutine.current && performedOn === serverToday(),
+      restoreRoutine: restoreRoutine.current && performedOn === routineDay,
       planKey,
     }).catch((err: unknown) => {
       console.error('카드 만들기 실패', err)
@@ -342,7 +353,7 @@ export function SessionScreen() {
         cards !== null && source !== null && !left.damaged && (routineId === null || routine !== null || leftKey !== null),
       routineError: leftKey === null ? routineError : null,
     }
-  }, [sessionIdParam, dateParam, userId])
+  }, [sessionIdParam, dateParam, routineDay, userId])
 
   // 지금 보려는 기록. 다른 날로 옮기거나 화면을 떠나면 바뀐다 — 그 뒤에 온 답은 화면에 쓰지 않는다
   const place = useRef<object | null>(null)
@@ -1064,7 +1075,7 @@ export function SessionScreen() {
    * 돌아오게. 화면의 ←는 그 기록을 되돌리고, 종목 사이를 ‹ ›로 넘길 때는 바꿔 끼운다.
    * ←가 목록을 새로 쌓으면 목록의 ←(한 칸 뒤로)가 다시 종목으로 가서, 둘이 끝없이 돈다.
    */
-  const listParams: Record<string, string> = dateParam ? { date: dateParam } : {}
+  const listParams: Record<string, string> = dateParam ? { date: dateParam } : routineDay ? { routineDay } : {}
   const cardParams = (card: { exerciseId: number; round: number }): Record<string, string> => ({
     ...listParams,
     exercise: String(card.exerciseId),
