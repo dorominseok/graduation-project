@@ -447,7 +447,8 @@ export function SessionScreen() {
     workoutApi
       .getSession(sessionId)
       .then((fresh) => {
-        if (alive) setSession(fresh)
+        // 날짜를 막 옮긴 참이면 alive가 아직 참일 수 있다. 앞 날의 기록이 새 날의 카드 위에 얹히지 않게 같은 기록일 때만 바꾼다
+        if (alive) setSession((now) => (now?.id === fresh.id ? fresh : now))
       })
       .catch(() => {
         // 시간은 보조 정보다. 못 읽어도 기록은 계속할 수 있다
