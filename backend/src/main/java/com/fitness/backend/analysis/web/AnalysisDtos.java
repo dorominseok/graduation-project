@@ -31,7 +31,7 @@ public final class AnalysisDtos {
             @Schema(description = "집계 구간 시작일. 양끝 포함이라 periodTo - periodFrom + 1 = weeks × 7")
             LocalDate periodFrom,
             LocalDate periodTo,
-            @Schema(description = "주당 평균을 낼 때 나눈 일수. 기록이 4주 미만이면 첫 기록일부터 센 일수(최소 7), 아니면 28")
+            @Schema(description = "주당 평균을 낼 때 나눈 일수. 본세트를 시작한 지 4주가 안 됐으면 처음 한 날부터 센 일수(최소 7), 아니면 28")
             int basisDays,
             @Schema(description = "basisDays의 시작일. periodTo - basisDays + 1")
             LocalDate basisFrom,
@@ -50,7 +50,7 @@ public final class AnalysisDtos {
      * 부위당 주 평균 6세트가 최대라 주 목표(10)에 못 닿고 판정이 "권장 이하"에 머문다 — 화면이 그 이유를 적는다.
      */
     public record FrequencyResponse(
-            @Schema(description = "일반 운동을 기록한 날이 적어 주당 일수를 모르면 false. 그때 daysPerWeek는 기본값(5)이다") boolean known,
+            @Schema(description = "본세트를 한 날이 적어 주당 일수를 모르면 false. 그때 daysPerWeek는 기본값(5)이다") boolean known,
             int daysPerWeek,
             @Schema(description = "루틴의 하루 상한") int dailyMaxSets,
             @Schema(description = "주당 일수 × 하루 상한 ÷ 판정 부위 9개. 소수 1자리") BigDecimal maxWeeklySetsPerMuscle,
@@ -60,6 +60,7 @@ public final class AnalysisDtos {
 
     public record ConfidenceResponse(
             ConfidenceLevel level,
+            @Schema(description = "집계 기간에 본세트를 한 날 수. 워밍업만·GTG만 한 날은 빠져 기록 목록의 날 수와 다를 수 있다")
             int workoutDayCount,
             int threshold,
             @Schema(description = "LOW일 때만 채운다. 충분하면 화면에 띄울 말이 없다")

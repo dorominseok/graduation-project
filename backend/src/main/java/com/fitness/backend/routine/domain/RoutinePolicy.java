@@ -13,7 +13,7 @@ import java.math.BigDecimal;
  * @param recoveryHours      마지막으로 운동한 시각부터 피로가 100% → 0%로 주는 시간(결정 기록 D-27)
  * @param recoveryThresholdPct 피로가 이만큼(%) 남은 부위와 그 묶음은 뺀다. 회복 지도와 같은 기준이다
  * @param defaultDaysPerWeek 주당 운동 일수를 모를 때. 막 시작한 사람은 의욕이 커서 넉넉히 잡는다
- * @param minKnownDays       운동한 날이 이보다 적으면 주당 일수를 모른다고 본다
+ * @param minKnownDays       본세트를 한 날이 이보다 적으면 주당 일수를 모른다고 본다
  * @param optimalThrough     과다 경계. 루틴을 해도 이 값을 넘지 않아야 한다(R2)
  */
 public record RoutinePolicy(int targetWeeklySets,

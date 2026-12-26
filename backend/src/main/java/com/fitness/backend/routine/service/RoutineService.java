@@ -562,10 +562,10 @@ public class RoutineService {
                 .toList());
     }
 
-    /** 만든 날 기준 최근 4주 운동한 날이 신뢰도 임계에 못 미친다(분석 5.5와 같은 기준) */
+    /** 만든 날 기준 최근 4주에 본세트를 한 날이 신뢰도 임계에 못 미친다(분석 5.5와 같은 기준) */
     private boolean lowConfidence(Routine routine) {
         LocalDate to = routine.getReferenceDate();
-        int days = sessionRepository.countRecordedDays(
+        int days = sessionRepository.countWorkingSetDays(
                 routine.getUserId(), to.minusDays(analysisProperties.periodDaysBack()), to);
         return days < analysisProperties.confidenceSessionThreshold();
     }

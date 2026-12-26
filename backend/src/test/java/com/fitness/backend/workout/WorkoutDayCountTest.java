@@ -44,9 +44,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 기능마다 며칠 운동했다고 세는지(결정 기록 D-23·D-35). 같은 일주일을 넣어도 숫자가 다른 것이 맞다 — 기록을 보여 주는
- * 목록·달력·그룹은 GTG와 워밍업만 한 날도 세고, 판정하는 분석·루틴·리마인더는 GTG만 한 날을 뺀다. 한쪽에 맞춰 "고치면"
- * 이 테스트가 깨진다.
+ * 기능마다 며칠 운동했다고 세는지(결정 기록 D-23·D-35·D-36). 같은 일주일을 넣어도 숫자가 다른 것이 맞다 — 기록을 보여
+ * 주는 목록·달력·그룹은 GTG와 워밍업만 한 날도 세고, 리마인더는 GTG만 한 날만 빼고, 분석·루틴은 본세트를 한 날만 센다.
+ * 한쪽에 맞춰 "고치면" 이 테스트가 깨진다. 분석의 날 수와 평균 기간은 {@code WorkingSetDaysTest}가 더 자세히 본다.
  *
  * <p>시계는 2026-11-22(일) 밤 9시로 고정한다. 알림은 보내는 대신 모은다. 시계가 달라 스프링 컨텍스트를 따로 띄우므로 DB 연결은
  * 조금만 잡는다 — 컨텍스트마다 기본 10개씩 잡고 끝까지 들고 있어, CI의 PostgreSQL 한도(100개)에 가까워진다.
@@ -94,15 +94,14 @@ class WorkoutDayCountTest {
 
     @BeforeEach
     void setUp() {
-        me = auth.signUp("d" + UUID.randomUUID().toString().substring(0, 8) + "@example.com", "hunter2hunter2", "민석")
-                .user().getId();
+        me = signUp();
         bench = builtinId("바벨 벤치프레스");
         squat = builtinId("바벨 스쿼트");
         pullUp = builtinId("풀업");
     }
 
     @Test
-    @DisplayName("일반·GTG·두 회차·워밍업이 섞인 일주일 — 목록·달력·그룹 6일, 분석 4일, 본세트가 있는 날 3일")
+    @DisplayName("일반·GTG·두 회차·워밍업이 섞인 일주일 — 목록·달력·그룹 6일, 본세트를 한 날만 세는 분석은 3일")
     void sameWeekCountsDifferentlyOnPurpose() {
         mixedWeek();
 
@@ -111,16 +110,16 @@ class WorkoutDayCountTest {
         assertThat(groupWeekDays()).as("그룹의 이번 주").isEqualTo(6);
 
         MuscleVolumeResponse volume = analysis.muscleVolume(me, null, SUNDAY);
-        assertThat(volume.confidence().workoutDayCount()).as("GTG만 한 화·일은 빼고 워밍업만 한 토는 센다").isEqualTo(4);
+        assertThat(volume.confidence().workoutDayCount()).as("GTG만 한 화·일과 워밍업만 한 토를 뺀다").isEqualTo(3);
         assertThat(volume.confidence().level()).isEqualTo(ConfidenceLevel.LOW);
         assertThat(volume.confidence().message())
-                .isEqualTo("최근 4주 동안 일반 운동을 기록한 날이 4일뿐이라 판정이 정확하지 않을 수 있어요.");
-        assertThat(volume.frequency().daysPerWeek()).isEqualTo(4);
+                .isEqualTo("최근 4주 동안 본세트를 한 날이 3일뿐이라 판정이 정확하지 않을 수 있어요.");
+        assertThat(volume.frequency().daysPerWeek()).isEqualTo(3);
         assertThat(volume.basisDays()).isEqualTo(7);
         assertThat(totalSets(volume)).as("워밍업·GTG를 뺀 세트 — 월 3, 수 3, 금 3+3").isEqualTo(12);
-        assertThat(workingSetDays()).isEqualTo(3);
+        assertThat(workingSetDays()).as("DB에서 센 본세트를 한 날").isEqualTo(3);
 
-        assertThat(routines.createToday(me).routine().lowConfidence()).as("루틴도 4일로 본다").isTrue();
+        assertThat(routines.createToday(me).routine().lowConfidence()).as("루틴도 3일로 본다").isTrue();
     }
 
     @Test
@@ -157,36 +156,72 @@ class WorkoutDayCountTest {
     }
 
     @Test
-    @DisplayName("워밍업만 사흘 — 분석의 날 수에는 들어가고 세트·회복에는 없다. 문구도 그 날 수를 그대로 말한다")
+    @DisplayName("워밍업만 엿새 — 기록은 6일이고 분석할 것은 없다. 신뢰도 기준(6일)을 넘지 않고, 루틴도 참고용이라고 알린다")
     void warmupOnlyDays() {
-        for (int day = 0; day < 3; day++) {
-            sets(MONDAY.plusDays(day * 2L), bench, 1, true, 2);
+        for (int day = 0; day < 6; day++) {
+            sets(MONDAY.plusDays(day), bench, 1, true, 2);
         }
 
-        assertThat(historyDays()).isEqualTo(3);
+        assertThat(historyDays()).isEqualTo(6);
+        assertThat(groupWeekDays()).isEqualTo(6);
         MuscleVolumeResponse volume = analysis.muscleVolume(me, null, SUNDAY);
-        assertThat(volume.confidence().workoutDayCount()).isEqualTo(3);
-        assertThat(volume.confidence().message()).contains("일반 운동을 기록한 날이 3일뿐이라");
+        assertThat(volume.confidence().workoutDayCount()).isZero();
+        assertThat(volume.confidence().level()).isEqualTo(ConfidenceLevel.LOW);
+        assertThat(volume.frequency().known()).as("주 6일 하는 사람으로 보지 않는다").isFalse();
         assertThat(totalSets(volume)).isZero();
         assertNothingToRecover();
         RoutineResponse routine = routines.createToday(me).routine();
         assertThat(routine.reason()).startsWith("아직 분석할 기록이 없어서 큰 근육부터 시작해요.");
+        assertThat(routine.lowConfidence()).isTrue();
     }
 
     @Test
-    @DisplayName("신뢰도 기준 6일 — 두 회차인 날은 하루, GTG만 한 날은 더해도 5일 그대로, 일반 운동이 하루 더 있으면 넘는다")
+    @DisplayName("월~금 본세트에 토요일 워밍업만 4주 — 주 6일이 아니라 5일이고, 루틴의 부위·세트가 토요일을 쉰 사람과 같다")
+    void saturdayWarmupsDoNotThinOutTheRoutine() {
+        weekdaysForFourWeeks();
+        MuscleVolumeResponse rested = analysis.muscleVolume(me, null, SUNDAY);
+        List<String> restedRoutine = slots(routines.createToday(me).routine());
+
+        me = signUp();
+        weekdaysForFourWeeks();
+        for (int week = 0; week < 4; week++) {
+            sets(MONDAY.minusWeeks(week).plusDays(5), bench, 1, true, 2);
+        }
+
+        MuscleVolumeResponse warmedUp = analysis.muscleVolume(me, null, SUNDAY);
+        assertThat(warmedUp.frequency().daysPerWeek()).isEqualTo(5);
+        assertThat(warmedUp).isEqualTo(rested);
+        assertThat(slots(routines.createToday(me).routine())).isEqualTo(restedRoutine);
+        assertThat(historyDays()).as("기록은 토요일까지 6일").isEqualTo(6);
+    }
+
+    @Test
+    @DisplayName("리마인더의 기본 요일은 그대로다 — 토요일마다 워밍업만 하면 토요일이 들어가고, 일요일마다 GTG만 하면 빠진다")
+    void suggestedDaysStillCountWarmupOnlyDays() {
+        for (int week = 0; week < 2; week++) {
+            sets(MONDAY.minusWeeks(week).plusDays(1), bench, 1, false, 1);
+            sets(MONDAY.minusWeeks(week).plusDays(5), bench, 1, true, 1);
+            sets(SUNDAY.minusWeeks(week), pullUp, GTG, false, 1);
+        }
+
+        assertThat(settings.get(me).reminder().days()).containsExactly(DayOfWeek.TUESDAY, DayOfWeek.SATURDAY);
+    }
+
+    @Test
+    @DisplayName("신뢰도 기준 6일 — 두 회차인 날은 하루, GTG만·워밍업만 한 날은 더해도 5일 그대로, 본세트가 하루 더 있으면 넘는다")
     void confidenceThreshold() {
         for (int day = 0; day < 5; day++) {
             sets(MONDAY.plusDays(day), bench, 1, false, 1);
         }
         sets(MONDAY, squat, 2, false, 1);
         sets(MONDAY.plusDays(5), pullUp, GTG, false, 3);
+        sets(SUNDAY, squat, 1, true, 2);
 
         MuscleVolumeResponse below = analysis.muscleVolume(me, null, SUNDAY);
         assertThat(below.confidence().workoutDayCount()).isEqualTo(5);
         assertThat(below.confidence().threshold()).isEqualTo(6);
         assertThat(below.confidence().level()).isEqualTo(ConfidenceLevel.LOW);
-        assertThat(below.confidence().message()).contains("일반 운동을 기록한 날이 5일뿐이라");
+        assertThat(below.confidence().message()).contains("본세트를 한 날이 5일뿐이라");
 
         sets(SUNDAY, bench, 1, false, 1);
 
@@ -197,6 +232,24 @@ class WorkoutDayCountTest {
     }
 
     // ── 도우미
+
+    private Long signUp() {
+        return auth.signUp("d" + UUID.randomUUID().toString().substring(0, 8) + "@example.com", "hunter2hunter2", "민석")
+                .user().getId();
+    }
+
+    /** 월~금마다 벤치·스쿼트를 번갈아 4주 */
+    private void weekdaysForFourWeeks() {
+        for (int week = 0; week < 4; week++) {
+            for (int day = 0; day < 5; day++) {
+                sets(MONDAY.minusWeeks(week).plusDays(day), day % 2 == 0 ? bench : squat, 1, false, 3);
+            }
+        }
+    }
+
+    private static List<String> slots(RoutineResponse routine) {
+        return routine.items().stream().map(item -> item.muscleLabel() + " " + item.plannedSets()).toList();
+    }
 
     /** 월 1회차 · 화 GTG · 수 1회차와 GTG · 목 세트 없이 열기만 · 금 1·2회차 · 토 워밍업만 · 일 GTG */
     private void mixedWeek() {

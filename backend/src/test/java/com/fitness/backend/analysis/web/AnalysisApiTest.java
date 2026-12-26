@@ -64,7 +64,7 @@ class AnalysisApiTest {
     // ── 부위별 볼륨
 
     @Test
-    @DisplayName("운동한 날이 적으면 주당 일수를 모른다 — 루틴과 같은 기본값 5일, 부위당 최대 10세트")
+    @DisplayName("본세트를 한 날이 적으면 주당 일수를 모른다 — 루틴과 같은 기본값 5일, 부위당 최대 10세트")
     void frequencyUnknownWithFewDays() throws Exception {
         LocalDate ref = LocalDate.now().minusDays(1);
         doneSession(ref, benchPress, 3);
@@ -228,7 +228,7 @@ class AnalysisApiTest {
                 .andExpect(jsonPath("$.confidence.workoutDayCount").value(1))
                 .andExpect(jsonPath("$.confidence.threshold").value(6))
                 .andExpect(jsonPath("$.confidence.message")
-                        .value("최근 1주 동안 일반 운동을 기록한 날이 1일뿐이라 판정이 정확하지 않을 수 있어요."))
+                        .value("최근 1주 동안 본세트를 한 날이 1일뿐이라 판정이 정확하지 않을 수 있어요."))
                 // 신뢰도가 낮아도 판정 자체는 숨기지 않는다
                 .andExpect(jsonPath("$.tiers[0].verdict").value("OPTIMAL"));
     }

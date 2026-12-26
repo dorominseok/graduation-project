@@ -99,12 +99,12 @@ public class AnalysisService {
      * 주당 운동 일수({@link TrainingFrequency} — 기준일까지 꽉 찬 주 단위로 세고 반올림). 오늘의 루틴이 이 값을
      * 그대로 받아 부위당 세트를 정하므로, 화면에 적는 일수와 루틴이 쓰는 일수가 같다.
      *
-     * @param knownDays 집계 구간에서 운동한 날. 너무 적으면 모른다고 보고 기본값을 쓴다
+     * @param knownDays 집계 구간에서 본세트를 한 날. 너무 적으면 모른다고 보고 기본값을 쓴다
      */
     private FrequencyResponse frequency(Long userId, Period period, int knownDays) {
         RoutinePolicy policy = routineProperties.policy(properties.volume().optimalThrough());
         int fullWeeks = TrainingFrequency.fullWeeks(period.basisDays());
-        int daysInFullWeeks = sessionRepository.countRecordedDays(
+        int daysInFullWeeks = sessionRepository.countWorkingSetDays(
                 userId, period.to().minusDays(fullWeeks * 7L - 1), period.to());
         int daysPerWeek = TrainingFrequency.daysPerWeek(knownDays, daysInFullWeeks, fullWeeks, policy);
         return new FrequencyResponse(knownDays >= policy.minKnownDays(), daysPerWeek, policy.dailyMaxSets(),
@@ -217,14 +217,14 @@ public class AnalysisService {
 
     private ConfidenceResponse confidence(Long userId, Period period) {
         int threshold = properties.confidenceSessionThreshold();
-        int done = sessionRepository.countRecordedDays(userId, period.from(), period.to());
+        int done = sessionRepository.countWorkingSetDays(userId, period.from(), period.to());
 
         if (done >= threshold) {
             // 충분할 때 띄울 문구는 없다. 있으면 화면이 늘 무언가를 보여줘야 한다.
             return new ConfidenceResponse(ConfidenceLevel.NORMAL, done, threshold, null);
         }
         return new ConfidenceResponse(ConfidenceLevel.LOW, done, threshold,
-                "최근 %d주 동안 일반 운동을 기록한 날이 %d일뿐이라 판정이 정확하지 않을 수 있어요.".formatted(period.weeks(), done));
+                "최근 %d주 동안 본세트를 한 날이 %d일뿐이라 판정이 정확하지 않을 수 있어요.".formatted(period.weeks(), done));
     }
 
     private BigDecimal weeklyAverage(long totalSets, int basisDays) {
@@ -247,9 +247,9 @@ public class AnalysisService {
         }
         LocalDate to = referenceDateParam == null ? LocalDate.now(clock) : referenceDateParam;
         int windowDays = weeks * 7;
-        // 분모는 구간 길이가 아니라 기록을 시작한 뒤 지난 기간이다. 4주가 넘었으면 같다
+        // 분모는 구간 길이가 아니라 본세트를 시작한 뒤 지난 기간이다. 4주가 넘었으면 같다
         int basisDays = AveragingBasis.days(
-                sessionRepository.findFirstRecordedOn(userId, to), to, windowDays, properties.minBasisDays());
+                sessionRepository.findFirstWorkingSetOn(userId, to), to, windowDays, properties.minBasisDays());
         return new Period(weeks, to, to.minusDays(windowDays - 1L), to, basisDays);
     }
 

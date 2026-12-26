@@ -168,7 +168,7 @@ export function RoutineScreen() {
           </div>
 
           {routine.lowConfidence && (
-            <div className={styles.notice}>아직 일반 운동 기록이 적어서 판정은 참고용이에요. 기록이 쌓일수록 내 운동에 맞춰져요</div>
+            <div className={styles.notice}>아직 본세트 기록이 적어서 판정은 참고용이에요. 기록이 쌓일수록 내 운동에 맞춰져요</div>
           )}
 
           <ol className={styles.items}>

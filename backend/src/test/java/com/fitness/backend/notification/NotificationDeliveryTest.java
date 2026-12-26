@@ -127,6 +127,10 @@ class NotificationDeliveryTest {
         String none = reminded("기록 없음", user -> { });
         String gtgOnly = reminded("GTG만", user -> addSet(user, MONDAY, 0, false));
         String warmupOnly = reminded("워밍업만", user -> addSet(user, MONDAY, 1, true));
+        String warmupAndGtg = reminded("워밍업과 GTG", user -> {
+            addSet(user, MONDAY, 1, true);
+            addSet(user, MONDAY, 0, false);
+        });
         String normal = reminded("일반", user -> addSet(user, MONDAY, 1, false));
         String both = reminded("일반과 GTG", user -> {
             addSet(user, MONDAY, 1, false);
@@ -137,6 +141,7 @@ class NotificationDeliveryTest {
         assertEquals(1, gateway.to(none).size(), "기록 없음");
         assertEquals(1, gateway.to(gtgOnly).size(), "GTG만");
         assertEquals(0, gateway.to(warmupOnly).size(), "워밍업만");
+        assertEquals(0, gateway.to(warmupAndGtg).size(), "워밍업과 GTG");
         assertEquals(0, gateway.to(normal).size(), "일반");
         assertEquals(0, gateway.to(both).size(), "일반과 GTG");
     }
