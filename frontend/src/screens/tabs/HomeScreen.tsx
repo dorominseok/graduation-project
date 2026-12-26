@@ -13,6 +13,8 @@ import { keepTrying } from '../../app/keepTrying'
 import { paths } from '../../app/paths'
 import { serverIsLate } from '../../app/today'
 import { useToday } from '../../app/useToday'
+import { heroRoutine, nextShown, withAnswer } from './homeDay'
+import type { Counts, DayRoutine, Shown } from './homeDay'
 import styles from './home.module.css'
 
 const WEEKDAYS_MON = ['월', '화', '수', '목', '금', '토', '일']
@@ -67,28 +69,6 @@ function greetingStats(today: Date, counts: Counts): string {
   return `${today.getMonth() + 1}월 ${counts.month}회 · 누적 ${counts.total}회`
 }
 
-interface Counts {
-  /** 이 숫자들의 기준일. 화면의 날짜도 이 날로 그린다 — 날짜만 먼저 바뀌면 지난달 횟수에 새 달 이름이 붙는다 */
-  day: string
-  month: number
-  total: number
-  week: SessionSummary[]
-  /** 가장 최근에 운동한 날 둘. 누적을 세는 요청에서 같이 받는다 */
-  recent: SessionSummary[]
-}
-
-interface DayRoutine {
-  day: string
-  /** 그날 루틴. null은 받지 않음 */
-  value: Routine | null
-}
-
-/** 같은 날의 횟수와 루틴. 인사말 · 오늘 카드 · 이번 주 · 최근 기록이 이것으로 그린다 */
-interface Shown {
-  counts: Counts
-  routine: DayRoutine
-}
-
 /** 같은 말을 이 안에 또 알리지 않는다. 연결이 끊기면 요청이 한꺼번에 실패한다 */
 const SAME_NOTICE_MS = 1000
 
@@ -105,8 +85,8 @@ function isPassing(err: unknown): boolean {
  *
  * <p>횟수는 운동한 날을 센다(기록이 하루에 하나다). 체크한 세트는 바로 저장되므로 종료 없이 센다.
  *
- * <p>켜 둔 채 날이 바뀌면 새 날의 것을 한 번 다시 받는다(결정 기록 D-38). 같은 날의 횟수와 루틴이 다 올 때까지는 화면 전체가 앞날
- * 그대로다. 약점·균형은 서로만 맞으면 되어 따로 바뀐다.
+ * <p>켜 둔 채 날이 바뀌면 새 날의 것을 한 번 다시 받는다(결정 기록 D-38). 새 날의 횟수와 루틴이 다 올 때까지는 전날 것을 둔다.
+ * 그동안, 그리고 못 받았을 때는 전날 것임을 날짜로 적는다. 약점·균형은 서로만 맞으면 되어 따로 바뀐다.
  */
 export function HomeScreen() {
   const navigate = useNavigate()
@@ -118,27 +98,28 @@ export function HomeScreen() {
   const [enteredOn] = useState(day)
 
   const [counts, setCounts] = useState<Counts | null>(null)
+  const [countsLostOn, setCountsLostOn] = useState<string | null>(null)
   // undefined는 아직 읽는 중, null은 못 읽음
-  const [analysis, setAnalysis] = useState<{ volume: MuscleVolume; balance: Balance } | null | undefined>(undefined)
+  const [analysis, setAnalysis] = useState<{ day: string; volume: MuscleVolume; balance: Balance } | null | undefined>(
+    undefined,
+  )
   const [routine, setRoutine] = useState<DayRoutine | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
-  // 답하기 시작한 루틴 카드. 저장될 때까지 그대로 둔다 — 날이 바뀌어도 고르던 것이 사라지지 않게
-  const [replying, setReplying] = useState<Shown | null>(null)
+  // 답하기 시작한 루틴. 저장될 때까지 그대로 둔다 — 날이 바뀌어도 고르던 것이 사라지지 않게
+  const [replying, setReplying] = useState<DayRoutine | null>(null)
   // 다음 방문에 한 번 묻는 지난 루틴
   const [pending, setPending] = useState<Routine | null>(null)
   const [answering, setAnswering] = useState(false)
 
-  if (counts && routine && counts.day === routine.day && (shown?.counts !== counts || shown.routine !== routine)) {
-    setShown({ counts, routine })
-  }
+  const next = nextShown(day, shown, { counts, countsLostOn, routine })
+  if (next !== shown) setShown(next)
   // 처음 들어왔을 때는 루틴을 기다리지 않고 횟수부터 보인다
   const view = shown?.counts ?? counts
-  const card = replying ?? shown
-  // 답하는 사이 날이 바뀐 카드
-  const past = card !== null && card.counts.day !== view?.day
+  // 숫자가 전날 것이다 — 받는 중이거나 못 받았다. 날이 바뀐 것은 알므로 "오늘"·"이번 주"라고 하지 않는다
+  const old = view !== null && view.day !== day
+  const hero = shown && heroRoutine(shown, replying)
 
-  const todayKey = view?.day ?? day
-  const today = fromDateKey(todayKey)
+  const today = fromDateKey(view?.day ?? day)
   const monday = mondayOf(today)
 
   const fail = useCallback(
@@ -183,14 +164,17 @@ export function HomeScreen() {
             week: week.content,
             recent: total.content,
           }),
-        failed: loadFailed,
+        failed: (err, silent) => {
+          setCountsLostOn(day)
+          loadFailed(err, silent)
+        },
         retryAfter,
       }),
       keepTrying(window, {
         day,
         load: () => Promise.all([analysisApi.getMuscleVolume(), analysisApi.getBalance()]),
         isLate: (data, sentAt) => data.some((d) => serverIsLate(d.referenceDate, sentAt)),
-        done: ([volume, balance]) => setAnalysis({ volume, balance }),
+        done: ([volume, balance]) => setAnalysis({ day, volume, balance }),
         failed: (err, silent) => {
           setAnalysis((prev) => prev ?? null)
           loadFailed(err, silent)
@@ -204,7 +188,7 @@ export function HomeScreen() {
         // 서버가 아직 전날이면 어제 루틴이다. 새 날의 루틴은 서버의 날이 바뀐 뒤에야 생기므로 아직 없는 것이 맞다
         done: (data, late) => setRoutine({ day, value: late ? null : data }),
         failed: (err, silent) => {
-          setRoutine({ day, value: null })
+          setRoutine({ day, value: undefined })
           loadFailed(err, silent)
         },
         retryAfter,
@@ -230,16 +214,17 @@ export function HomeScreen() {
   }, [loadFailed])
 
   const answerToday = async (rating: FeedbackRating, reason?: FeedbackReason) => {
-    if (!card?.routine.value || answering) return
-    setReplying(card)
+    if (!hero?.value || answering) return
+    setReplying(hero)
     setAnswering(true)
     try {
-      const answered = await routineApi.sendFeedback(card.routine.value.id, { rating, reason })
-      // 그사이 날이 바뀌었으면 새 날의 루틴을 덮지 않는다
-      setRoutine((now) => (now?.value?.id === answered.id ? { ...now, value: answered } : now))
+      const answered = await routineApi.sendFeedback(hero.value.id, { rating, reason })
+      // 새 날의 것을 못 받아 전날 루틴을 보이는 중이면 받은 것과 보이는 것이 다르다. 둘 다 적는다
+      setRoutine((now) => now && withAnswer(now, answered))
+      setShown((now) => now && { ...now, routine: withAnswer(now.routine, answered) })
       setReplying(null)
       // 카드가 새 날로 바뀌면 고맙다는 줄도 함께 사라진다
-      if (toDateString(new Date()) !== card.counts.day) showToast({ message: '답해주셔서 고마워요' })
+      if (toDateString(new Date()) !== hero.day) showToast({ message: '답해주셔서 고마워요' })
     } catch (err) {
       // 다시 보내도 소용없으면(이미 답함) 놓아준다. 아니면 고른 것을 둔 채 다시 보낼 수 있게
       if (!isPassing(err)) setReplying(null)
@@ -270,7 +255,10 @@ export function HomeScreen() {
 
   const weekDays = new Set(view?.week.map((s) => s.performedOn))
   // 오늘 기록. 세트가 있는 날만 히스토리에 오므로, 있으면 오늘 이미 운동한 것이다
-  const todayRecord = view?.week.find((s) => s.performedOn === todayKey)
+  const todayRecord = old ? undefined : view?.week.find((s) => s.performedOn === day)
+
+  const analysisBasis = (from: string, volume: MuscleVolume) =>
+    from === day ? basisLabel(volume) : `${formatMonthDay(from)} 기준`
 
   return (
     <div className={styles.page}>
@@ -278,18 +266,21 @@ export function HomeScreen() {
       <div className={styles.greeting}>
         <div className={styles.greetingName}>{user ? `${user.nickname}님` : '안녕하세요'}</div>
         <div className={styles.greetingStats}>{view ? greetingStats(today, view) : ' '}</div>
+        {old && countsLostOn === day && (
+          <div className={styles.greetingNote}>새 기록을 받지 못해 {formatMonthDay(view.day)}까지의 기록이에요</div>
+        )}
       </div>
 
       {/* 시작·종료가 없어서 오늘 이미 운동했으면 같은 기록에 이어서 쌓는다 */}
-      {view && card && (
+      {view && hero && (
         <div className={styles.hero}>
-          {card.routine.value === null ? (
+          {!hero.value ? (
             <>
               <div className={styles.heroTitle}>오늘 운동</div>
               <div className={styles.heroSub}>
                 {todayRecord
                   ? `${todayRecord.exerciseCount}종목 · ${todayRecord.setCount}세트 기록했어요`
-                  : restLine(view.recent[0], today)}
+                  : restLine(view.recent[0], old ? null : today)}
               </div>
               {/* 만드는 동안은 따로 화면을 둔다 — LLM이면 몇 초 걸린다 */}
               <button type="button" className={styles.start} onClick={() => navigate(paths.routineCreating)}>
@@ -301,32 +292,32 @@ export function HomeScreen() {
             </>
           ) : (
             <TodayRoutine
-              routine={card.routine.value}
-              past={past}
+              routine={hero.value}
+              past={hero.day !== day}
               answering={answering}
-              onRecord={() => navigate(paths.session, past ? undefined : { state: { fromRoutine: true } })}
+              onRecord={() => navigate(paths.session, hero.day === day ? { state: { fromRoutine: true } } : undefined)}
               onOpen={(id) => navigate(paths.routineDetail(id))}
-              onReply={() => setReplying(card)}
+              onReply={() => setReplying(hero)}
               onAnswer={(rating, reason) => void answerToday(rating, reason)}
             />
           )}
         </div>
       )}
 
-      {analysis && <WeaknessCard volume={analysis.volume} />}
+      {analysis && <WeaknessCard volume={analysis.volume} basis={analysisBasis(analysis.day, analysis.volume)} />}
       {analysis && analysis.volume.confidence.workoutDayCount > 0 && (
-        <BalanceCard volume={analysis.volume} balance={analysis.balance} />
+        <BalanceCard balance={analysis.balance} basis={analysisBasis(analysis.day, analysis.volume)} />
       )}
 
       {view && analysis !== undefined && (
         <div className={styles.card}>
-          <div className={styles.cardLabel}>이번 주 운동</div>
+          <div className={styles.cardLabel}>{old ? `주간 운동 · ${formatMonthDay(view.day)} 기준` : '이번 주 운동'}</div>
           <div className={styles.weekCount}>{view.week.length}회</div>
           <div className={styles.weekStrip}>
             {WEEKDAYS_MON.map((label, i) => {
-              const day = new Date(monday)
-              day.setDate(monday.getDate() + i)
-              const key = toDateString(day)
+              const date = new Date(monday)
+              date.setDate(monday.getDate() + i)
+              const key = toDateString(date)
               return (
                 <div key={label} className={styles.weekDay}>
                   <span className={styles.weekDayLabel}>{label}</span>
@@ -334,7 +325,7 @@ export function HomeScreen() {
                     className={[
                       styles.weekDot,
                       weekDays.has(key) ? styles.weekDotOn : '',
-                      key === todayKey ? styles.weekDotToday : '',
+                      key === day ? styles.weekDotToday : '',
                     ].join(' ')}
                     aria-label={`${label}요일 ${weekDays.has(key) ? '운동함' : '기록 없음'}`}
                   />
@@ -408,7 +399,7 @@ export function HomeScreen() {
 
 interface TodayRoutineProps {
   routine: Routine
-  /** 답하는 사이 날이 바뀌었다. 이제 오늘 루틴이 아니다 */
+  /** 전날 루틴이다 — 답하는 사이 날이 바뀌었거나 새 날의 것을 아직 못 받았다 */
   past: boolean
   answering: boolean
   onRecord: () => void
@@ -424,12 +415,13 @@ interface TodayRoutineProps {
 function TodayRoutine({ routine, past, answering, onRecord, onOpen, onReply, onAnswer }: TodayRoutineProps) {
   const items = activeItems(routine)
   const answered = routine.feedback.rating !== null
+  const title = past ? `${formatRoutineDay(routine.routineDate)} 루틴` : '오늘 루틴'
 
   // 담을 부위가 없어 쉬어 가는 날. 왜 없는지(회복 중인지, 이미 많이 했는지)를 두고 직접 기록하는 길을 남긴다
   if (items.length === 0) {
     return (
       <>
-        <div className={styles.heroTitle}>오늘 루틴</div>
+        <div className={styles.heroTitle}>{title}</div>
         <div className={styles.heroSub}>{routine.reason ?? routine.comment}</div>
         <button type="button" className={styles.start} onClick={onRecord}>
           직접 기록하기
@@ -443,7 +435,7 @@ function TodayRoutine({ routine, past, answering, onRecord, onOpen, onReply, onA
   return (
     <>
       <button type="button" className={styles.heroHead} onClick={() => onOpen(routine.id)}>
-        <span className={styles.heroTitle}>{past ? `${formatRoutineDay(routine.routineDate)} 루틴` : '오늘 루틴'}</span>
+        <span className={styles.heroTitle}>{title}</span>
         <span className={styles.cardMore}>
           루틴 보기
           <Chevron />
@@ -466,10 +458,13 @@ function TodayRoutine({ routine, past, answering, onRecord, onOpen, onReply, onA
       {routine.askFeedback && (
         <div className={styles.heroFeedback}>
           <div className={styles.heroFeedbackTitle}>{past ? '지난 루틴 어땠어요?' : '오늘 루틴 어땠어요?'}</div>
-          <FeedbackPicker disabled={answering} onStart={onReply} onSubmit={onAnswer} />
+          {/* 루틴이 바뀌면 고르던 것을 버린다. 앞 루틴의 "별로"가 다음 루틴에 보내지지 않게 */}
+          <FeedbackPicker key={routine.id} disabled={answering} onStart={onReply} onSubmit={onAnswer} />
         </div>
       )}
-      {answered && <div className={styles.heroThanks}>오늘 루틴에 답해주셔서 고마워요</div>}
+      {answered && (
+        <div className={styles.heroThanks}>{past ? '지난' : '오늘'} 루틴에 답해주셔서 고마워요</div>
+      )}
     </>
   )
 }
@@ -486,7 +481,7 @@ function TodayRoutine({ routine, past, answering, onRecord, onOpen, onReply, onA
 /** 접힌 상태에서 보일 막대 수. 아홉 곳이 다 나오면 홈의 나머지 카드가 한참 밀린다 */
 const WEAK_ROWS = 3
 
-function WeaknessCard({ volume }: { volume: MuscleVolume }) {
+function WeaknessCard({ volume, basis }: { volume: MuscleVolume; basis: string }) {
   const navigate = useNavigate()
   const [expanded, setExpanded] = useState(false)
   const goAnalysis = () => navigate(paths.analysis)
@@ -530,7 +525,7 @@ function WeaknessCard({ volume }: { volume: MuscleVolume }) {
 
   return (
     <div className={styles.card}>
-      {head(`약점 · ${basisLabel(volume)}`)}
+      {head(`약점 · ${basis}`)}
 
       {lacking.length === 0 ? (
         <div className={styles.weakTitle}>모든 부위가 권장 구간이에요</div>
@@ -602,10 +597,11 @@ function WeaknessCard({ volume }: { volume: MuscleVolume }) {
 
 /**
  * 오늘 운동 카드의 한 줄. 무엇을 했는지는 최근 기록 카드가 말하므로 여기서는
- * 얼마나 쉬었는지만 적는다.
+ * 얼마나 쉬었는지만 적는다. 기록이 전날 것이면(today가 null) 며칠 전인지 셀 수 없어 날짜로 적는다.
  */
-function restLine(last: SessionSummary | undefined, today: Date): string {
+function restLine(last: SessionSummary | undefined, today: Date | null): string {
   if (!last) return '첫 운동을 시작해보세요'
+  if (!today) return `마지막 운동 ${formatDayWithWeekday(last.performedOn)}`
   const days = daysSince(last.performedOn, today)
   if (days === 1) return '마지막 운동은 어제예요'
   return `마지막 운동 ${days}일 전 · ${formatMonthDay(last.performedOn)}`
@@ -625,13 +621,13 @@ const PAIR_VERDICT_CLASS: Record<Pair['verdict'], string> = {
  * <p>약점 카드와 나눈 것은 "어느 부위가 부족한가"와 "양쪽이 맞는가"가 다른 질문이라서다.
  * 정상일 때도 균형을 봤다는 것이 보이게 두 쌍을 늘 같이 보여준다.
  */
-function BalanceCard({ volume, balance }: { volume: MuscleVolume; balance: Balance }) {
+function BalanceCard({ balance, basis }: { balance: Balance; basis: string }) {
   const navigate = useNavigate()
 
   return (
     <button type="button" className={styles.card} onClick={() => navigate(paths.analysis)}>
       <div className={styles.cardHead}>
-        <span className={styles.cardLabel}>균형 · {basisLabel(volume)}</span>
+        <span className={styles.cardLabel}>균형 · {basis}</span>
         <Chevron />
       </div>
 
