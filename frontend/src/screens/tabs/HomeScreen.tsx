@@ -4,6 +4,7 @@ import { BottomSheet, Chevron, useToast } from '../../components'
 import { analysisApi, isApiError, routineApi, workoutApi } from '../../api'
 import type { Balance, FeedbackRating, FeedbackReason, MuscleVolume, Routine, SessionSummary } from '../../api'
 import { BAR_TICKS, barPercent, basisLabel } from '../analysis/format'
+import { fewDaysNote, pairLine } from '../analysis/wording'
 import { FeedbackPicker } from '../routine/FeedbackPicker'
 import { activeItems, formatRoutineDay, muscleLine } from '../routine/format'
 import { useAuth } from '../../auth'
@@ -421,7 +422,7 @@ function WeaknessCard({ volume }: { volume: MuscleVolume }) {
     return (
       <div className={styles.card}>
         {head('약점')}
-        <div className={styles.weakEmpty}>운동을 기록하면 부족한 부위를 알려드려요</div>
+        <div className={styles.weakEmpty}>일반 운동을 기록하면 부족한 부위를 알려드려요</div>
       </div>
     )
   }
@@ -507,9 +508,7 @@ function WeaknessCard({ volume }: { volume: MuscleVolume }) {
       )}
 
       {volume.confidence.level === 'LOW' && (
-        <div className={styles.weakNote}>
-          운동한 날이 {volume.confidence.workoutDayCount}일이라 참고만 해주세요
-        </div>
+        <div className={styles.weakNote}>{fewDaysNote(volume.confidence.workoutDayCount)}</div>
       )}
     </div>
   )
@@ -532,15 +531,6 @@ const PAIR_VERDICT_CLASS: Record<Pair['verdict'], string> = {
   BALANCED: styles.pillGood,
   IMBALANCED: styles.pillDanger,
   INSUFFICIENT_DATA: styles.pillNeutral,
-}
-
-/** 배지 옆 한 줄. 처방("당기기를 늘리세요")은 하지 않고 비율만 적는다 */
-function pairLine(pair: Pair): string {
-  if (pair.verdict === 'INSUFFICIENT_DATA') return '두 쪽 모두 기록이 없어요'
-  const bigger = pair.biggerSide === pair.left.key ? pair.left : pair.right
-  const smaller = bigger === pair.left ? pair.right : pair.left
-  if (pair.smallerSideZero) return `${smaller.label} 기록이 없어요`
-  return `${bigger.label}가 ${pair.ratio}배`
 }
 
 /**

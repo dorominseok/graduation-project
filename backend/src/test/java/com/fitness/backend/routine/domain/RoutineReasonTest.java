@@ -82,11 +82,11 @@ class RoutineReasonTest {
     }
 
     @Test
-    @DisplayName("기록이 없으면 큰 근육 순서가 묶음을 정했다고 말한다 — 수치를 꾸미지 않는다")
+    @DisplayName("분석할 기록이 없으면 큰 근육 순서가 묶음을 정했다고 말한다 — 수치를 꾸미지 않는다")
     void newcomer() {
         List<MuscleState> states = all(INSUFFICIENT, "0", null);
 
-        assertEquals("아직 기록이 없어서 큰 근육부터 시작해요. 오늘은 밀기 날이에요.", reason(states, NONE));
+        assertEquals("아직 분석할 기록이 없어서 큰 근육부터 시작해요. 오늘은 밀기 날이에요.", reason(states, NONE));
         assertEquals(Optional.of("기록이 없어 큰 근육부터"), brief(states, NONE));
     }
 

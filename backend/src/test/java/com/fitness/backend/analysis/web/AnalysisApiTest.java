@@ -227,7 +227,8 @@ class AnalysisApiTest {
                 .andExpect(jsonPath("$.confidence.level").value("LOW"))
                 .andExpect(jsonPath("$.confidence.workoutDayCount").value(1))
                 .andExpect(jsonPath("$.confidence.threshold").value(6))
-                .andExpect(jsonPath("$.confidence.message").isNotEmpty())
+                .andExpect(jsonPath("$.confidence.message")
+                        .value("최근 1주 동안 일반 운동을 기록한 날이 1일뿐이라 판정이 정확하지 않을 수 있어요."))
                 // 신뢰도가 낮아도 판정 자체는 숨기지 않는다
                 .andExpect(jsonPath("$.tiers[0].verdict").value("OPTIMAL"));
     }

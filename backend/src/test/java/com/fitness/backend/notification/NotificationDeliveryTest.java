@@ -28,6 +28,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -118,6 +119,26 @@ class NotificationDeliveryTest {
 
         scheduler.runAt(MONDAY.atTime(19, 0));
         assertEquals(0, gateway.to(device).size());
+    }
+
+    @Test
+    @DisplayName("GTG만 기록한 날에는 보내고, 일반 운동을 기록했으면 — GTG가 같이 있어도, 워밍업만 했어도 — 보내지 않는다(D-23·D-35)")
+    void reminderIgnoresGtgOnly() {
+        String none = reminded("기록 없음", user -> { });
+        String gtgOnly = reminded("GTG만", user -> addSet(user, MONDAY, 0, false));
+        String warmupOnly = reminded("워밍업만", user -> addSet(user, MONDAY, 1, true));
+        String normal = reminded("일반", user -> addSet(user, MONDAY, 1, false));
+        String both = reminded("일반과 GTG", user -> {
+            addSet(user, MONDAY, 1, false);
+            addSet(user, MONDAY, 0, false);
+        });
+
+        scheduler.runAt(MONDAY.atTime(19, 0));
+        assertEquals(1, gateway.to(none).size(), "기록 없음");
+        assertEquals(1, gateway.to(gtgOnly).size(), "GTG만");
+        assertEquals(0, gateway.to(warmupOnly).size(), "워밍업만");
+        assertEquals(0, gateway.to(normal).size(), "일반");
+        assertEquals(0, gateway.to(both).size(), "일반과 GTG");
     }
 
     @Test
@@ -222,11 +243,31 @@ class NotificationDeliveryTest {
                 new Summary(true, day, time), true, true));
     }
 
+    /** 월요일 저녁 7시 리마인더를 켠 사람을 만들고 기록을 넣는다. 푸시 주소를 돌려준다 */
+    private String reminded(String nickname, Consumer<Long> record) {
+        Long user = signUp(nickname);
+        String device = subscribe(user);
+        choose(user, true, List.of(DayOfWeek.MONDAY), LocalTime.of(19, 0), false);
+        record.accept(user);
+        return device;
+    }
+
+    /** 그날 벤치프레스 한 세트. {@code round} 0은 GTG */
+    private void addSet(Long user, LocalDate day, int round, boolean warmup) {
+        Long session = workoutService.openDay(user, new OpenDayRequest(day)).session().id();
+        workoutService.addSet(user, session, new CreateSetRequest(UUID.randomUUID(), benchPress(), BigDecimal.valueOf(40), 10,
+                null, warmup, null, round, null));
+    }
+
+    private long benchPress() {
+        return exerciseRepository.findAll().stream()
+                .filter(e -> e.getNameKo().equals("바벨 벤치프레스")).findFirst().orElseThrow().getId();
+    }
+
     /** 그날 기록을 열고 벤치프레스를 {@code count}세트 넣는다. 기록 id를 돌려준다 */
     private Long sets(Long user, LocalDate day, int count) {
         Long session = workoutService.openDay(user, new OpenDayRequest(day)).session().id();
-        long bench = exerciseRepository.findAll().stream()
-                .filter(e -> e.getNameKo().equals("바벨 벤치프레스")).findFirst().orElseThrow().getId();
+        long bench = benchPress();
         for (int i = 0; i < count; i++) {
             workoutService.addSet(user, session, new CreateSetRequest(UUID.randomUUID(), bench, BigDecimal.valueOf(40), 10,
                     null, false, null, null, null));

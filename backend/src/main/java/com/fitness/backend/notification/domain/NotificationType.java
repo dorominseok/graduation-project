@@ -3,7 +3,7 @@ package com.fitness.backend.notification.domain;
 /** 알림 종류(「알림_설계서」 1장). 종류마다 켜고 끈다 */
 public enum NotificationType {
 
-    /** 사용자가 고른 요일·시각에, 그날 기록이 없을 때 */
+    /** 사용자가 고른 요일·시각에, 그날 일반 운동 기록이 없을 때(GTG만 한 날에도 보낸다) */
     REMINDER(false),
     /** 사용자가 고른 요일·시각에 주 1회 */
     SUMMARY(false),

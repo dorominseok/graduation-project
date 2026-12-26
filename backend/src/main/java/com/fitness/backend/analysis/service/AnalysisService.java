@@ -224,7 +224,7 @@ public class AnalysisService {
             return new ConfidenceResponse(ConfidenceLevel.NORMAL, done, threshold, null);
         }
         return new ConfidenceResponse(ConfidenceLevel.LOW, done, threshold,
-                "최근 %d주 운동한 날이 %d일로 적어 판정 신뢰도가 낮습니다.".formatted(period.weeks(), done));
+                "최근 %d주 동안 일반 운동을 기록한 날이 %d일뿐이라 판정이 정확하지 않을 수 있어요.".formatted(period.weeks(), done));
     }
 
     private BigDecimal weeklyAverage(long totalSets, int basisDays) {

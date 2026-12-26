@@ -62,8 +62,8 @@ export function OneRmTrendPanel({ exerciseId }: OneRmTrendPanelProps) {
     return (
       <div className={`${styles.panel} ${busyClass}`}>
         <div className={styles.empty}>
-          최근 12주에 12회 이하로 한 세트가 없어요
-          <span className={styles.emptyHint}>1RM은 12회 이하 세트로만 추정해요. 고반복은 오차가 커서 빼요</span>
+          최근 12주에 1RM을 추정할 세트가 없어요
+          <span className={styles.emptyHint}>1RM은 12회 이하 세트로만 추정해요(GTG 제외). 고반복은 오차가 커서 빼요</span>
         </div>
       </div>
     )

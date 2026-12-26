@@ -18,9 +18,18 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 하루 기록.
  *
- * <p><b>운동한 날은 세트가 하나라도 있는 기록</b>이다. 기록 화면을 열고 아무것도 체크하지 않거나
- * 세트를 다 지우면 세트 0개인 기록이 남는데, 목록·캘린더·횟수·그룹에는 나오지 않아야 한다.
- * 그래서 여러 날을 읽는 쿼리는 세트가 있는지를 함께 본다.
+ * <p>기록 화면을 열고 아무것도 체크하지 않거나 세트를 다 지우면 세트 0개인 기록이 남는데, 어디에서도 운동한 날로
+ * 세지 않는다. 그래서 여러 날을 읽는 쿼리는 세트가 있는지를 함께 본다.
+ *
+ * <p><b>운동한 날의 기준은 둘이고, 일부러 다르다</b>(결정 기록 D-23·D-35). 하나로 맞추지 않는다.
+ * <ul>
+ *   <li><b>세트가 하나라도 있는 날</b> — GTG·워밍업만 한 날도. 목록·홈 횟수·캘린더·그룹({@link #search}·{@link #findRecorded}).
+ *       무엇이든 기록했으면 보여 준다.</li>
+ *   <li><b>일반 운동을 기록한 날</b> — GTG가 아닌 회차에 세트가 있는 날. 워밍업만 한 날은 들어가고 GTG만 한 날은 빠진다.
+ *       분석 신뢰도·주당 일수·평균의 시작일·루틴·리마인더({@link #countRecordedDays}·{@link #findRecordedDays}·
+ *       {@link #findFirstRecordedOn}). 틈틈이 가볍게 하는 GTG를 운동일로 세면 빈도가 부풀어 루틴의 하루 세트가 준다.</li>
+ * </ul>
+ * 부위별 세트·회복은 날이 아니라 세트를 세고, 워밍업과 GTG를 모두 뺀다(분석 쪽 저장소).
  */
 public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, Long> {
 
@@ -78,8 +87,8 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
     int deleteAllOfUser(@Param("userId") Long userId);
 
     /**
-     * 여러 사람의 기간 내 운동한 날. 그룹 멤버마다 조회하면 멤버 수만큼 쿼리가 나가므로
-     * 한 번에 읽어 메모리에서 사람별로 묶는다. 일주일 치라 많아야 수십 건이다.
+     * 여러 사람의 기간 내 세트가 있는 날 — 캘린더와 그룹 활동. GTG만 한 날도 준다. 그룹 멤버마다 조회하면 멤버 수만큼
+     * 쿼리가 나가므로 한 번에 읽어 메모리에서 사람별로 묶는다. 일주일 치라 많아야 수십 건이다.
      */
     @Query("""
             select s from WorkoutSession s
@@ -93,7 +102,7 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
                                       @Param("to") LocalDate to);
 
     /**
-     * 히스토리 목록. 운동한 날만 준다.
+     * 히스토리 목록(홈의 이번 주 횟수도 이걸로 센다). 세트가 있는 날만 준다 — GTG만 한 날도.
      *
      * <p>{@code exerciseId}는 <b>날 단위 필터</b>다 — 그 종목의 세트가 하나라도 있는
      * 날을 고를 뿐, 응답에서 다른 종목의 세트를 빼지 않는다. {@code null}이면 조건을 걸지 않는다.
@@ -152,12 +161,13 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
                                        Pageable pageable);
 
     /**
-     * 판정 신뢰도({@code confidence})용 운동한 날 수.
+     * 일반 운동을 기록한 날 수 — 판정 신뢰도({@code confidence})·주당 일수·루틴 신뢰도, 그리고 리마인더를 보낼지.
      *
      * <p>세트가 아니라 <b>날</b>을 센다. 같은 기간에 세트 40개가 쌓였어도 그게
      * 이틀에서 나왔다면 주당 평균이라는 말 자체가 성립하지 않는다.
      *
-     * <p>GTG만 한 날은 세지 않는다(결정 기록 D-23) — 이 밑의 운동한 날 조회도 같다. 기록 목록·달력에는 보인다.
+     * <p>GTG만 한 날은 세지 않고 워밍업만 한 날은 센다(결정 기록 D-23·D-35) — 이 밑의 두 조회도 같다. 기록 목록·달력에는
+     * 둘 다 보인다. 분석과 리마인더가 같이 쓰므로, 분석만 보고 조건을 바꾸면 알림을 받는 사람도 바뀐다.
      */
     @Query("""
             select count(s) from WorkoutSession s
@@ -170,7 +180,7 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
                           @Param("from") LocalDate from,
                           @Param("to") LocalDate to);
 
-    /** 기간 안에 세트가 있는 날들 — 알림 리마인더의 기본 요일(자주 운동한 요일)을 고를 때 쓴다 */
+    /** 기간 안에 일반 운동을 기록한 날들 — 알림 리마인더의 기본 요일(자주 운동한 요일)을 고를 때 쓴다 */
     @Query("""
             select s.performedOn from WorkoutSession s
              where s.userId = :userId
@@ -183,7 +193,7 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
                                      @Param("to") LocalDate to);
 
     /**
-     * 기준일 이전(포함) 첫 운동한 날. 주당 평균의 분모를 정한다.
+     * 기준일 이전(포함)에 일반 운동을 처음 기록한 날. 주당 평균의 분모를 정한다.
      *
      * <p>집계 구간(28일) 안이 아니라 <b>전체 기록</b>에서 찾는다. 두 달 전에 시작한
      * 사람이 최근 28일 중 앞 2주를 쉬었다면, 그 2주도 평균에 들어가야 맞다 —

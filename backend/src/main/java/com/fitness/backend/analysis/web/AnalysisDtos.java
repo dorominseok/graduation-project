@@ -50,7 +50,7 @@ public final class AnalysisDtos {
      * 부위당 주 평균 6세트가 최대라 주 목표(10)에 못 닿고 판정이 "권장 이하"에 머문다 — 화면이 그 이유를 적는다.
      */
     public record FrequencyResponse(
-            @Schema(description = "운동한 날이 적어 주당 일수를 모르면 false. 그때 daysPerWeek는 기본값(5)이다") boolean known,
+            @Schema(description = "일반 운동을 기록한 날이 적어 주당 일수를 모르면 false. 그때 daysPerWeek는 기본값(5)이다") boolean known,
             int daysPerWeek,
             @Schema(description = "루틴의 하루 상한") int dailyMaxSets,
             @Schema(description = "주당 일수 × 하루 상한 ÷ 판정 부위 9개. 소수 1자리") BigDecimal maxWeeklySetsPerMuscle,
