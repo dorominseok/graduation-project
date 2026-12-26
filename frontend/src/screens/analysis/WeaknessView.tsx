@@ -13,14 +13,13 @@ import {
   formatMonthDay,
 } from './format'
 import type { Tone } from './format'
+import { balanceSentence } from './wording'
 import styles from './analysis.module.css'
 
 interface WeaknessViewProps {
   volume: MuscleVolume
   balance: Balance
 }
-
-type Pair = Balance['pairs'][number]
 
 const TONE_CLASS: Record<Tone, string> = {
   danger: styles.toneDanger,
@@ -63,22 +62,6 @@ function Pill({ tone, children }: { tone: Tone; children: string }) {
 }
 
 /**
- * 균형 판정 한 줄. 판정 셋과 "한쪽이 0" 경우를 각각 다르게 적는다.
- *
- * <p>처방("당기기를 늘리세요")은 하지 않는다. 부족하다는 사실까지만 알린다 —
- * 무엇을 할지는 루틴 추천의 몫이다.
- */
-function balanceSentence(pair: Pair, threshold: number): string {
-  const bigger = pair.biggerSide === pair.left.key ? pair.left : pair.right
-  const smaller = bigger === pair.left ? pair.right : pair.left
-  if (pair.verdict === 'INSUFFICIENT_DATA') return '두 쪽 모두 기록이 없어요'
-  if (pair.smallerSideZero) return `${smaller.label} 기록이 없어 비율을 낼 수 없어요`
-  return `${bigger.label}가 ${pair.ratio}배 · 기준 ${threshold}배${
-    pair.verdict === 'IMBALANCED' ? ' 초과' : ' 이하'
-  }`
-}
-
-/**
  * 약점 서브탭.
  *
  * <p>상위 6종에는 세트 수와 요약 배지만, 판정은 펼친 하위에 둔다. 상위에 판정을 붙이면
@@ -110,24 +93,25 @@ export function WeaknessView({ volume, balance }: WeaknessViewProps) {
         {basisLabel(volume)} · {formatMonthDay(shortHistory ? volume.basisFrom : volume.periodFrom)} ~{' '}
         {formatMonthDay(volume.periodTo)}
       </div>
-      <div className={styles.periodSub}>부위별 주당 평균 세트 · 워밍업 제외</div>
+      <div className={styles.periodSub}>부위별 주당 평균 세트(워밍업·GTG 제외)</div>
       {shortHistory && (
         <div className={styles.periodSub}>
-          기록한 지 {volume.periodWeeks}주가 안 돼서, 기록을 시작한 뒤 지난 기간으로 나눠 계산해요 (최소 7일)
+          일반 운동을 기록한 지 {volume.periodWeeks}주가 안 돼서, 시작한 뒤 지난 기간으로 나눠 계산해요 (최소 7일)
         </div>
       )}
     </div>
   )
 
-  // 운동한 날이 하나도 없으면 전 부위가 "부족"으로 뜬다. 틀린 말은 아니지만
+  // 일반 운동을 기록한 날이 하나도 없으면 전 부위가 "부족"으로 뜬다. 틀린 말은 아니지만
   // 막 가입한 사람에게 빨간 막대 여섯 개를 보여줄 이유는 없다.
+  // GTG만 기록한 사람도 여기로 온다 — 기록이 없다고 하지 않고 분석할 기록이 없다고 적는다(결정 기록 D-35)
   if (volume.confidence.workoutDayCount === 0) {
     return (
       <>
         {period}
         <div className={styles.emptyCard}>
-          <div className={styles.emptyTitle}>최근 {volume.periodWeeks}주 동안 기록한 운동이 없어요</div>
-          <div className={styles.emptyBody}>운동을 기록하면 부위별로 부족한 곳을 알려드려요</div>
+          <div className={styles.emptyTitle}>최근 {volume.periodWeeks}주 동안 분석할 기록이 없어요</div>
+          <div className={styles.emptyBody}>일반 운동을 기록하면 부위별로 부족한 곳을 알려드려요</div>
           <button type="button" className={styles.emptyButton} onClick={() => navigate(paths.session)}>
             운동 기록하기
           </button>
@@ -151,7 +135,7 @@ export function WeaknessView({ volume, balance }: WeaknessViewProps) {
 
       {frequencyLimited && (
         <div className={styles.note} role="note">
-          <span className={styles.keep}>주 {frequency.daysPerWeek}일</span> 운동하고 있어요. 루틴은 하루{' '}
+          일반 운동을 <span className={styles.keep}>주 {frequency.daysPerWeek}일</span> 하고 있어요. 루틴은 하루{' '}
           {frequency.dailyMaxSets}세트까지라, <span className={styles.keep}>주 {frequency.daysPerWeek}일이면</span> 부위당{' '}
           <span className={styles.keep}>주 평균 {frequency.maxWeeklySetsPerMuscle}세트</span> 정도가 최대예요. 그래서{' '}
           <span className={styles.keep}>‘권장 이하’가</span> 이어질 수 있어요.
@@ -171,7 +155,7 @@ export function WeaknessView({ volume, balance }: WeaknessViewProps) {
             {volume.confidence.message}
             <span className={styles.bannerSub}>
               {' '}
-              운동한 날이 {volume.confidence.threshold}일 이상이면 믿을 만해져요
+              {volume.confidence.threshold}일 이상 쌓이면 믿을 만해져요
             </span>
           </span>
         </div>

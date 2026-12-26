@@ -217,7 +217,8 @@ export function NotificationSettingsScreen() {
                 )}
               </div>
               <p className={settingsStyles.hint}>
-                고른 요일·시각에 그날 운동 기록이 없으면 운동하는 날이라고 알려 드려요. 쉬는 날은 빼고 고르세요.
+                고른 요일·시각에 그날 일반 운동을 기록하지 않았으면 운동하는 날이라고 알려 드려요. GTG만 기록한 날에도 알려
+                드려요. 쉬는 날은 빼고 고르세요.
                 {!settings.saved && ' 요일은 최근 4주에 자주 운동한 요일로 골라 두었어요.'}
               </p>
             </div>

@@ -32,7 +32,7 @@ public record AnalysisProperties(
         /** 균형 판정 비율 임계. 큰 쪽 ÷ 작은 쪽이 이 값을 초과하면 불균형. */
         @NotNull @Positive BigDecimal balanceRatioThreshold,
 
-        /** 최근 {@code weeks}주 운동한 날이 이 값 미만이면 신뢰도 낮음. */
+        /** 최근 {@code weeks}주에 일반 운동을 기록한 날(GTG만 한 날 제외)이 이 값 미만이면 신뢰도 낮음. */
         @Min(1) int confidenceSessionThreshold,
 
         /** 추정 1RM 산출 대상 반복 횟수 상한. */

@@ -51,7 +51,7 @@ public final class RoutineReason {
         MuscleState lead = basis.lead();
         String name = lead.muscle().label();
         if (newcomer(basis)) {
-            return "아직 기록이 없어서 큰 근육부터 시작해요. 오늘은 " + bundle + " 날이에요.";
+            return "아직 분석할 기록이 없어서 큰 근육부터 시작해요. 오늘은 " + bundle + " 날이에요.";
         }
         // "주 3세트(부족)라서"로 쓰면 좁은 화면에서 괄호 뒤에서 줄이 갈린다
         String measured = name + subject(name) + " 주 " + number(lead.weeklySets()) + "세트로 "
@@ -175,7 +175,7 @@ public final class RoutineReason {
                 .toList();
     }
 
-    /** 기록이 하나도 없는 사람 — 모든 조건이 같아 큰 근육 순서가 묶음을 정했다 */
+    /** 분석에 넣는 세트가 하나도 없는 사람(워밍업이나 GTG만 기록한 사람도) — 모든 조건이 같아 큰 근육 순서가 묶음을 정했다 */
     private static boolean newcomer(Basis basis) {
         return basis.restingBundles().isEmpty() && basis.available().stream()
                 .allMatch(s -> s.lastTrained() == null && s.weeklySets().signum() == 0);

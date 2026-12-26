@@ -210,12 +210,12 @@ export function RecoveryView() {
   const header = (
     <div className={shared.periodBlock}>
       <div className={shared.period}>오늘 회복 상태 · {formatMonthDay(data.date)}</div>
-      <div className={shared.periodSub}>운동한 시각으로 짐작한 값이에요 · 워밍업 제외</div>
+      <div className={shared.periodSub}>운동한 시각으로 짐작한 값이에요 · 워밍업·GTG 제외</div>
     </div>
   )
 
-  // 최근 기록이 하나도 없으면 전부 "회복됨"이다. 틀린 말은 아니지만 알려 줄 게 없으니
-  // 회색 그림과 안내만 둔다
+  // 회복을 계산할 세트가 최근에 하나도 없으면 전부 "회복됨"이다. 틀린 말은 아니지만 알려 줄 게 없으니
+  // 회색 그림과 안내만 둔다. 워밍업이나 GTG만 기록한 사람도 여기로 온다 — 기록이 없다고 하지 않는다(결정 기록 D-35)
   if (muscles.every((m) => m.lastTrainedOn === null)) {
     return (
       <>
@@ -226,8 +226,8 @@ export function RecoveryView() {
             <BodyMap side="back" muscles={muscles} />
           </div>
           <div className={styles.emptyText}>
-            <div className={shared.emptyTitle}>운동을 기록하면 회복 상태가 보여요</div>
-            <div className={shared.emptyBody}>최근에 운동한 부위의 피로도를 그림에 색으로 알려드려요</div>
+            <div className={shared.emptyTitle}>회복을 계산할 최근 기록이 없어요</div>
+            <div className={shared.emptyBody}>워밍업·GTG가 아닌 세트를 기록하면 부위별 피로도를 그림에 색으로 알려드려요</div>
             <button type="button" className={shared.emptyButton} onClick={() => navigate(paths.session)}>
               운동 기록하기
             </button>
@@ -310,7 +310,7 @@ export function RecoveryView() {
                     ? whenLabel(selected.trainedAt, now)
                     : selected.lastTrainedOn !== null && selected.daysSince !== null
                       ? `${formatMonthDay(selected.lastTrainedOn)} · ${agoLabel(selected.daysSince)}`
-                      : '최근 기록이 없어요'}
+                      : '계산할 최근 기록이 없어요'}
                 </dd>
               </div>
               {selected.live > 0 && (
