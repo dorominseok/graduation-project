@@ -49,7 +49,7 @@ export interface ExerciseCard {
   name: string
   measureType: MeasureType
   rows: SetRow[]
-  /** 오늘 루틴의 종목이면 "4세트 × 8~12회". 루틴 밖 종목은 null */
+  /** 그날 루틴의 종목이면 "4세트 × 8~12회". 루틴 밖 종목은 null */
   routineTarget: string | null
 }
 

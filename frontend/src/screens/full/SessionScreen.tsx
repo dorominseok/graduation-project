@@ -1315,7 +1315,7 @@ export function SessionScreen() {
 
           {opened.routineTarget && (
             <div key={`routine-${opened.exerciseId}`} className={`${styles.routineBar} ${slideClass}`}>
-              오늘 루틴 · {opened.routineTarget}
+              {dayKey === serverToday() ? '오늘' : formatDayLabel(dayKey)} 루틴 · {opened.routineTarget}
             </div>
           )}
 
