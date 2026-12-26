@@ -26,6 +26,8 @@ import org.hamcrest.Matchers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -142,6 +144,34 @@ class RoutineApiTest {
                 // 이유 문장도 같은 근거를 적는다 — 어느 쪽이 적은지와 묶음을 정한 부위의 수치
                 .andExpect(jsonPath("$.reason").value(
                         "상체에 비해 하체가 적고 앞허벅지가 주 0세트로 부족해서 오늘은 하체 날이에요."));
+    }
+
+    /**
+     * 균형 판정의 반올림이 그날 묶음을 바꾸지 않는지 본다(결정 기록 D-37). 두 사람은 당기기 한 세트만 다르다 — 회복이 끝난
+     * 같은 날 운동했고, 등도 앞허벅지도 "부족"이라 균형이 아니면 더 모자란 앞허벅지가 먼저다. 전에는 11일째인 이날 18:9가
+     * 11.5 ÷ 5.7 = 2.02배로 계산돼 당기기 날이 됐다.
+     */
+    @ParameterizedTest(name = "밀기 18 : 당기기 {0} → {1}")
+    @CsvSource({
+            "9, QUADS, 앞허벅지가 주 1.3세트로 부족해서 오늘은 하체 날이에요.",
+            "8, BACK,  밀기에 비해 당기기가 적고 등이 주 1.3세트로 부족해서 오늘은 당기기 날이에요.",
+    })
+    @DisplayName("밀기가 정확히 2배면 당기기를 앞세우지 않고, 넘으면 앞세운다")
+    void exactlyTwiceDoesNotPullTheBundle(int pull, String firstMuscle, String reason) throws Exception {
+        LocalDate day = today.minusDays(11);
+        sets(day, benchPress, 6);
+        sets(day, exerciseIdOf("덤벨 숄더프레스"), 6);
+        sets(day, exerciseIdOf("케이블 푸시다운"), 6);
+        sets(day, exerciseIdOf("바벨 로우"), pull - 6);
+        sets(day, exerciseIdOf("페이스풀"), 3);
+        sets(day, barbellCurl, 3);
+        sets(day, exerciseIdOf("바벨 스쿼트"), 2);
+        sets(day, exerciseIdOf("루마니안 데드리프트"), 3);
+
+        createToday()
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.items[0].muscleGroup").value(firstMuscle))
+                .andExpect(jsonPath("$.reason").value(reason));
     }
 
     @Test

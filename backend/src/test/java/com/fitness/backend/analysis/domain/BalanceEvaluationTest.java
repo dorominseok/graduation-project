@@ -28,12 +28,31 @@ class BalanceEvaluationTest {
             "10.0, 20.0, BALANCED,   2.00",   // 큰 쪽이 오른쪽이어도 같은 비율
             "28.0, 18.0, BALANCED,   1.56",
             "10.0, 10.0, BALANCED,   1.00",
+            "1999, 1000, BALANCED,   2.00",   // 반올림하면 셋 다 2.00이지만 판정은 넘었는지로 갈린다 (D-37)
+            "2000, 1000, BALANCED,   2.00",
+            " 810,  404, IMBALANCED, 2.00",   // 2.00495…배
+            "2014, 1000, IMBALANCED, 2.01",
     })
     void evaluatesRatio(String left, String right, BalanceVerdict verdict, String ratio) {
         BalanceEvaluation r = eval(left, right);
         assertEquals(verdict, r.verdict());
         assertEquals(0, r.ratio().compareTo(new BigDecimal(ratio)));
         assertTrue(!r.smallerSideZero());
+    }
+
+    @ParameterizedTest(name = "{0} : {1}, 기준 {2} → {3}")
+    @CsvSource({
+            "3, 2, 1.5,  BALANCED",
+            "3001, 2000, 1.5, IMBALANCED",   // 1.5005배 — 반올림하면 1.50
+            "5, 2, 2.5,  BALANCED",
+            "5, 2, 2.0,  IMBALANCED",
+            "4, 3, 1.33, IMBALANCED",        // 1.3333…배
+    })
+    @DisplayName("기준은 넘겨받은 값을 쓰고, 양쪽을 바꿔도 답이 같다")
+    void usesGivenThresholdBothWays(BigDecimal left, BigDecimal right, BigDecimal threshold, BalanceVerdict verdict) {
+        BalanceEvaluation r = BalanceEvaluation.of(left, right, threshold);
+        assertEquals(verdict, r.verdict());
+        assertEquals(r, BalanceEvaluation.of(right, left, threshold));
     }
 
     @Test

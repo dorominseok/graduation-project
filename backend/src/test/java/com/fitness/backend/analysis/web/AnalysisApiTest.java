@@ -334,6 +334,39 @@ class AnalysisApiTest {
     }
 
     @Test
+    @DisplayName("기간이 8일이어도 정확히 2배면 정상이다 — 반올림한 5.3과 2.6으로 나눠 2.04배가 되지 않는다")
+    void exactlyTwiceIsBalancedOnAnyBasis() throws Exception {
+        LocalDate reference = LocalDate.now().minusDays(1);
+        doneSession(reference.minusDays(7), benchPress, 6);
+        doneSession(reference.minusDays(7), barbellCurl, 3);
+
+        balance(null, reference)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.basisDays").value(8))
+                .andExpect(jsonPath("$.pairs[0].left.weeklySets").value(5.3))
+                .andExpect(jsonPath("$.pairs[0].right.weeklySets").value(2.6))
+                .andExpect(jsonPath("$.pairs[0].ratio").value(2.0))
+                .andExpect(jsonPath("$.pairs[0].verdict").value("BALANCED"));
+    }
+
+    @Test
+    @DisplayName("28일을 벗어난 세트가 빠지면 판정이 달라진다 — 세는 세트가 실제로 바뀐 것이다")
+    void balanceFollowsSetsLeavingTheWindow() throws Exception {
+        LocalDate reference = LocalDate.now().minusDays(1);
+        LocalDate dayBefore = reference.minusDays(1);
+        doneSession(dayBefore.minusDays(27), benchPress, 2);   // 전날까지만 28일 안이다
+        doneSession(reference.minusDays(10), benchPress, 6);
+        doneSession(reference.minusDays(10), barbellCurl, 3);
+
+        balance(null, dayBefore)
+                .andExpect(jsonPath("$.pairs[0].ratio").value(2.67))   // 8 : 3
+                .andExpect(jsonPath("$.pairs[0].verdict").value("IMBALANCED"));
+        balance(null, reference)
+                .andExpect(jsonPath("$.pairs[0].ratio").value(2.0))    // 6 : 3
+                .andExpect(jsonPath("$.pairs[0].verdict").value("BALANCED"));
+    }
+
+    @Test
     @DisplayName("양쪽 다 0이면 균형이 맞는 게 아니라 판정 불가다")
     void bothSidesZeroIsInsufficientData() throws Exception {
         balance(null, null)

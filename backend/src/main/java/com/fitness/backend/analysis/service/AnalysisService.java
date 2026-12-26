@@ -112,7 +112,13 @@ public class AnalysisService {
                 TrainingFrequency.daysForTarget(policy));
     }
 
-    /** 균형 판정. 계산 재료는 부위별 볼륨과 같은 주당 평균 세트다. */
+    /**
+     * 균형 판정. 부위별 볼륨과 같은 기간의 세트를, 주당 평균으로 바꾸지 않고 <b>센 그대로의 합</b>으로 맞댄다
+     * (결정 기록 D-37).
+     *
+     * <p>양쪽을 같은 일수로 나누므로 평균 기간은 비율에서 지워져야 한다. 소수 1자리로 반올림한 주당 평균을 맞대면
+     * 그 오차가 남아, 기록이 그대로인데 하루가 지났다고 정상이던 사람이 불균형이 된다.
+     */
     public BalanceResponse balance(Long userId, Integer weeksParam, LocalDate referenceDateParam) {
         Period period = period(userId, weeksParam, referenceDateParam);
         Aggregate aggregate = aggregate(userId, period);
@@ -123,9 +129,11 @@ public class AnalysisService {
             SideResponse left = toSide(pair.left(), aggregate, period.basisDays());
             SideResponse right = toSide(pair.right(), aggregate, period.basisDays());
             // 부위당 평균의 비율 = 왼쪽 합 × 오른쪽 부위 수 ÷ (오른쪽 합 × 왼쪽 부위 수).
-            // 반올림한 평균끼리 나누지 않고 합에 곱해 맞대야 3 대 3인 밀기/당기기가 전과 같은 값이 된다
-            BigDecimal leftScaled = left.weeklySets().multiply(BigDecimal.valueOf(pair.right().components().size()));
-            BigDecimal rightScaled = right.weeklySets().multiply(BigDecimal.valueOf(pair.left().components().size()));
+            // 부위 수로 나누는 대신 상대편 부위 수를 곱하면 정수로 남아 오차가 없다
+            BigDecimal leftScaled = BigDecimal.valueOf(
+                    aggregate.total(pair.left()) * pair.right().components().size());
+            BigDecimal rightScaled = BigDecimal.valueOf(
+                    aggregate.total(pair.right()) * pair.left().components().size());
             BalanceEvaluation evaluation = BalanceEvaluation.of(leftScaled, rightScaled, threshold);
 
             pairs.add(new PairResponse(
@@ -198,16 +206,13 @@ public class AnalysisService {
     }
 
     private SideResponse toSide(BalanceSide side, Aggregate aggregate, int basisDays) {
-        long total = 0;
-        for (MuscleGroup component : side.components()) {
-            total += aggregate.total(component);
-        }
+        long total = aggregate.total(side);
         // 부위 수만큼 일수를 늘려 나누면 부위당 주 평균이다 (합 × 7 ÷ (일수 × 부위 수))
         BigDecimal perMuscle = weeklyAverage(total, basisDays * side.components().size());
         return new SideResponse(side, side.label(), weeklyAverage(total, basisDays), perMuscle, side.components());
     }
 
-    /** 세트가 많은 쪽. 양쪽 다 0이면 가릴 것이 없어 {@code null}이고, 같으면 왼쪽으로 둔다. */
+    /** 부위당 세트가 많은 쪽. 부위 수를 맞춘 합으로 견준다. 양쪽 다 0이면 가릴 것이 없어 {@code null}이고, 같으면 왼쪽으로 둔다. */
     private BalanceSide biggerSide(BalancePair pair, BigDecimal left, BigDecimal right) {
         if (left.signum() == 0 && right.signum() == 0) {
             return null;
@@ -264,6 +269,10 @@ public class AnalysisService {
 
         long total(MuscleGroup group) {
             return totals.getOrDefault(group, 0L);
+        }
+
+        long total(BalanceSide side) {
+            return side.components().stream().mapToLong(this::total).sum();
         }
     }
 }
