@@ -16,6 +16,7 @@ import { useAuth } from '../../auth'
 import { formatDuration, formatRest } from '../../app/dates'
 import { paths } from '../../app/paths'
 import { primeSound } from '../../app/restAlert'
+import { serverToday } from '../../app/today'
 import {
   bodyWeightField,
   bodyWeightOf,
@@ -32,20 +33,22 @@ import type { BodyWeightField } from './bodyWeight'
 import { EditQueue } from './editQueue'
 import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
+import { lastPerformanceOf } from './lastPerformance'
 import { NumberField } from './NumberField'
 import { RestField } from './RestField'
 import { GTG_ROUND, roundLabel, roundRank } from './rounds'
+import { planSourceOf, readDraft, saveDraft } from './sessionDraft'
+import type { DraftSlot } from './sessionDraft'
 import { describeSet, trimNumber } from './setFormat'
 import {
   buildCards,
   byRound,
+  cardKey,
   emptyRow,
   MAX_ROUND,
-  lastPerformanceOf,
-  loadDraft,
+  mergeAdded,
   routineKeyOf,
   rowsFromLast,
-  saveDraft,
   savedCards,
 } from './sessionPlan'
 import type { ExerciseCard, SetRow } from './sessionPlan'
@@ -79,9 +82,27 @@ function isUnsure(err: unknown): boolean {
 }
 
 /** 서버에 있는 그 세트. 없으면 null */
-async function readSet(sessionId: number, clientSetId: string): Promise<(SetValues & { id: number }) | null> {
+async function readSet(
+  sessionId: number,
+  clientSetId: string,
+): Promise<(SetValues & { id: number; recordedAt: string }) | null> {
   const { exercises } = await workoutApi.getSession(sessionId)
   return exercises.flatMap((group) => group.sets).find((set) => set.clientSetId === clientSetId) ?? null
+}
+
+/** 임시 저장을 못 한다고 알렸는지. 저장 공간이 없으면 고칠 때마다 실패하므로 앱을 켠 동안 한 번만 알린다 */
+let draftFailureTold = false
+
+/** 열어서 만든 기록과 카드 */
+interface OpenedRecord {
+  session: WorkoutSession
+  cards: ExerciseCard[]
+  /** 임시 저장할 자리. 로그인이 풀렸으면 없다 */
+  slot: DraftSlot | null
+  /** 남아 있던 것을 다 되살렸는지. 아니면 사용자가 손대기 전에는 임시 저장을 덮지 않는다 */
+  complete: boolean
+  /** 루틴을 읽지 못했고 여기 남은 계획도 없다 */
+  routineError: unknown
 }
 
 /**
@@ -166,8 +187,8 @@ function formatDayLabel(key: string): string {
  * <p>시작·종료가 없다. 들어오면 그날 기록을 열고(없으면 서버가 만든다), 체크한 세트가 그
  * 자리에서 쌓인다. 세트 없이 나가면 빈 기록이 남지만 목록·달력·횟수에는 나오지 않는다.
  *
- * <p>오늘 루틴이 있으면 열 때마다 "체크한 세트 + 루틴의 남은 계획"으로 카드를 다시 만든다. 여기서 뺀
- * 루틴 종목은 그날 계속 빠져 있다가, 루틴의 "이 루틴으로 기록"으로 들어오면 다시 나온다.
+ * <p>오늘 루틴이 있으면 열 때마다 "체크한 세트 + 루틴의 남은 계획"으로 카드를 다시 만든다. 자정을 넘겨 이어서 하는 어제
+ * 운동도 그렇다(결정 기록 D-40). 여기서 뺀 루틴 종목은 그날 계속 빠져 있다가, 루틴의 "이 루틴으로 기록"으로 들어오면 다시 나온다.
  */
 export function SessionScreen() {
   const navigate = useNavigate()
@@ -200,8 +221,9 @@ export function SessionScreen() {
   const [session, setSession] = useState<WorkoutSession | null>(null)
   const [cards, setCards] = useState<ExerciseCard[]>([])
   const [loading, setLoading] = useState(true)
-  // 카드를 만든 루틴의 모양. 임시 저장에 같이 적어 두고, 루틴이 바뀌었는지 다음에 열 때 본다
-  const [routineKey, setRoutineKey] = useState<string | null>(null)
+  // 카드를 임시 저장할 자리. 기록을 열지 못했으면 없다 — 못 읽은 것을 빈 계획으로 저장하지 않게.
+  // untouched는 아직 덮으면 안 되는 카드다. 이것 그대로면 저장하지 않고, 하나라도 바뀌면 저장한다
+  const [draft, setDraft] = useState<{ slot: DraftSlot; loaded: ExerciseCard[]; untouched: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
 
   // 펼친 세트와 방금 저장된 세트. 둘 다 clientSetId로 가리킨다.
@@ -278,53 +300,114 @@ export function SessionScreen() {
     setParams(next, { replace: true })
   }, [pickParam, params, setParams])
 
-  // 그날 기록을 연다. id로 들어왔으면 그 기록, 아니면 날짜(없으면 오늘)의 기록이다
+  /**
+   * 그날 기록을 읽어 카드를 만든다. id로 들어왔으면 그 기록, 아니면 날짜(없으면 서버가 고른 오늘)의 기록이다. 계획은 지금 하는
+   * 운동에만 펼치고, 지난 날은 한 것만 보인다({@link planSourceOf})
+   */
+  const openRecord = useCallback(async (): Promise<OpenedRecord> => {
+    // 서버가 고르기 전의 시각으로 본다. 답을 기다리는 사이 30분이 지나 서버와 갈리지 않게
+    const now = new Date()
+    const opened = sessionIdParam
+      ? await workoutApi.getSession(Number(sessionIdParam))
+      : await workoutApi.openDay(dateParam ? { performedOn: dateParam } : {})
+    const { performedOn, routineId } = opened
+    if (userId === null) return { session: opened, cards: savedCards(opened), slot: null, complete: false, routineError: null }
+
+    const plan = readDraft(userId, performedOn, 'plan')
+    const source = planSourceOf(opened, plan.draft, now)
+    const left = source === null ? readDraft(userId, performedOn, 'record') : plan
+    let routine: Routine | null = null
+    let routineError: unknown = null
+    if (routineId !== null && source === 'routine') {
+      routine = await routineApi.get(routineId).catch((err: unknown) => {
+        routineError = err
+        return null
+      })
+    }
+    // 루틴을 읽지 않았으면 여기 남은 그 루틴의 계획을 그대로 쓴다
+    const leftKey = left.draft?.routineKey?.startsWith(`${routineId}/`) ? left.draft.routineKey : null
+    const planKey = routine ? routineKeyOf(routine) : leftKey
+    const cards = await buildCards(opened, routine, left.draft, lastPerformanceOf, {
+      restoreRoutine: restoreRoutine.current && performedOn === serverToday(),
+      planKey,
+    }).catch((err: unknown) => {
+      console.error('카드 만들기 실패', err)
+      return null
+    })
+    return {
+      session: opened,
+      cards: cards ?? savedCards(opened),
+      slot: { userId, performedOn, kind: source === null ? 'record' : 'plan', routineKey: planKey },
+      complete:
+        cards !== null && source !== null && !left.damaged && (routineId === null || routine !== null || leftKey !== null),
+      routineError: leftKey === null ? routineError : null,
+    }
+  }, [sessionIdParam, dateParam, userId])
+
+  // 지금 보려는 기록. 다른 날로 옮기거나 화면을 떠나면 바뀐다 — 그 뒤에 온 답은 화면에 쓰지 않는다
+  const place = useRef<object | null>(null)
+  // 화면에 있는 카드의 기록과, 여는 중인 요청. 상태는 다음에 그릴 때 바뀌어서 기다리는 함수가 바로 볼 수 없다
+  const shown = useRef<OpenedRecord | null>(null)
+  const opening = useRef<Promise<WorkoutSession> | null>(null)
+
+  /** 기록을 열어 화면에 놓는다. {@code keepAdded}면 기록 없이 넣어 둔 종목을 남긴다 */
+  const show = useCallback(
+    (keepAdded: boolean): Promise<WorkoutSession> => {
+      const here = place.current
+      const work = (async () => {
+        const next = await openRecord()
+        if (place.current !== here) return next.session
+        restoreRoutine.current = false
+        shown.current = next
+        // 기록·카드를 한 번에 바꾼다. 날짜를 옮길 때 기록만 먼저 바뀌면 앞 날짜의 카드가
+        // 새 날짜의 임시 저장으로 써진다
+        setSession(next.session)
+        setDraft(next.slot && { slot: next.slot, loaded: next.cards, untouched: !next.complete })
+        setCards((mine) => (keepAdded ? mergeAdded(next.cards, mine) : next.cards))
+        if (!keepAdded) {
+          setExtraRounds([])
+          setSelectedRound(null)
+        }
+        if (isApiError(next.routineError)) showToast({ message: next.routineError.message, tone: 'danger' })
+        return next.session
+      })()
+      opening.current = work
+      const done = () => {
+        if (opening.current === work) opening.current = null
+      }
+      work.then(done, done)
+      return work
+    },
+    [openRecord, showToast],
+  )
+
   useEffect(() => {
-    let alive = true
+    const here = {}
+    place.current = here
     void (async () => {
       try {
         // 방금 고치고 나갔다 돌아왔으면 그 저장이 끝난 뒤에 읽는다 — 먼저 읽으면 옛 값이 보인다
         await edits.idle(SAVE_WAIT_MS)
-        if (!alive) return
-        const current = sessionIdParam
-          ? await workoutApi.getSession(Number(sessionIdParam))
-          : await workoutApi.openDay(dateParam ? { performedOn: dateParam } : {})
-        if (!alive) return
-        // 루틴 계획은 오늘 것만 펼친다. 지난 날은 한 것만 보인다
-        let routine: Routine | null = null
-        if (current.routineId !== null && current.performedOn === toDateString(new Date())) {
-          routine = await routineApi.get(current.routineId).catch(() => null)
-        }
-        const draft = userId === null ? null : loadDraft(userId, current.performedOn)
-        const built = await buildCards(current, routine, draft, restoreRoutine.current).catch(() =>
-          savedCards(current),
-        )
-        if (!alive) return
-        restoreRoutine.current = false
-        // 기록·카드를 한 번에 바꾼다. 날짜를 옮길 때 기록만 먼저 바뀌면 앞 날짜의 카드가
-        // 새 날짜의 임시 저장으로 써진다
-        setSession(current)
-        setRoutineKey(routineKeyOf(routine))
-        setCards(built)
-        setExtraRounds([])
-        setSelectedRound(null)
+        if (place.current === here) await show(false)
       } catch (err) {
-        if (isApiError(err)) showToast({ message: err.message, tone: 'danger' })
+        if (place.current === here && isApiError(err)) showToast({ message: err.message, tone: 'danger' })
       } finally {
-        if (alive) setLoading(false)
+        if (place.current === here) setLoading(false)
       }
     })()
     return () => {
-      alive = false
+      if (place.current === here) place.current = null
     }
-  }, [sessionIdParam, dateParam, userId, showToast])
+  }, [show, showToast])
 
-  // 카드가 바뀔 때마다 체크하지 않은 행을 임시 저장한다. 다 만들기 전에 쓰면 빈 목록이 덮어쓴다
-  const performedOn = session?.performedOn ?? null
+  // 카드가 바뀔 때마다 체크하지 않은 행을 임시 저장한다. 기록을 열지 못했으면 자리가 없어 저장하지 않는다
   useEffect(() => {
-    if (loading || userId === null || performedOn === null) return
-    saveDraft(userId, performedOn, routineKey, cards)
-  }, [cards, loading, userId, performedOn, routineKey])
+    if (!draft || (draft.untouched && cards === draft.loaded)) return
+    if (saveDraft(draft.slot, cards) || draftFailureTold || cards === draft.loaded) return
+    if (!cards.some((card) => card.rows.some((row) => row.savedId === null))) return
+    draftFailureTold = true
+    showToast({ message: '체크하지 않은 세트를 임시 저장하지 못했어요. 이 화면을 나가면 사라져요', tone: 'danger' })
+  }, [cards, draft, showToast])
 
   // 종목을 펼쳤을 때만 읽는다. 목록 화면에서는 지표를 보여주지 않는다.
   const sessionId = session?.id ?? null
@@ -408,13 +491,19 @@ export function SessionScreen() {
    * 종목을 카드로 넣는다. 같은 날 다른 회차에서 한 종목이면 그 카드의 값으로, 아니면 직전 기록으로 행을 채운다. 둘 다 없으면
    * 빈 행 하나. 같은 카드(종목, 회차)가 이미 있으면 넣지 않는다 — 연달아 고른 요청이 겹쳐도 카드가 둘이 되지 않게
    */
-  const addExercise = useCallback(async (exercise: Exercise, round: number, sameDayRows: SetRow[] | null) => {
+  const addExercise = async (exercise: Exercise, round: number, sameDayRows: SetRow[] | null) => {
+    // 들어올 때 기록을 열지 못했으면 지금 다시 연다. 열리면 남아 있던 계획이 돌아오고 고른 종목은 그 뒤에 붙는다
+    const here = place.current
+    if (!shown.current) await ensureSession().catch(() => undefined)
+    if (place.current !== here) return
+    const at = shown.current
     let rows: SetRow[]
     if (sameDayRows && sameDayRows.length > 0) {
       rows = sameDayRows.map((row) => ({
         ...row,
         clientSetId: crypto.randomUUID(),
         savedId: null,
+        recordedAt: null,
         wasSaved: false,
         // 체중은 베끼지 않는다. 새 카드의 체중 칸이 정한다
         bodyWeightKg: null,
@@ -425,6 +514,8 @@ export function SessionScreen() {
       const last = await lastPerformanceOf(exercise.id, round === GTG_ROUND)
       rows = last !== null && last.sets.length > 0 ? rowsFromLast(last.sets) : [emptyRow()]
     }
+    // 직전 기록을 기다리는 사이 다른 날로 옮겼으면 그날 카드에 넣지 않는다
+    if (shown.current !== at) return
 
     setCards((prev) =>
       prev.some((card) => card.exerciseId === exercise.id && card.round === round)
@@ -441,7 +532,7 @@ export function SessionScreen() {
             },
           ]),
     )
-  }, [])
+  }
 
   // 고른 순서대로 카드가 쌓이게 앞의 추가가 끝난 뒤 넣는다. 직전 기록을 읽는 시간이 종목마다 달라
   // 연달아 고르면 순서가 뒤바뀐다
@@ -503,10 +594,8 @@ export function SessionScreen() {
 
   /** 그날 기록. 들어올 때 열지 못했으면(신호가 약했으면) 지금 다시 연다 */
   const ensureSession = async (): Promise<WorkoutSession> => {
-    if (session) return session
-    const opened = await workoutApi.openDay(dateParam ? { performedOn: dateParam } : {})
-    setSession(opened)
-    return opened
+    // 여는 중이면 그것을 기다린다. 둘이 같이 열면 늦게 온 쪽이 먼저 온 쪽의 카드를 바꾼다
+    return session ?? shown.current?.session ?? opening.current ?? show(true)
   }
 
   const updateRow = (cardIndex: number, rowIndex: number, patch: Partial<SetRow>) => {
@@ -619,7 +708,7 @@ export function SessionScreen() {
     record
       ? isInProgress(record, new Date())
       : dateParam
-        ? dateParam === toDateString(new Date())
+        ? dateParam === serverToday()
         : !sessionIdParam
   const inProgress = inProgressNow()
 
@@ -637,7 +726,7 @@ export function SessionScreen() {
       if (!session) return
       setBusy(true)
       if (await deleteSaved(session.id, { ...row, savedId: row.savedId })) {
-        updateRowById(row.clientSetId, () => ({ savedId: null, wasSaved: true }))
+        updateRowById(row.clientSetId, () => ({ savedId: null, recordedAt: null, wasSaved: true }))
         bumpStats()
       }
       setBusy(false)
@@ -676,7 +765,7 @@ export function SessionScreen() {
         // 맨몸·어시스트 종목은 그때 몸무게를 함께(결정 기록 D-26). 모르면 비운다
         bodyWeightKg,
       })
-      const saved: SetValues & { id: number } = await edits.track(request).catch(async (err: unknown) => {
+      const saved: SetValues & { id: number; recordedAt: string } = await edits.track(request).catch(async (err: unknown) => {
         // 응답만 잃었을 수 있다. 서버에 있으면 저장된 것이다
         const found = isUnsure(err) ? await readSet(target.id, row.clientSetId).catch(() => null) : null
         if (found === null) throw err
@@ -695,7 +784,13 @@ export function SessionScreen() {
           .filter((key) => wanted[key] !== saved[key] && (wanted[key] !== null || key === 'targetReps'))
           .map((key) => [key, wanted[key]]),
       )
-      updateRowById(row.clientSetId, () => ({ savedId: saved.id, wasSaved: false, bodyWeightKg: saved.bodyWeightKg, ...change }))
+      updateRowById(row.clientSetId, () => ({
+        savedId: saved.id,
+        recordedAt: saved.recordedAt,
+        wasSaved: false,
+        bodyWeightKg: saved.bodyWeightKg,
+        ...change,
+      }))
       if (Object.keys(change).length > 0) sendPatch(target.id, { ...row, ...valuesOf(saved), savedId: saved.id }, change, true)
       bumpStats()
       setFlashId(row.clientSetId)
@@ -814,6 +909,7 @@ export function SessionScreen() {
               ...last,
               clientSetId: crypto.randomUUID(),
               savedId: null,
+              recordedAt: null,
               wasSaved: false,
               // 저장된 세트의 체중은 베끼지 않는다. 칸에 보이는 값이 들어간다
               bodyWeightKg: isRecorded(last) ? null : last.bodyWeightKg,
@@ -875,7 +971,7 @@ export function SessionScreen() {
 
   /**
    * 끌어서 순서를 바꿨을 때(「운동기록_방식_설계서」 3.2). 화면은 바로 바꾸고 서버에 순서를 남긴다 — 지난 기록도
-   * 이 순서로 보이게(브라우저 임시 저장은 그날 하루만이다). 세트 없는 계획 종목의 자리도 같이 보낸다
+   * 이 순서로 보이게(브라우저 임시 저장은 다음 날까지다). 세트 없는 계획 종목의 자리도 같이 보낸다
    */
   const moveCard = (from: number, to: number) => {
     // 끌기는 보이는 카드(고른 회차) 안의 자리다. 한 회차의 카드는 붙어 있어서 전체 목록의 자리로 바꿔 그대로 옮긴다
@@ -910,6 +1006,7 @@ export function SessionScreen() {
 
   const removeCard = async (cardIndex: number) => {
     const card = cards[cardIndex]
+    const at = shown.current
     if (session) {
       // 세트를 하나씩 지우면 중간에 끊겼을 때 일부만 남는다.
       try {
@@ -920,8 +1017,9 @@ export function SessionScreen() {
         return
       }
     }
-    setCards((prev) => prev.filter((_, ci) => ci !== cardIndex))
     setRemoveTarget(null)
+    // 지우는 동안 다른 날로 옮겼거나 순서가 바뀌었을 수 있다
+    if (shown.current === at) setCards((prev) => prev.filter((it) => cardKey(it) !== cardKey(card)))
   }
 
   /**
@@ -930,7 +1028,7 @@ export function SessionScreen() {
    */
   const goToDay = (delta: number) => {
     const target = shiftDate(dayKey, delta)
-    if (target > toDateString(new Date())) {
+    if (target > serverToday()) {
       showToast({ message: '아직 오지 않은 날은 기록할 수 없어요', tone: 'danger' })
       return
     }
@@ -968,7 +1066,7 @@ export function SessionScreen() {
    */
   const listParams: Record<string, string> = dateParam ? { date: dateParam } : {}
   const cardParams = (card: { exerciseId: number; round: number }): Record<string, string> => ({
-    ...(dateParam ? { date: dateParam } : {}),
+    ...listParams,
     exercise: String(card.exerciseId),
     ...(card.round !== 1 ? { round: String(card.round) } : {}),
   })
@@ -1016,7 +1114,7 @@ export function SessionScreen() {
     return dx < 0 ? 'next' : 'prev'
   }
 
-  const dayKey = session?.performedOn ?? dateParam ?? toDateString(new Date())
+  const dayKey = session?.performedOn ?? dateParam ?? serverToday()
   // 머리말 아래 한 줄. 시간은 사후 입력만 있는 날이면 없다
   const duration = session?.effectiveDurationSec ?? null
   const daySummary =

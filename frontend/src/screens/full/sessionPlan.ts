@@ -1,13 +1,13 @@
-import { exerciseApi, isApiError } from '../../api'
-import type { CardRef, LastPerformance, MeasureType, Routine, RoutineItem, WorkoutSession } from '../../api'
-import { activeItems, repRangeLabel } from '../routine/format'
-import { roundRank } from './rounds'
+import type { CardRef, LastPerformance, MeasureType, Routine, RoutineItem, WorkoutSession } from '../../api/types'
+import { activeItems, repRangeLabel } from '../routine/format.ts'
+import { roundRank } from './rounds.ts'
+import type { Draft } from './sessionDraft.ts'
 
 /**
- * 기록 화면의 카드 만들기 — 체크한 세트 + 오늘 루틴의 남은 계획 + 브라우저 임시 저장.
+ * 기록 화면의 카드 만들기 — 체크한 세트 + 루틴의 남은 계획 + 브라우저 임시 저장({@link Draft}).
  *
  * <p>계획 줄은 서버에 저장하지 않는다. 루틴 계획은 `routine_items`에 있으니 열 때마다 "계획 − 체크한
- * 세트"로 다시 만들고, 루틴 밖에서 추가한 종목과 체크 전에 고친 값만 브라우저에 그날까지 둔다.
+ * 세트"로 다시 만들고, 루틴 밖에서 추가한 종목과 체크 전에 고친 값은 브라우저에만 둔다.
  * 계획이 `workout_sets`에 섞이지 않아야 분석이 하지 않은 운동을 세지 않는다.
  */
 
@@ -28,6 +28,8 @@ export interface SetRow {
   restSec: number
   /** 저장된 세트의 서버 id. null이면 아직 계획 행이다 */
   savedId: number | null
+  /** 저장된 시각(서버). 체크를 풀었다 다시 하면 같은 {@code clientSetId}로 시각만 바뀐다 */
+  recordedAt: string | null
   /** 체크를 푼 세트. 서버에서는 지웠지만 값이 정해져 있던 세트라, 다시 체크하면 체중(없으면 없는 대로)을 그대로 쓴다(D-33) */
   wasSaved: boolean
   /**
@@ -76,6 +78,7 @@ export function emptyRow(): SetRow {
     targetReps: null,
     restSec: DEFAULT_REST_SEC,
     savedId: null,
+    recordedAt: null,
     wasSaved: false,
     bodyWeightKg: null,
   }
@@ -95,19 +98,10 @@ export function rowsFromLast(sets: LastPerformance['sets']): SetRow[] {
     targetReps: null,
     restSec: DEFAULT_REST_SEC,
     savedId: null,
+    recordedAt: null,
     wasSaved: false,
     bodyWeightKg: null,
   }))
-}
-
-/** 직전 기록(GTG 카드면 지난 GTG). 프리필은 편의 기능이라 못 읽어도 기록은 계속할 수 있어야 한다 */
-export async function lastPerformanceOf(exerciseId: number, gtg = false): Promise<LastPerformance | null> {
-  try {
-    return await exerciseApi.getLastPerformance(exerciseId, gtg)
-  } catch (err) {
-    if (!isApiError(err)) throw err
-    return null
-  }
 }
 
 /** 그날 기록의 저장된 세트를 카드로 */
@@ -127,6 +121,7 @@ export function savedCards(session: WorkoutSession): ExerciseCard[] {
       targetReps: set.targetReps,
       restSec: DEFAULT_REST_SEC,
       savedId: set.id,
+      recordedAt: set.recordedAt,
       wasSaved: false,
       bodyWeightKg: set.bodyWeightKg ?? null,
     })),
@@ -148,15 +143,18 @@ export function routineKeyOf(routine: Routine | null): string | null {
     .join(',')}`
 }
 
+/** 그 종목의 직전 기록을 읽는 함수. 없거나 못 읽으면 null */
+type LastOf = (exerciseId: number) => Promise<LastPerformance | null>
+
 /**
  * 루틴 항목 하나를 카드로. 이미 체크한 세트는 그대로 두고, 덜 한 만큼 계획 행을 붙인다.
  * 해 본 종목은 지난 본세트 값으로 채우고(세트가 더 필요하면 마지막 세트를 이어서), 처음인 종목은
  * 빈 칸이다.
  */
-async function routineCard(item: RoutineItem, saved: ExerciseCard | undefined): Promise<ExerciseCard> {
+async function routineCard(item: RoutineItem, saved: ExerciseCard | undefined, lastOf: LastOf): Promise<ExerciseCard> {
   const savedRows = saved?.rows ?? []
   const remaining = Math.max(0, item.plannedSets - savedRows.filter((row) => !row.isWarmup).length)
-  const last = item.firstTime ? null : await lastPerformanceOf(item.exerciseId)
+  const last = item.firstTime ? null : await lastOf(item.exerciseId)
   const working = last?.sets.filter((set) => !set.isWarmup) ?? []
 
   const planRows: SetRow[] = []
@@ -176,78 +174,9 @@ async function routineCard(item: RoutineItem, saved: ExerciseCard | undefined): 
   }
 }
 
-// ── 브라우저 임시 저장
-
-interface Draft {
-  /** 저장한 날. 자정이 지나면 버린다 — 임시 저장은 그날만이다 */
-  savedOn: string
-  routineKey: string | null
-  /** 카드 순서와 체크하지 않은 행. 저장된 행은 서버가 진실이라 넣지 않는다 */
-  cards: ExerciseCard[]
-}
-
-const DRAFT_PREFIX = 'session-draft'
-
-function toDateString(date: Date): string {
-  return date.toLocaleDateString('sv-SE')
-}
-
-function draftKey(userId: number, performedOn: string): string {
-  return `${DRAFT_PREFIX}:${userId}:${performedOn}`
-}
-
-/** 그날 임시 저장. 없거나, 어제 저장한 것이거나, 읽을 수 없으면 null */
-export function loadDraft(userId: number, performedOn: string): Draft | null {
-  try {
-    const raw = localStorage.getItem(draftKey(userId, performedOn))
-    if (!raw) return null
-    const draft = JSON.parse(raw) as Draft
-    if (draft.savedOn !== toDateString(new Date()) || !Array.isArray(draft.cards)) return null
-    // 실패 세트(2026-11-28) 전에 남긴 임시 저장에는 목표 칸이, 회차(D-22) 전에 남긴 것에는 회차가 없다
-    return {
-      ...draft,
-      cards: draft.cards.map((card) => ({
-        ...card,
-        round: card.round ?? 1,
-        // 몸무게(D-26) 전에 남긴 것에는 몸무게가, D-33 전에 남긴 것에는 체크를 푼 표시가 없다
-        rows: card.rows.map((row) => ({
-          ...row,
-          targetReps: row.targetReps ?? null,
-          wasSaved: row.wasSaved ?? false,
-          bodyWeightKg: row.bodyWeightKg ?? null,
-        })),
-      })),
-    }
-  } catch {
-    return null
-  }
-}
-
-/** 체크하지 않은 행만 남긴다. 오늘 아닌 날 저장한 다른 임시 저장은 이참에 지운다 */
-export function saveDraft(userId: number, performedOn: string, routineKey: string | null, cards: ExerciseCard[]) {
-  const today = toDateString(new Date())
-  const draft: Draft = {
-    savedOn: today,
-    routineKey,
-    cards: cards.map((card) => ({ ...card, rows: card.rows.filter((row) => row.savedId === null) })),
-  }
-  try {
-    localStorage.setItem(draftKey(userId, performedOn), JSON.stringify(draft))
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const key = localStorage.key(i)
-      if (!key?.startsWith(`${DRAFT_PREFIX}:`)) continue
-      const stale = JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<Draft>
-      if (stale.savedOn !== today) localStorage.removeItem(key)
-    }
-  } catch {
-    // 저장하지 못해도 기록은 계속된다. 화면을 떠나면 체크하지 않은 행만 사라진다
-  }
-}
-
 /**
  * 사용자가 끌어서 정한 순서(서버의 `cardOrder`)대로 놓는다. 거기 없는 카드는 뒤에 지금 순서대로.
- * 임시 저장이 있으면 그 순서가 이미 이 기기에서 정한 것이라 쓰지 않는다 — 다른 기기에서 열거나 다음 날 지난 기록을
- * 열 때 쓴다(임시 저장은 그날 하루만이다)
+ * 임시 저장이 있으면 그 순서가 이미 이 기기에서 정한 것이라 쓰지 않는다 — 다른 기기에서 열거나 지난 기록을 열 때 쓴다
  */
 function byCardOrder(cards: ExerciseCard[], order: CardRef[] | undefined): ExerciseCard[] {
   if (!order || order.length === 0) return cards
@@ -271,12 +200,15 @@ function byCardOrder(cards: ExerciseCard[], order: CardRef[] | undefined): Exerc
  *
  * 어느 쪽이든 서버에 저장된 세트는 빠짐없이 들어간다. 다른 기기에서 체크한 세트도 보여야 한다.
  * 카드는 (종목, 회차)로 맞추고, 마지막에 회차 순으로 세운다.
+ *
+ * @param planKey 펼칠 계획의 모양. 루틴을 읽지 못했으면 임시 저장에 남은 그 루틴의 것을 준다 — 고쳐 둔 카드를 버리지 않게
  */
 export async function buildCards(
   session: WorkoutSession,
   routine: Routine | null,
   draft: Draft | null,
-  restoreRoutine = false,
+  lastOf: LastOf,
+  { restoreRoutine = false, planKey = routineKeyOf(routine) }: { restoreRoutine?: boolean; planKey?: string | null } = {},
 ): Promise<ExerciseCard[]> {
   const saved = new Map(savedCards(session).map((card) => [cardKey(card), card]))
   // 저장 응답이 오기 전에 화면을 떠나면 그 줄이 체크 전 상태로 임시 저장에 남는다. 서버에 있는 줄은
@@ -289,7 +221,7 @@ export async function buildCards(
     return card
   }
 
-  if (draft && draft.routineKey === routineKeyOf(routine)) {
+  if (draft && draft.routineKey === planKey) {
     const cards = draft.cards.map((card) => ({
       ...card,
       rows: [...(take(cardKey(card))?.rows ?? []), ...unsaved(card.rows)],
@@ -300,7 +232,7 @@ export async function buildCards(
         ? await Promise.all(
             activeItems(routine)
               .filter((item) => !shown.has(cardKey({ exerciseId: item.exerciseId, round: 1 })))
-              .map((item) => routineCard(item, take(cardKey({ exerciseId: item.exerciseId, round: 1 })))),
+              .map((item) => routineCard(item, take(cardKey({ exerciseId: item.exerciseId, round: 1 })), lastOf)),
           )
         : []
     return byRound([...cards, ...restored, ...saved.values()])
@@ -308,7 +240,9 @@ export async function buildCards(
 
   const routineCards = routine
     ? await Promise.all(
-        activeItems(routine).map((item) => routineCard(item, take(cardKey({ exerciseId: item.exerciseId, round: 1 })))),
+        activeItems(routine).map((item) =>
+          routineCard(item, take(cardKey({ exerciseId: item.exerciseId, round: 1 })), lastOf),
+        ),
       )
     : []
   const cards = byCardOrder([...routineCards, ...saved.values()], session.cardOrder)
@@ -320,4 +254,18 @@ export async function buildCards(
     else cards.push({ ...extra, rows: unsaved(extra.rows) })
   }
   return byRound(cards)
+}
+
+/** 기록을 열지 못한 채 넣은 종목을, 뒤늦게 연 카드에 더한다. 비운 채로 바꾸면 남아 있던 계획이나 방금 넣은 것 중 하나가 사라진다 */
+export function mergeAdded(opened: ExerciseCard[], mine: ExerciseCard[]): ExerciseCard[] {
+  if (mine.length === 0) return opened
+  const added = new Map(mine.map((card) => [cardKey(card), card]))
+  const cards = opened.map((card) => {
+    const same = added.get(cardKey(card))
+    if (!same) return card
+    added.delete(cardKey(card))
+    const shown = new Set(card.rows.map((row) => row.clientSetId))
+    return { ...card, rows: [...card.rows, ...same.rows.filter((row) => !shown.has(row.clientSetId))] }
+  })
+  return byRound([...cards, ...added.values()])
 }

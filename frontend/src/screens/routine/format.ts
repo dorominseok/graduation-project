@@ -1,4 +1,4 @@
-import type { FeedbackRating, FeedbackReason, Routine, RoutineItem } from '../../api'
+import type { FeedbackRating, FeedbackReason, Routine, RoutineItem } from '../../api/types'
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
 
