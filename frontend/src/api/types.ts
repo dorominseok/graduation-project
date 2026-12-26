@@ -435,7 +435,7 @@ export interface MuscleVolume {
   periodFrom: string
   periodTo: string
   /**
-   * 주당 평균을 낼 때 나눈 일수. 기록이 4주 미만이면 첫 기록일부터 센
+   * 주당 평균을 낼 때 나눈 일수. 본세트를 시작한 지 4주가 안 됐으면 처음 한 날부터 센
    * 일수(최소 7), 아니면 28. 기록이 짧은 사람을 28일로 나누면 판정이 희석된다
    */
   basisDays: number
@@ -444,7 +444,7 @@ export interface MuscleVolume {
   shoulderSplitResolved: boolean
   confidence: {
     level: 'LOW' | 'NORMAL'
-    /** 최근 집계 기간에 일반 운동을 기록한 날 수. GTG만 한 날은 빠지고 워밍업만 한 날은 들어간다 — 기록 목록의 날 수와 다를 수 있다 */
+    /** 최근 집계 기간에 본세트를 한 날 수. 워밍업만·GTG만 한 날은 빠진다 — 기록 목록의 날 수와 다를 수 있다 */
     workoutDayCount: number
     threshold: number
     /** LOW일 때만 온다 */
@@ -479,7 +479,7 @@ export interface MuscleVolume {
    * 일주일에 담을 수 있는 양이 일수에 묶인다 — 주 3일이면 부위당 주 6세트가 최대다
    */
   frequency: {
-    /** 일반 운동을 기록한 날이 적어 모르면 false. 그때 daysPerWeek는 기본값이다 */
+    /** 본세트를 한 날이 적어 모르면 false. 그때 daysPerWeek는 기본값이다 */
     known: boolean
     daysPerWeek: number
     dailyMaxSets: number
@@ -746,7 +746,7 @@ export interface Routine {
   reason: string | null
   /** 종목·순서를 그렇게 고른 이유 한 문장. LLM이 쓰면 숫자가 없다 */
   comment: string
-  /** 일반 운동을 기록한 날이 적어 판정 신뢰도가 낮다 */
+  /** 본세트를 한 날이 적어 판정 신뢰도가 낮다 */
   lowConfidence: boolean
   /** 빼지 않은 항목의 계획 세트 합 */
   totalSets: number

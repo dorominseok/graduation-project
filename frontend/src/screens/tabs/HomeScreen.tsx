@@ -422,7 +422,7 @@ function WeaknessCard({ volume }: { volume: MuscleVolume }) {
     return (
       <div className={styles.card}>
         {head('약점')}
-        <div className={styles.weakEmpty}>일반 운동을 기록하면 부족한 부위를 알려드려요</div>
+        <div className={styles.weakEmpty}>본세트를 기록하면 부족한 부위를 알려드려요</div>
       </div>
     )
   }

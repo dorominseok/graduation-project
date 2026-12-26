@@ -4,9 +4,9 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 
 /**
- * 주당 평균의 분모 — 첫 기록일부터 기준일까지 지난 일수(최소 7일, 최대 집계 구간).
+ * 주당 평균의 분모 — 본세트를 처음 한 날부터 기준일까지 지난 일수(최소 7일, 최대 집계 구간).
  *
- * <p>기록을 시작한 지 28일이 안 된 사람을 28일로 나누면 오지 않은 날이 "안 한 날"로 섞여
+ * <p>본세트를 시작한 지 28일이 안 된 사람을 28일로 나누면 오지 않은 날이 "안 한 날"로 섞여
  * 판정이 실제보다 낮게 나온다. 기록이 있는 날이 아니라 지난 날로 세므로 쉰 기간은 분모에 들어간다.
  * 최솟값은 첫날 5세트가 "주 35세트 · 과다"가 되지 않게 둔다.
  */
@@ -16,7 +16,7 @@ public final class AveragingBasis {
     }
 
     /**
-     * @param firstRecordOn 기준일 이전(포함) 첫 운동한 날. 없으면 {@code null}
+     * @param firstRecordOn 기준일 이전(포함)에 본세트를 처음 한 날(결정 기록 D-36). 없으면 {@code null}
      * @param referenceDate 기준일
      * @param windowDays    집계 구간 길이(보통 28)
      * @param minDays       분모 최솟값(보통 7)

@@ -96,22 +96,23 @@ export function WeaknessView({ volume, balance }: WeaknessViewProps) {
       <div className={styles.periodSub}>부위별 주당 평균 세트(워밍업·GTG 제외)</div>
       {shortHistory && (
         <div className={styles.periodSub}>
-          일반 운동을 기록한 지 {volume.periodWeeks}주가 안 돼서, 시작한 뒤 지난 기간으로 나눠 계산해요 (최소 7일)
+          본세트를 시작한 지 {volume.periodWeeks}주가 안 돼서, 그 뒤로 지난 기간으로 나눠 계산해요{' '}
+          <span className={styles.keep}>(최소 7일)</span>
         </div>
       )}
     </div>
   )
 
-  // 일반 운동을 기록한 날이 하나도 없으면 전 부위가 "부족"으로 뜬다. 틀린 말은 아니지만
+  // 본세트를 한 날이 하나도 없으면 전 부위가 "부족"으로 뜬다. 틀린 말은 아니지만
   // 막 가입한 사람에게 빨간 막대 여섯 개를 보여줄 이유는 없다.
-  // GTG만 기록한 사람도 여기로 온다 — 기록이 없다고 하지 않고 분석할 기록이 없다고 적는다(결정 기록 D-35)
+  // 워밍업이나 GTG만 기록한 사람도 여기로 온다 — 기록이 없다고 하지 않고 분석할 기록이 없다고 적는다(결정 기록 D-35·D-36)
   if (volume.confidence.workoutDayCount === 0) {
     return (
       <>
         {period}
         <div className={styles.emptyCard}>
           <div className={styles.emptyTitle}>최근 {volume.periodWeeks}주 동안 분석할 기록이 없어요</div>
-          <div className={styles.emptyBody}>일반 운동을 기록하면 부위별로 부족한 곳을 알려드려요</div>
+          <div className={styles.emptyBody}>본세트를 기록하면 부위별로 부족한 곳을 알려드려요</div>
           <button type="button" className={styles.emptyButton} onClick={() => navigate(paths.session)}>
             운동 기록하기
           </button>
@@ -135,7 +136,7 @@ export function WeaknessView({ volume, balance }: WeaknessViewProps) {
 
       {frequencyLimited && (
         <div className={styles.note} role="note">
-          일반 운동을 <span className={styles.keep}>주 {frequency.daysPerWeek}일</span> 하고 있어요. 루틴은 하루{' '}
+          본세트를 하는 날이 <span className={styles.keep}>주 {frequency.daysPerWeek}일이에요.</span> 루틴은 하루{' '}
           {frequency.dailyMaxSets}세트까지라, <span className={styles.keep}>주 {frequency.daysPerWeek}일이면</span> 부위당{' '}
           <span className={styles.keep}>주 평균 {frequency.maxWeeklySetsPerMuscle}세트</span> 정도가 최대예요. 그래서{' '}
           <span className={styles.keep}>‘권장 이하’가</span> 이어질 수 있어요.

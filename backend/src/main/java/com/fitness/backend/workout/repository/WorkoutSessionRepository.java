@@ -21,15 +21,18 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>기록 화면을 열고 아무것도 체크하지 않거나 세트를 다 지우면 세트 0개인 기록이 남는데, 어디에서도 운동한 날로
  * 세지 않는다. 그래서 여러 날을 읽는 쿼리는 세트가 있는지를 함께 본다.
  *
- * <p><b>운동한 날의 기준은 둘이고, 일부러 다르다</b>(결정 기록 D-23·D-35). 하나로 맞추지 않는다.
+ * <p><b>운동한 날의 기준은 셋이고, 일부러 다르다</b>(결정 기록 D-23·D-35·D-36). 하나로 맞추지 않는다.
  * <ul>
  *   <li><b>세트가 하나라도 있는 날</b> — GTG·워밍업만 한 날도. 목록·홈 횟수·캘린더·그룹({@link #search}·{@link #findRecorded}).
  *       무엇이든 기록했으면 보여 준다.</li>
  *   <li><b>일반 운동을 기록한 날</b> — GTG가 아닌 회차에 세트가 있는 날. 워밍업만 한 날은 들어가고 GTG만 한 날은 빠진다.
- *       분석 신뢰도·주당 일수·평균의 시작일·루틴·리마인더({@link #countRecordedDays}·{@link #findRecordedDays}·
- *       {@link #findFirstRecordedOn}). 틈틈이 가볍게 하는 GTG를 운동일로 세면 빈도가 부풀어 루틴의 하루 세트가 준다.</li>
+ *       리마인더와 그 기본 요일({@link #countRecordedDays}·{@link #findRecordedDays}). 워밍업만 했어도 운동하러 온 날이라
+ *       "운동하는 날이에요"라고 다시 알리지 않는다.</li>
+ *   <li><b>본세트를 한 날</b> — GTG가 아닌 회차에 워밍업이 아닌 세트가 있는 날. 분석 신뢰도·평균의 시작일·주당 일수·
+ *       루틴 신뢰도({@link #countWorkingSetDays}·{@link #findFirstWorkingSetOn}). 부위별 세트가 본세트만 세므로, 날도 본세트를
+ *       한 날만 표본이다. 부위는 가리지 않는다 — 판정하지 않는 종아리만 한 날도 센다.</li>
  * </ul>
- * 부위별 세트·회복은 날이 아니라 세트를 세고, 워밍업과 GTG를 모두 뺀다(분석 쪽 저장소).
+ * 부위별 세트·회복은 날이 아니라 세트를 세고, 워밍업과 GTG를 모두 뺀다(분석 쪽 저장소) — 본세트를 한 날과 조건이 같다.
  */
 public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, Long> {
 
@@ -161,13 +164,10 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
                                        Pageable pageable);
 
     /**
-     * 일반 운동을 기록한 날 수 — 판정 신뢰도({@code confidence})·주당 일수·루틴 신뢰도, 그리고 리마인더를 보낼지.
+     * 일반 운동을 기록한 날 수 — 리마인더를 보낼지. 워밍업만 한 날은 세고 GTG만 한 날은 세지 않는다(결정 기록 D-23·D-35).
      *
-     * <p>세트가 아니라 <b>날</b>을 센다. 같은 기간에 세트 40개가 쌓였어도 그게
-     * 이틀에서 나왔다면 주당 평균이라는 말 자체가 성립하지 않는다.
-     *
-     * <p>GTG만 한 날은 세지 않고 워밍업만 한 날은 센다(결정 기록 D-23·D-35) — 이 밑의 두 조회도 같다. 기록 목록·달력에는
-     * 둘 다 보인다. 분석과 리마인더가 같이 쓰므로, 분석만 보고 조건을 바꾸면 알림을 받는 사람도 바뀐다.
+     * <p>분석은 {@link #countWorkingSetDays}를 쓴다. 여기에 워밍업 조건을 더하면 워밍업만 하고 온 날 저녁에도
+     * 리마인더가 간다.
      */
     @Query("""
             select count(s) from WorkoutSession s
@@ -180,7 +180,7 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
                           @Param("from") LocalDate from,
                           @Param("to") LocalDate to);
 
-    /** 기간 안에 일반 운동을 기록한 날들 — 알림 리마인더의 기본 요일(자주 운동한 요일)을 고를 때 쓴다 */
+    /** 기간 안에 일반 운동을 기록한 날들 — 리마인더의 기본 요일(자주 운동한 요일)을 고를 때 쓴다. 기준은 {@link #countRecordedDays}와 같다 */
     @Query("""
             select s.performedOn from WorkoutSession s
              where s.userId = :userId
@@ -193,17 +193,39 @@ public interface WorkoutSessionRepository extends JpaRepository<WorkoutSession, 
                                      @Param("to") LocalDate to);
 
     /**
-     * 기준일 이전(포함)에 일반 운동을 처음 기록한 날. 주당 평균의 분모를 정한다.
+     * 본세트를 한 날 수 — 판정 신뢰도({@code confidence})·주당 일수·루틴 신뢰도(결정 기록 D-36).
+     *
+     * <p>세트가 아니라 <b>날</b>을 센다. 같은 기간에 세트 40개가 쌓였어도 그게
+     * 이틀에서 나왔다면 주당 평균이라는 말 자체가 성립하지 않는다.
+     *
+     * <p>본세트는 부위별 세트({@code MuscleVolumeRepository})와 같은 조건이다 — GTG가 아닌 회차의, 워밍업이 아닌 세트.
+     * 실패 세트도 본세트다. 두 조건이 어긋나면 셀 세트가 없는 날이 판정의 표본이 된다.
+     */
+    @Query("""
+            select count(s) from WorkoutSession s
+             where s.userId = :userId
+               and s.performedOn >= :from
+               and s.performedOn <= :to
+               and exists (select 1 from WorkoutSet w
+                            where w.sessionId = s.id and w.roundNo <> 0 and w.isWarmup = false)
+            """)
+    int countWorkingSetDays(@Param("userId") Long userId,
+                            @Param("from") LocalDate from,
+                            @Param("to") LocalDate to);
+
+    /**
+     * 기준일 이전(포함)에 본세트를 처음 한 날. 주당 평균의 분모를 정한다. 본세트의 조건은 {@link #countWorkingSetDays}와 같다.
      *
      * <p>집계 구간(28일) 안이 아니라 <b>전체 기록</b>에서 찾는다. 두 달 전에 시작한
      * 사람이 최근 28일 중 앞 2주를 쉬었다면, 그 2주도 평균에 들어가야 맞다 —
-     * 구간 안의 첫 기록일로 자르면 쉰 기간이 지워진다.
+     * 구간 안의 첫 본세트로 자르면 쉰 기간이 지워진다.
      */
     @Query("""
             select min(s.performedOn) from WorkoutSession s
              where s.userId = :userId
                and s.performedOn <= :to
-               and exists (select 1 from WorkoutSet w where w.sessionId = s.id and w.roundNo <> 0)
+               and exists (select 1 from WorkoutSet w
+                            where w.sessionId = s.id and w.roundNo <> 0 and w.isWarmup = false)
             """)
-    LocalDate findFirstRecordedOn(@Param("userId") Long userId, @Param("to") LocalDate to);
+    LocalDate findFirstWorkingSetOn(@Param("userId") Long userId, @Param("to") LocalDate to);
 }

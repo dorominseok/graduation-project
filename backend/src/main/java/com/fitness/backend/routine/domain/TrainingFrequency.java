@@ -21,7 +21,7 @@ public final class TrainingFrequency {
     }
 
     /**
-     * 주당 일수를 셀 구간(주). 분석의 분모({@code basisDays} — 기록을 시작한 뒤 지난 일수, 7~28)에서
+     * 주당 일수를 셀 구간(주). 분석의 분모({@code basisDays} — 본세트를 시작한 뒤 지난 일수, 7~28)에서
      * 7일로 떨어지지 않는 나머지는 버린다.
      */
     public static int fullWeeks(int basisDays) {
@@ -29,8 +29,8 @@ public final class TrainingFrequency {
     }
 
     /**
-     * @param knownDays       분석 구간(4주)에서 운동한 날 수. 너무 적으면 빈도를 모른다고 본다
-     * @param daysInFullWeeks 기준일까지 {@code fullWeeks}주 동안 운동한 날 수
+     * @param knownDays       분석 구간(4주)에서 본세트를 한 날 수(결정 기록 D-36). 너무 적으면 빈도를 모른다고 본다
+     * @param daysInFullWeeks 기준일까지 {@code fullWeeks}주 동안 본세트를 한 날 수
      * @return 주당 운동 일수(정수). 모르면 기본값 — 첫 주의 하루 이틀만 보고 "주 1회"라고 단정하지 않는다
      */
     public static int daysPerWeek(int knownDays, int daysInFullWeeks, int fullWeeks, RoutinePolicy policy) {
