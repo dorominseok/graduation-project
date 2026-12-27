@@ -8,6 +8,7 @@ const TODAY = 1
 const BENCH = 11
 const SQUAT = 12
 const OFFLINE = '서버에 연결하지 못했어요'
+const NOT_THAT_ONE = '그사이 종목이 바뀌어 루틴에서 빼지 않았어요'
 
 /** 걸려 있는 답이 모두 화면에 닿을 때까지 */
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -164,9 +165,9 @@ describe('차례', () => {
   test('세트 → 빼기. 뺀 종목에는 더 보내지 않는다', async () => {
     const { edits, sent, what, shown, saved } = await opened()
     void edits.changeSets(BENCH, 4)
-    const removed = edits.remove(BENCH)
+    const removed = edits.remove(BENCH, 100)
     void edits.changeSets(BENCH, 5)
-    const again = edits.remove(BENCH)
+    const again = edits.remove(BENCH, 100)
     const swap = edits.swap(BENCH, 101)
     await sent[0].ok()
     await sent[1].ok()
@@ -183,7 +184,7 @@ describe('차례', () => {
     void edits.changeSets(SQUAT, 5)
     void edits.swap(BENCH, 102)
     void edits.changeSets(BENCH, 6)
-    void edits.remove(SQUAT)
+    void edits.remove(SQUAT, 200)
     for (let i = 0; i < 6; i++) await sent[i].ok()
     assert.deepEqual(what(), ['스쿼트 4', '벤치 →101', '스쿼트 5', '벤치 →102', '벤치 6', '스쿼트 빼기'])
     assert.deepEqual([saved(), saved(SQUAT)], ['102·6', '뺌'])
@@ -200,7 +201,7 @@ describe('차례', () => {
 
   test('세트 합은 누르는 대로 바뀐다. 뺀 종목은 세지 않는다', async () => {
     const { edits, sent, screen } = await opened()
-    void edits.remove(SQUAT)
+    void edits.remove(SQUAT, 200)
     await sent[0].ok()
     void edits.changeSets(BENCH, 5)
     assert.equal(screen.routine!.totalSets, 5)
@@ -319,7 +320,7 @@ describe('저장됐는지 모를 때', () => {
 
   test('뒤에 보낸 것의 답으로 알면 다시 읽지 않는다', async () => {
     const { edits, sent, what, told, shown } = await opened()
-    const removed = edits.remove(BENCH)
+    const removed = edits.remove(BENCH, 100)
     void edits.changeSets(SQUAT, 5)
     await sent[0].lose()
     await sent[1].ok()
@@ -354,6 +355,186 @@ describe('저장됐는지 모를 때', () => {
     await sent[1].answer()
     assert.deepEqual([shown(), saved()], ['100·5', '100·5'])
     assert.equal(sent.length, 3)
+  })
+})
+
+describe('빼기는 확인한 종목만', () => {
+  test('기다리는 사이 앞의 교체가 저장됐으면 빼지 않고 알린다', async () => {
+    const { edits, sent, what, told, shown, saved } = await opened()
+    void edits.swap(BENCH, 101)
+    const removed = edits.remove(BENCH, 100)
+    await sent[0].ok()
+    assert.deepEqual([what(), told, shown(), saved()], [['벤치 →101'], [NOT_THAT_ONE], '101·3', '101·3'])
+    assert.equal(await removed, false)
+    // 바뀐 종목을 보고 다시 확인하면 뺀다
+    const again = edits.remove(BENCH, 101)
+    await sent[1].ok()
+    assert.deepEqual([await again, saved(), told.length], [true, '뺌', 1])
+  })
+
+  test('두 번 바꿔도 마찬가지다. 처음 종목으로 되돌아왔으면 뺀다', async () => {
+    const twice = await opened()
+    void twice.edits.swap(BENCH, 101)
+    void twice.edits.swap(BENCH, 102)
+    const removed = twice.edits.remove(BENCH, 100)
+    for (let i = 0; i < 2; i++) await twice.sent[i].ok()
+    assert.deepEqual([twice.saved(), twice.told], ['102·3', [NOT_THAT_ONE]])
+    assert.equal(await removed, false)
+
+    const back = await opened()
+    void back.edits.swap(BENCH, 101)
+    void back.edits.swap(BENCH, 100)
+    const asked = back.edits.remove(BENCH, 100)
+    for (let i = 0; i < 3; i++) await back.sent[i].ok()
+    assert.deepEqual([await asked, back.saved(), back.told], [true, '뺌', []])
+  })
+
+  test('앞의 교체가 거절됐으면 그 종목 그대로다. 더 읽지 않고 뺀다', async () => {
+    const { edits, sent, what, told, saved } = await opened()
+    void edits.swap(BENCH, 101)
+    const removed = edits.remove(BENCH, 100)
+    await sent[0].refuse('바꿀 수 없는 종목이에요')
+    await sent[1].ok()
+    // 뺀 종목이면 못 바꾼 것은 알리지 않는다
+    assert.deepEqual([await removed, what(), saved(), told], [true, ['벤치 →101', '벤치 빼기'], '뺌', []])
+  })
+
+  test('교체가 저장되고 답만 잃었으면 읽어 보고, 빼지 않는다', async () => {
+    const { edits, sent, what, told, saved } = await opened()
+    const swap = edits.swap(BENCH, 101)
+    const removed = edits.remove(BENCH, 100)
+    await sent[0].lose()
+    assert.deepEqual(what(), ['벤치 →101', '읽기'])
+    await sent[1].ok()
+    assert.deepEqual([await swap, await removed, what().length], [true, false, 2])
+    assert.deepEqual([told, saved()], [[NOT_THAT_ONE], '101·3'])
+  })
+
+  test('교체가 저장되지 않은 것을 읽어서 알았으면 뺀다', async () => {
+    const { edits, sent, what, told, saved } = await opened()
+    const swap = edits.swap(BENCH, 101)
+    const removed = edits.remove(BENCH, 100)
+    await sent[0].refuse('서버 오류', 503)
+    await sent[1].ok()
+    await sent[2].ok()
+    assert.deepEqual([await swap, await removed], [false, true])
+    assert.deepEqual([what(), told, saved()], [['벤치 →101', '읽기', '벤치 빼기'], ['서버 오류'], '뺌'])
+  })
+
+  test('교체가 닿지 못했는데, 뺀 뒤에 늦게 저장됐다고 하지 않는다', async () => {
+    const { edits, sent, what, told, saved } = await opened()
+    void edits.swap(BENCH, 101)
+    const removed = edits.remove(BENCH, 100)
+    await sent[0].cut()
+    await sent[1].ok()
+    await sent[2].ok()
+    assert.deepEqual([what(), told, saved()], [['벤치 →101', '읽기', '벤치 빼기'], [OFFLINE], '뺌'])
+    assert.equal(await removed, true)
+    // 한 번 더 읽어 봐도 조용하다
+    await pass(20_000)
+    await sent[3].ok()
+    assert.deepEqual(told, [OFFLINE])
+  })
+
+  test('읽지도 못하면 빼지 않는다. 다시 빼도 읽기부터 한다', async () => {
+    const { edits, sent, what, told, saved } = await opened()
+    void edits.swap(BENCH, 101)
+    const removed = edits.remove(BENCH, 100)
+    await sent[0].lose()
+    await sent[1].cut()
+    assert.deepEqual([what(), told, edits.idle], [['벤치 →101', '읽기'], [OFFLINE], true])
+    assert.equal(await removed, false)
+    // 화면은 아직 100이라 또 100을 뺀다고 확인한다
+    const again = edits.remove(BENCH, 100)
+    await sent[2].ok()
+    assert.deepEqual([await again, what(), saved()], [false, ['벤치 →101', '읽기', '읽기'], '101·3'])
+    assert.deepEqual([told[0], told.at(-1)], [OFFLINE, NOT_THAT_ONE])
+  })
+
+  test('교체를 모르는 채로 다른 답이 와서 알았으면 더 읽지 않는다', async () => {
+    const { edits, sent, what, saved } = await opened()
+    void edits.swap(BENCH, 101)
+    void edits.changeSets(SQUAT, 5)
+    const removed = edits.remove(BENCH, 100)
+    await sent[0].lose()
+    await sent[1].ok()
+    assert.deepEqual([what(), saved(), saved(SQUAT)], [['벤치 →101', '스쿼트 5'], '101·3', '200·5'])
+    assert.equal(await removed, false)
+  })
+
+  test('읽는 사이 다른 것을 고쳐도 읽던 것을 버리지 않고, 이어서 보낸다', async () => {
+    const { edits, sent, what, told, saved } = await opened()
+    void edits.swap(BENCH, 101)
+    const removed = edits.remove(BENCH, 100)
+    await sent[0].lose()
+    for (const n of [4, 5]) void edits.changeSets(SQUAT, n)
+    await sent[1].ok()
+    await sent[2].ok()
+    assert.deepEqual([await removed, what()], [false, ['벤치 →101', '읽기', '스쿼트 5']])
+    assert.deepEqual([saved(), saved(SQUAT), told], ['101·3', '200·5', [NOT_THAT_ONE]])
+  })
+
+  test('다른 종목의 교체는 기다리지도 가리지도 않는다', async () => {
+    const { edits, sent, what, told, saved } = await opened()
+    void edits.swap(SQUAT, 201)
+    const removed = edits.remove(BENCH, 100)
+    await sent[0].lose()
+    await sent[1].ok()
+    assert.deepEqual([await removed, what(), told], [true, ['스쿼트 →201', '벤치 빼기'], []])
+    assert.deepEqual([saved(), saved(SQUAT)], ['뺌', '201·3'])
+  })
+
+  test('세트 수가 섞여 있어도 마지막 값만 보내고, 빼지 않는다', async () => {
+    const { edits, sent, what, saved, most } = await opened()
+    void edits.changeSets(BENCH, 4)
+    void edits.swap(BENCH, 101)
+    void edits.changeSets(BENCH, 5)
+    void edits.changeSets(BENCH, 6)
+    const removed = edits.remove(BENCH, 100)
+    for (let i = 0; i < 3; i++) await sent[i].ok()
+    assert.deepEqual([what(), saved(), most()], [['벤치 4', '벤치 →101', '벤치 6'], '101·6', 1])
+    assert.equal(await removed, false)
+  })
+
+  test('화면을 닫을 때 앞의 교체를 모르면 빼기는 보내지 않는다. 나머지는 보낸다', async () => {
+    const { all, edits, sent, what, told, saved } = await opened()
+    void edits.swap(BENCH, 101)
+    const removed = edits.remove(BENCH, 100)
+    void edits.changeSets(SQUAT, 5)
+    all.sendNow()
+    assert.deepEqual(what(), ['벤치 →101', '스쿼트 5'])
+    // 닫히지 않고 돌아왔다
+    await sent[1].ok()
+    await sent[0].ok()
+    await sent[2].ok()
+    await sent[3].ok()
+    assert.deepEqual([await removed, what()], [false, ['벤치 →101', '스쿼트 5', '읽기', '읽기']])
+    assert.deepEqual([saved(), saved(SQUAT), told], ['101·3', '200·5', [NOT_THAT_ONE]])
+  })
+
+  test('화면을 닫을 때 교체와 상관없는 빼기는 보낸다', async () => {
+    const { all, edits, what } = await opened()
+    void edits.changeSets(BENCH, 4)
+    void edits.swap(SQUAT, 201)
+    void edits.remove(BENCH, 100)
+    void edits.remove(SQUAT, 200)
+    all.sendNow()
+    assert.deepEqual(what(), ['벤치 4', '스쿼트 →201', '벤치 빼기'])
+  })
+
+  test('뒤에 선 교체가 닫히며 먼저 나갔으면 빼지 않는다', async () => {
+    const { all, edits, sent, what, saved } = await opened()
+    void edits.swap(BENCH, 101)
+    void edits.remove(BENCH, 100)
+    void edits.swap(BENCH, 102)
+    all.sendNow()
+    assert.deepEqual(what(), ['벤치 →101', '벤치 →102'])
+    // 읽은 것은 둘 다 저장되기 전이다
+    await sent[0].cut()
+    await sent[2].ok()
+    await sent[1].ok()
+    await sent[3].ok()
+    assert.deepEqual([what().includes('벤치 빼기'), saved()], [false, '102·3'])
   })
 })
 

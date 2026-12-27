@@ -112,11 +112,11 @@ function RoutineDetail({ routineId }: { routineId: number }) {
   }
 
   /** 창에서 고친다. 저장된 것을 확인하면 그 창을 닫고, 아니면 다시 누를 수 있게 둔다 */
-  const saveInSheet = async (send: (itemId: number) => Promise<boolean>) => {
+  const saveInSheet = async (send: (sheet: EditSheet) => Promise<boolean>) => {
     const { opened } = sheets
     if (!opened || !sheet || sheet.sending || !stillToday()) return
     opened.change({ sending: true })
-    if (await send(sheet.itemId)) opened.close()
+    if (await send(sheet)) opened.close()
     else opened.change({ sending: false })
   }
 
@@ -255,7 +255,7 @@ function RoutineDetail({ routineId }: { routineId: number }) {
                       className={styles.altRow}
                       disabled={sheet?.sending}
                       onClick={() =>
-                        void saveInSheet((itemId) => routineSaving.of(routineId).swap(itemId, alt.exerciseId))
+                        void saveInSheet(({ itemId }) => routineSaving.of(routineId).swap(itemId, alt.exerciseId))
                       }
                     >
                       <span className={styles.altName}>{alt.exerciseName}</span>
@@ -286,7 +286,9 @@ function RoutineDetail({ routineId }: { routineId: number }) {
               type="button"
               className={styles.confirmDanger}
               disabled={sheet?.sending}
-              onClick={() => void saveInSheet((itemId) => routineSaving.of(routineId).remove(itemId))}
+              onClick={() =>
+                void saveInSheet(({ itemId, exerciseId }) => routineSaving.of(routineId).remove(itemId, exerciseId))
+              }
             >
               빼기
             </button>

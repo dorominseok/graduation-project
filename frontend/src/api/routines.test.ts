@@ -97,7 +97,7 @@ describe('루틴을 고친 답이 루틴이 아닐 때', () => {
     test(`${name} — 저장되지 않았으면 저장됐다고 하지 않고 알린다`, async () => {
       const { edits, seen } = await opened()
       answers = [{ save: false, answer }]
-      assert.equal(await edits.remove(BENCH), false)
+      assert.equal(await edits.remove(BENCH, 100), false)
       await edits.settled()
       assert.deepEqual(sent, ['DELETE 1/items/11', 'GET 1'])
       assert.deepEqual([seen.exercises, seen.told.length], [[100, 200], 1])
@@ -106,7 +106,7 @@ describe('루틴을 고친 답이 루틴이 아닐 때', () => {
     test(`${name} — 뒤에 기다리던 것은 차례대로 나간다`, async () => {
       const { edits, seen } = await opened()
       answers = [{ save: false, answer }]
-      const done = await Promise.all([edits.swap(BENCH, 101), edits.changeSets(SQUAT, 5), edits.remove(BENCH)])
+      const done = await Promise.all([edits.swap(BENCH, 101), edits.changeSets(SQUAT, 5), edits.remove(BENCH, 100)])
       await edits.settled()
       assert.deepEqual(sent, ['PATCH 1/items/11', 'PATCH 1/items/12', 'DELETE 1/items/11'])
       assert.deepEqual([done[1], done[2], edits.idle], [true, true, true])
