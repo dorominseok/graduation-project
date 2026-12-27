@@ -8,7 +8,7 @@ import { routineSaving } from '../../app/routineSaving'
 import { serverToday } from '../../app/today'
 import { useServerToday } from '../../app/useToday'
 import { EQUIPMENT_LABEL } from '../full/exerciseLabels'
-import { SheetHolder } from './editSheet'
+import { itemOf, SheetHolder } from './editSheet'
 import type { EditSheet } from './editSheet'
 import { activeItems, basisLine, formatRoutineDay, repRangeLabel } from './format'
 import styles from './routine.module.css'
@@ -99,7 +99,7 @@ function RoutineDetail({ routineId }: { routineId: number }) {
   }
 
   const openSwap = async (item: RoutineItem) => {
-    const opened = sheets.open('swap', item.id)
+    const opened = sheets.open('swap', item)
     try {
       opened.change({ alternatives: await routineApi.getAlternatives(routineId, item.id) })
     } catch (err) {
@@ -120,8 +120,7 @@ function RoutineDetail({ routineId }: { routineId: number }) {
     else opened.change({ sending: false })
   }
 
-  // 뺀 종목의 창은 보이지 않는다. 닫아 둔 창에서 보낸 빼기가 뒤늦게 저장됐을 수 있다
-  const sheetItem = active.find((item) => item.id === sheet?.itemId)
+  const sheetItem = itemOf(sheet, routine.items)
   const swapping = sheet?.kind === 'swap' && sheetItem !== undefined
   const removing = sheet?.kind === 'remove' && sheetItem !== undefined
   // 날이 바뀌기 전에 보낸 것은 끝까지 기다린다
@@ -200,7 +199,7 @@ function RoutineDetail({ routineId }: { routineId: number }) {
                     <button
                       type="button"
                       className={`${styles.actionButton} ${styles.actionQuiet}`}
-                      onClick={() => ifToday(() => void sheets.open('remove', item.id))}
+                      onClick={() => ifToday(() => void sheets.open('remove', item))}
                     >
                       빼기
                     </button>

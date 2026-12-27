@@ -1,9 +1,11 @@
-import type { RoutineAlternative } from '../../api/types'
+import type { RoutineAlternative, RoutineItem } from '../../api/types'
 
 /** 루틴을 고치는 창 — 교체와 빼기. 한 번에 하나만 연다 */
 export interface EditSheet {
   kind: 'swap' | 'remove'
   itemId: number
+  /** 열 때 그 항목의 종목 */
+  exerciseId: number
   /** 교체 후보. 아직 못 받았으면 null */
   alternatives: RoutineAlternative[] | null
   /** 보내고 저장됐는지 기다리는 중 */
@@ -15,6 +17,15 @@ export interface OpenedSheet {
   isOpen: () => boolean
   change: (change: Partial<EditSheet>) => void
   close: () => void
+}
+
+/**
+ * 창이 묻는 항목. 이미 뺀 항목이면 없다 — 닫아 둔 창에서 보낸 빼기가 뒤늦게 저장됐을 수 있다. 빼기는 되돌릴 수 없어, 묻는 사이 앞서 보낸
+ * 교체가 저장돼 종목이 바뀌었으면 그것도 없는 것이다. 무엇을 빼는지 다시 보고 누르게 한다
+ */
+export function itemOf(sheet: EditSheet | null, items: RoutineItem[]): RoutineItem | undefined {
+  const item = items.find((it) => it.id === sheet?.itemId && !it.removed)
+  return sheet?.kind === 'remove' && item?.exerciseId !== sheet.exerciseId ? undefined : item
 }
 
 /**
@@ -37,7 +48,7 @@ export class SheetHolder {
     return this.current
   }
 
-  open(kind: EditSheet['kind'], itemId: number): OpenedSheet {
+  open(kind: EditSheet['kind'], { id: itemId, exerciseId }: Pick<RoutineItem, 'id' | 'exerciseId'>): OpenedSheet {
     const sheet: OpenedSheet = {
       isOpen: () => this.current === sheet,
       change: (change) => {
@@ -50,7 +61,7 @@ export class SheetHolder {
       },
     }
     this.current = sheet
-    this.set({ kind, itemId, alternatives: null, sending: false })
+    this.set({ kind, itemId, exerciseId, alternatives: null, sending: false })
     return sheet
   }
 

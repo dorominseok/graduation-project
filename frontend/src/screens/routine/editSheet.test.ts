@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { RoutineAlternative } from '../../api/types'
-import { SheetHolder } from './editSheet.ts'
+import type { RoutineAlternative, RoutineItem } from '../../api/types'
+import { itemOf, SheetHolder } from './editSheet.ts'
 import type { EditSheet } from './editSheet.ts'
 
-const BENCH = 11
-const SQUAT = 12
+const BENCH = { id: 11, exerciseId: 100 }
+const SQUAT = { id: 12, exerciseId: 200 }
 const list = (exerciseId: number) => [{ exerciseId } as RoutineAlternative]
 
 function rig() {
@@ -22,7 +22,7 @@ describe('고치는 창', () => {
     assert.equal(screen.sheet?.alternatives, null)
     squat.change({ alternatives: list(201) })
     bench.change({ alternatives: list(101) })
-    assert.deepEqual([screen.sheet?.itemId, first()], [SQUAT, 201])
+    assert.deepEqual([screen.sheet?.itemId, first()], [SQUAT.id, 201])
   })
 
   test('앞 창의 조회가 실패해도 지금 창을 닫지 않는다', () => {
@@ -31,7 +31,7 @@ describe('고치는 창', () => {
     sheets.open('swap', SQUAT)
     assert.equal(bench.isOpen(), false)
     bench.close()
-    assert.equal(screen.sheet?.itemId, SQUAT)
+    assert.equal(screen.sheet?.itemId, SQUAT.id)
   })
 
   test('같은 종목을 닫았다 다시 열면 앞에서 부른 것과 다른 창이다', () => {
@@ -54,7 +54,7 @@ describe('고치는 창', () => {
     assert.equal(screen.sheet?.sending, false)
     bench.change({ sending: false })
     bench.close()
-    assert.deepEqual([screen.sheet?.kind, screen.sheet?.itemId], ['remove', SQUAT])
+    assert.deepEqual([screen.sheet?.kind, screen.sheet?.itemId], ['remove', SQUAT.id])
   })
 
   test('닫은 뒤에는 무엇이 와도 열리지 않는다', () => {
@@ -64,5 +64,29 @@ describe('고치는 창', () => {
     bench.change({ alternatives: list(101) })
     assert.equal(screen.sheet, null)
     assert.equal(sheets.opened, null)
+  })
+})
+
+describe('창이 묻는 항목', () => {
+  const item = ({ id, exerciseId }: { id: number; exerciseId: number }, removed = false) => ({ id, exerciseId, removed }) as RoutineItem
+  const askIn = (kind: EditSheet['kind'], items: RoutineItem[]) => {
+    const { sheets, screen } = rig()
+    sheets.open(kind, BENCH)
+    return itemOf(screen.sheet, items)?.exerciseId
+  }
+
+  test('빼려던 항목의 종목이 묻는 사이 바뀌었으면 묻지 않는다. 교체 창은 그대로다', () => {
+    const swapped = [item({ ...BENCH, exerciseId: 101 }), item(SQUAT)]
+    assert.equal(askIn('remove', swapped), undefined)
+    assert.equal(askIn('swap', swapped), 101)
+    assert.equal(askIn('remove', [item(BENCH), item({ ...SQUAT, exerciseId: 201 })]), 100)
+  })
+
+  test('이미 뺀 항목이나 없는 항목은 묻지 않는다', () => {
+    for (const kind of ['swap', 'remove'] as const) {
+      assert.equal(askIn(kind, [item(BENCH, true), item(SQUAT)]), undefined)
+      assert.equal(askIn(kind, [item(SQUAT)]), undefined)
+    }
+    assert.equal(itemOf(null, [item(BENCH)]), undefined)
   })
 })
