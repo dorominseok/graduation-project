@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { BottomSheet, ScreenHeader, Stepper, useToast } from '../../components'
 import { isApiError, routineApi } from '../../api'
-import type { Routine, RoutineAlternative, RoutineItem } from '../../api'
+import type { Routine, RoutineItem } from '../../api'
 import { paths } from '../../app/paths'
+import { routineSaving } from '../../app/routineSaving'
 import { serverToday } from '../../app/today'
 import { useServerToday } from '../../app/useToday'
 import { EQUIPMENT_LABEL } from '../full/exerciseLabels'
+import { itemOf, SheetHolder } from './editSheet'
+import type { EditSheet } from './editSheet'
 import { activeItems, basisLine, formatRoutineDay, repRangeLabel } from './format'
-import { RoutineEdits } from './routineEdits'
 import styles from './routine.module.css'
 
 /** 세트 조정 범위. 서버가 같은 범위를 검증한다 */
@@ -25,6 +27,9 @@ const PAST_NOTICE = '날이 바뀌어 이 루틴은 이제 볼 수만 있어요'
  *
  * <p>다시 만들기는 없고 여기서 고친다 — 교체 · 세트 · 빼기. 지난 루틴은 읽기만 된다. 고치면
  * 이미 쌓인 수행률이 바뀐다. 켜 둔 채 날이 바뀌어도 보던 루틴은 그대로 두고 읽기만 되게 한다(결정 기록 D-39).
+ *
+ * <p>고치는 것은 한 줄로 보낸다(`app/routineEdits`, D-41). 세트 수는 누르는 대로 보이고, 교체·빼기는 저장된 것을 확인하면 보인다. 저장되기
+ * 전에 화면을 떠나도 이어서 보낸다.
  */
 export function RoutineScreen() {
   const { routineId } = useParams()
@@ -37,52 +42,28 @@ function RoutineDetail({ routineId }: { routineId: number }) {
   const { showToast } = useToast()
   const [today, recheckToday] = useServerToday()
 
-  const [routine, setRoutine] = useState<Routine | null>(null)
+  // 저장을 기다리는 것이 남은 채 돌아왔으면 고친 모습부터 보인다
+  const [routine, setRoutine] = useState<Routine | null>(() => routineSaving.of(routineId).now ?? null)
   const [missing, setMissing] = useState(false)
-  const [busy, setBusy] = useState(false)
-
-  const [swapItem, setSwapItem] = useState<RoutineItem | null>(null)
-  const [alternatives, setAlternatives] = useState<RoutineAlternative[] | null>(null)
-  const [removeItem, setRemoveItem] = useState<RoutineItem | null>(null)
-
-  // 세트를 연달아 누르면 요청이 겹친다. 마지막 요청의 응답만 화면에 쓴다
-  const setsSeq = useRef(0)
-  const [edits] = useState(
-    () =>
-      new RoutineEdits<Routine>(
-        () => routineApi.get(routineId),
-        setRoutine,
-        (err) => isApiError(err) && err.status === 401,
-      ),
-  )
-
-  const fail = useCallback(
-    (err: unknown) => {
-      if (!isApiError(err)) throw err
-      showToast({ message: err.message, tone: 'danger' })
-    },
-    [showToast],
-  )
+  const [sheet, setSheet] = useState<EditSheet | null>(null)
+  const [sheets] = useState(() => new SheetHolder(setSheet))
 
   useEffect(() => {
     let alive = true
-    routineApi
-      .get(routineId)
-      .then((result) => {
-        if (!alive) return
-        edits.open(result)
-        setRoutine(result)
-      })
-      .catch((err: unknown) => {
-        if (!alive) return
-        if (isApiError(err) && err.status === 404) setMissing(true)
-        else fail(err)
-      })
+    const edits = routineSaving.of(routineId)
+    const leave = edits.watch({ show: setRoutine, tell: (message, tone) => showToast({ message, tone }) })
+    edits.refresh().catch((err: unknown) => {
+      if (!isApiError(err)) throw err
+      if (!alive) return
+      if (err.status === 404) setMissing(true)
+      else edits.report(err)
+    })
     return () => {
       alive = false
-      edits.close()
+      sheets.opened?.close()
+      leave()
     }
-  }, [routineId, edits, fail])
+  }, [routineId, sheets, showToast])
 
   if (missing) {
     return (
@@ -118,63 +99,33 @@ function RoutineDetail({ routineId }: { routineId: number }) {
   }
 
   const openSwap = async (item: RoutineItem) => {
-    setSwapItem(item)
-    setAlternatives(null)
+    const opened = sheets.open('swap', item)
     try {
-      setAlternatives(await routineApi.getAlternatives(routine.id, item.id))
+      opened.change({ alternatives: await routineApi.getAlternatives(routineId, item.id) })
     } catch (err) {
-      // 그사이 날이 바뀌었으면 창에 안내가 떠 있다. 읽던 것을 닫지 않는다
-      if (!stillToday()) return
-      setSwapItem(null)
-      fail(err)
+      if (!isApiError(err)) throw err
+      // 닫은 창의 일은 알리지 않는다. 그사이 날이 바뀌었으면 창에 안내가 떠 있다 — 읽던 것을 닫지 않는다
+      if (!opened.isOpen() || !stillToday()) return
+      opened.close()
+      showToast({ message: err.message, tone: 'danger' })
     }
   }
 
-  const swap = async (alternative: RoutineAlternative) => {
-    if (!swapItem || busy || !stillToday()) return
-    setBusy(true)
-    try {
-      setRoutine(
-        await edits.send(() => routineApi.updateItem(routine.id, swapItem.id, { exerciseId: alternative.exerciseId })),
-      )
-      setSwapItem(null)
-    } catch (err) {
-      fail(err)
-    } finally {
-      setBusy(false)
-    }
+  /** 창에서 고친다. 저장된 것을 확인하면 그 창을 닫고, 아니면 다시 누를 수 있게 둔다 */
+  const saveInSheet = async (send: (sheet: EditSheet) => Promise<boolean>) => {
+    const { opened } = sheets
+    if (!opened || !sheet || sheet.sending || !stillToday()) return
+    opened.change({ sending: true })
+    if (await send(sheet)) opened.close()
+    else opened.change({ sending: false })
   }
 
-  const changeSets = async (item: RoutineItem, plannedSets: number) => {
-    const seq = ++setsSeq.current
-    // 누르는 대로 바로 움직인다. 서버 응답은 마지막 것만 덮어쓴다
-    setRoutine((prev) =>
-      prev && {
-        ...prev,
-        items: prev.items.map((it) => (it.id === item.id ? { ...it, plannedSets, adjusted: true } : it)),
-      },
-    )
-    try {
-      const updated = await edits.send(() => routineApi.updateItem(routine.id, item.id, { plannedSets }))
-      if (seq === setsSeq.current) setRoutine(updated)
-    } catch (err) {
-      fail(err)
-    }
-  }
-
-  const remove = async () => {
-    if (!removeItem || busy || !stillToday()) return
-    setBusy(true)
-    try {
-      setRoutine(await edits.send(() => routineApi.removeItem(routine.id, removeItem.id)))
-      setRemoveItem(null)
-    } catch (err) {
-      fail(err)
-    } finally {
-      setBusy(false)
-    }
-  }
-
+  const sheetItem = itemOf(sheet, routine.items)
+  const swapping = sheet?.kind === 'swap' && sheetItem !== undefined
+  const removing = sheet?.kind === 'remove' && sheetItem !== undefined
+  // 날이 바뀌기 전에 보낸 것은 끝까지 기다린다
+  const sheetIsPast = !editable && !sheet?.sending
+  const alternatives = sheet?.alternatives ?? null
   const otherEquipment = alternatives?.filter((a) => !a.sameEquipment) ?? []
   const sameEquipment = alternatives?.filter((a) => a.sameEquipment) ?? []
 
@@ -242,13 +193,13 @@ function RoutineDetail({ routineId }: { routineId: number }) {
                       min={MIN_SETS}
                       max={MAX_SETS}
                       unit="세트"
-                      onChange={(next) => ifToday(() => void changeSets(item, next))}
+                      onChange={(next) => ifToday(() => void routineSaving.of(routineId).changeSets(item.id, next))}
                       aria-label={`${item.exerciseName} 세트 수`}
                     />
                     <button
                       type="button"
                       className={`${styles.actionButton} ${styles.actionQuiet}`}
-                      onClick={() => ifToday(() => setRemoveItem(item))}
+                      onClick={() => ifToday(() => void sheets.open('remove', item))}
                     >
                       빼기
                     </button>
@@ -277,12 +228,11 @@ function RoutineDetail({ routineId }: { routineId: number }) {
       </div>
 
       <BottomSheet
-        open={swapItem !== null}
-        onClose={() => setSwapItem(null)}
-        title={<span className={styles.sheetTitle}>{swapItem?.muscleLabel} 종목 바꾸기</span>}
+        open={swapping}
+        onClose={() => sheets.opened?.close()}
+        title={<span className={styles.sheetTitle}>{sheetItem?.muscleLabel} 종목 바꾸기</span>}
       >
-        {/* 날이 바뀌기 전에 보낸 교체는 끝까지 기다린다 */}
-        {!editable && !busy ? (
+        {sheetIsPast ? (
           <div className={styles.empty}>{PAST_NOTICE}</div>
         ) : alternatives === null ? (
           <div className={styles.empty}>불러오는 중…</div>
@@ -303,8 +253,10 @@ function RoutineDetail({ routineId }: { routineId: number }) {
                       key={alt.exerciseId}
                       type="button"
                       className={styles.altRow}
-                      disabled={busy}
-                      onClick={() => void swap(alt)}
+                      disabled={sheet?.sending}
+                      onClick={() =>
+                        void saveInSheet(({ itemId }) => routineSaving.of(routineId).swap(itemId, alt.exerciseId))
+                      }
                     >
                       <span className={styles.altName}>{alt.exerciseName}</span>
                       {alt.firstTime && <span className={styles.firstBadge}>처음</span>}
@@ -318,19 +270,26 @@ function RoutineDetail({ routineId }: { routineId: number }) {
       </BottomSheet>
 
       <BottomSheet
-        open={removeItem !== null}
-        onClose={() => setRemoveItem(null)}
+        open={removing}
+        onClose={() => sheets.opened?.close()}
         title={<span className={styles.sheetTitle}>종목 빼기</span>}
       >
-        {!editable && !busy ? (
+        {sheetIsPast ? (
           <div className={styles.empty}>{PAST_NOTICE}</div>
         ) : (
           <>
             <p className={styles.confirmText}>
-              <b>{removeItem?.exerciseName}</b>을(를) 오늘 루틴에서 뺄까요? 다시 넣을 수는 없어요. 기록 화면에서
+              <b>{sheetItem?.exerciseName}</b>을(를) 오늘 루틴에서 뺄까요? 다시 넣을 수는 없어요. 기록 화면에서
               직접 추가할 수는 있어요.
             </p>
-            <button type="button" className={styles.confirmDanger} disabled={busy} onClick={() => void remove()}>
+            <button
+              type="button"
+              className={styles.confirmDanger}
+              disabled={sheet?.sending}
+              onClick={() =>
+                void saveInSheet(({ itemId, exerciseId }) => routineSaving.of(routineId).remove(itemId, exerciseId))
+              }
+            >
               빼기
             </button>
           </>

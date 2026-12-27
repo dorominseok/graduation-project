@@ -72,11 +72,12 @@ export class EditQueue<Values extends object> {
     return request
   }
 
-  /** 보낸 것이 모두 끝날 때까지. 신호가 나빠도 화면이 멈추지 않게 {@code limitMs}까지만 기다린다 */
-  async idle(limitMs: number): Promise<void> {
+  /** 보낸 것이 모두 끝날 때까지. 신호가 나빠도 화면이 멈추지 않게 {@code limitMs}까지만 기다린다. 없으면 끝까지 */
+  async idle(limitMs?: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
     let over = false
     const limit = new Promise<void>((resolve) => {
+      if (limitMs === undefined) return
       timer = setTimeout(() => {
         over = true
         resolve()

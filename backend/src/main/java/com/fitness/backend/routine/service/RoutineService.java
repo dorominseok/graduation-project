@@ -404,7 +404,7 @@ public class RoutineService {
     /** 종목 교체·세트 조정. 원래 값은 항목에 남는다 — 수행률의 분모다 */
     @Transactional
     public RoutineResponse updateItem(Long userId, Long routineId, Long itemId, UpdateItemRequest request) {
-        Routine routine = mustFindToday(userId, routineId);
+        Routine routine = lockToday(userId, routineId);
         RoutineItem item = mustFindItem(routine, itemId);
 
         if (request.exerciseId() != null) {
@@ -439,7 +439,7 @@ public class RoutineService {
     /** 종목 빼기. 지우지 않고 표시만 한다 — 원래 계획은 수행률의 분모로 남는다 */
     @Transactional
     public RoutineResponse removeItem(Long userId, Long routineId, Long itemId) {
-        Routine routine = mustFindToday(userId, routineId);
+        Routine routine = lockToday(userId, routineId);
         mustFindItem(routine, itemId).remove();
         return toResponse(routine);
     }
@@ -484,9 +484,10 @@ public class RoutineService {
         return routineRepository.findByIdAndUserId(routineId, userId).orElseThrow(() -> ApiException.notFound("루틴"));
     }
 
-    /** 후보정은 오늘 루틴만 — 지난 루틴을 고치면 이미 쌓인 수행률·후보정 기록이 바뀐다 */
-    private Routine mustFindToday(Long userId, Long routineId) {
-        Routine routine = mustFind(userId, routineId);
+    /** 후보정은 오늘 루틴만 — 지난 루틴을 고치면 이미 쌓인 수행률·후보정 기록이 바뀐다. 항목은 잠근 뒤에 읽는다 */
+    private Routine lockToday(Long userId, Long routineId) {
+        Routine routine = routineRepository.findForUpdate(routineId, userId)
+                .orElseThrow(() -> ApiException.notFound("루틴"));
         if (!routine.getRoutineDate().isEqual(LocalDate.now(clock))) {
             throw new ApiException(ErrorCode.VALIDATION_ERROR, "지난 루틴은 바꿀 수 없습니다.");
         }

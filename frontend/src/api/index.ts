@@ -1,6 +1,6 @@
 export { request, refreshAccessToken, setAuthExpiredListener } from './client'
 export type { RequestOptions } from './client'
-export { ApiError, ErrorCodes, isApiError } from './errors'
+export { ApiError, ErrorCodes, isApiError, isUnsure } from './errors'
 export type { ErrorCode, FieldError } from './errors'
 export { getAccessToken, setAccessToken, clearAccessToken } from './tokenStore'
 export * as authApi from './auth'

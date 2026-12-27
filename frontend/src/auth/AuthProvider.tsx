@@ -9,6 +9,7 @@ import {
 } from '../api'
 import type { MeResponse } from '../api'
 import * as push from '../app/push'
+import { routineSaving } from '../app/routineSaving'
 import { AuthContext } from './auth-context'
 import type { AuthStatus } from './auth-context'
 
@@ -67,6 +68,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (userId !== undefined) void push.releaseIfOtherUser(userId).catch(() => undefined)
   }, [userId])
+
+  // 이 계정이 고치던 루틴을 다음 계정의 이름으로 보내지 않는다
+  useEffect(() => () => routineSaving.drop(), [userId])
 
   /**
    * 로그인·가입 응답은 축약 사용자 정보만 담는다. 프로필까지 필요하므로

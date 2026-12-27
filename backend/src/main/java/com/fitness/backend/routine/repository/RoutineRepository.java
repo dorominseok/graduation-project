@@ -1,10 +1,12 @@
 package com.fitness.backend.routine.repository;
 
 import com.fitness.backend.routine.domain.Routine;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -16,6 +18,17 @@ public interface RoutineRepository extends JpaRepository<Routine, Long> {
 
     /** 남의 루틴은 있는지조차 드러내지 않는다 — 조회 단계에서 소유권까지 묶는다 */
     Optional<Routine> findByIdAndUserId(Long id, Long userId);
+
+    /**
+     * 항목을 고칠 때(교체·세트·빼기)는 루틴 행을 잠그고 한다. 항목은 바꾼 칸만이 아니라 읽어 둔 값으로 행 전체를 다시 쓴다. 그래서
+     * 겹치면 뒤에 저장한 쪽이 앞의 것을 되돌린다 — 교체가 원래 종목으로 돌아가고, 뺀 종목이 돌아온다. "이미 있는 종목인가"를 보고 바꾸는
+     * 것도 두 단계라, 두 항목이 함께 같은 종목이 된다. 루틴 하나 단위로 줄을 세운다.
+     *
+     * <p>먼저 잠근 쪽이 먼저 저장될 뿐이다. 늦게 온 옛 요청은 여기서 알 수 없다 — 누른 순서는 화면이 지킨다(결정 기록 D-41).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Routine r where r.id = :id and r.userId = :userId")
+    Optional<Routine> findForUpdate(@Param("id") Long id, @Param("userId") Long userId);
 
     /**
      * 그날 루틴이 없으면 만든다. 이미 있으면 아무것도 하지 않는다.
