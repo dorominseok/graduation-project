@@ -43,19 +43,20 @@ import { planSourceOf, readDraft, saveDraft } from './sessionDraft'
 import type { DraftSlot } from './sessionDraft'
 import { describeSet, trimNumber } from './setFormat'
 import {
+  addCard,
   buildCards,
-  byRound,
   cardKey,
+  dropCard,
   emptyRow,
-  isPlanTouched,
+  fitRoutine,
+  lastsFor,
   MAX_ROUND,
   mergeAdded,
-  refit,
   routineKeyOf,
   rowsFromLast,
   savedCards,
 } from './sessionPlan'
-import type { ExerciseCard, SetRow } from './sessionPlan'
+import type { Board, ExerciseCard, Lasts, SetRow } from './sessionPlan'
 import { cardToRemove, isAnswerable } from './sessionSheet'
 import type { Sheet } from './sessionSheet'
 import { useDragReorder } from './useDragReorder'
@@ -95,9 +96,8 @@ async function readSet(
 let draftFailureTold = false
 
 /** 열어서 만든 기록과 카드 */
-interface OpenedRecord {
+interface OpenedRecord extends Board {
   session: WorkoutSession
-  cards: ExerciseCard[]
   /** 임시 저장할 자리. 로그인이 풀렸으면 없다 */
   slot: DraftSlot | null
   /** 남아 있던 것을 다 되살렸는지. 아니면 사용자가 손대기 전에는 임시 저장을 덮지 않는다 */
@@ -106,9 +106,12 @@ interface OpenedRecord {
   routineError: unknown
 }
 
-/** 고치기 전의 루틴으로 연 기록. 바꾼 루틴은 그 뒤에 저장됐다 */
+/** 고치기 전의 루틴으로 연 기록과, 그 뒤에 저장된 루틴 */
 interface Outdated {
   record: OpenedRecord
+  slot: DraftSlot
+  routine: Routine
+  lasts: Lasts
   /** 연 자리. 다른 날로 옮기는 중이면 달라진다 */
   place: object | null
 }
@@ -230,7 +233,15 @@ export function SessionScreen() {
   const routineDay = params.get('routineDay')
 
   const [session, setSession] = useState<WorkoutSession | null>(null)
-  const [cards, setCards] = useState<ExerciseCard[]>([])
+  // 카드와, 루틴에서 빠져 임시 저장에만 있는 카드(결정 기록 D-42). 둘 사이를 옮기는 것은 한 번에 바꾼다
+  const [board, setBoard] = useState<Board>({ cards: [], parked: [] })
+  const { cards, parked } = board
+  const setCards = useCallback((change: (cards: ExerciseCard[]) => ExerciseCard[]) => {
+    setBoard((prev) => {
+      const next = change(prev.cards)
+      return next === prev.cards ? prev : { ...prev, cards: next }
+    })
+  }, [])
   const [loading, setLoading] = useState(true)
   // 카드를 임시 저장할 자리. 기록을 열지 못했으면 없다 — 못 읽은 것을 빈 계획으로 저장하지 않게.
   // untouched는 아직 덮으면 안 되는 카드다. 이것 그대로면 저장하지 않고, 하나라도 바뀌면 저장한다
@@ -279,10 +290,10 @@ export function SessionScreen() {
   const bumpStats = () => setStatsVersion((v) => v + 1)
 
   // 저장을 기다린 뒤에 그 사이 고친 값을 보려고 — 기다리는 함수가 잡고 있는 cards는 누를 때의 것이다
-  const cardsRef = useRef(cards)
+  const boardRef = useRef(board)
   useEffect(() => {
-    cardsRef.current = cards
-  }, [cards])
+    boardRef.current = board
+  }, [board])
   // 프로필에 보내는 중인 체중. 답이 오기 전에 연 다음 카드에도 방금 적은 값을 채운다
   const [sendingWeight, setSendingWeight] = useState<number | null>(null)
   const profileLine = useRef<Promise<void>>(Promise.resolve())
@@ -325,7 +336,8 @@ export function SessionScreen() {
       ? await workoutApi.getSession(Number(sessionIdParam))
       : await workoutApi.openDay(day ? { performedOn: day } : {})
     const { performedOn, routineId } = opened
-    if (userId === null) return { session: opened, cards: savedCards(opened), slot: null, complete: false, routineError: null }
+    const savedOnly: Board = { cards: savedCards(opened), parked: [] }
+    if (userId === null) return { session: opened, ...savedOnly, slot: null, complete: false, routineError: null }
 
     const plan = readDraft(userId, performedOn, 'plan')
     const source = planSourceOf(opened, plan.draft, now)
@@ -340,21 +352,19 @@ export function SessionScreen() {
     }
     // 루틴을 읽지 않았으면 여기 남은 그 루틴의 계획을 그대로 쓴다
     const leftKey = left.draft?.routineKey?.startsWith(`${routineId}/`) ? left.draft.routineKey : null
-    const planKey = routine ? routineKeyOf(routine) : leftKey
-    const cards = await buildCards(opened, routine, left.draft, lastPerformanceOf, {
+    const built = await buildCards(opened, routine, left.draft, lastPerformanceOf, {
       // 카드째 깨진 것이 있으면 여기 없는 루틴 종목을 뺀 것으로 보지 않는다
       restoreRoutine: (restoreRoutine.current && performedOn === routineDay) || left.cardLost,
-      planKey,
     }).catch((err: unknown) => {
       console.error('카드 만들기 실패', err)
       return null
     })
     return {
       session: opened,
-      cards: cards ?? savedCards(opened),
-      slot: { userId, performedOn, kind: source === null ? 'record' : 'plan', routineKey: planKey },
+      ...(built ?? { ...savedOnly, parked: left.draft?.parked ?? [] }),
+      slot: { userId, performedOn, kind: source === null ? 'record' : 'plan', routineKey: routine ? routineKeyOf(routine) : leftKey },
       complete:
-        cards !== null && source !== null && !left.damaged && (routineId === null || routine !== null || leftKey !== null),
+        built !== null && source !== null && !left.damaged && (routineId === null || routine !== null || leftKey !== null),
       routineError: leftKey === null ? routineError : null,
     }
   }, [sessionIdParam, dateParam, routineDay, userId])
@@ -368,9 +378,9 @@ export function SessionScreen() {
   const [picks] = useState(() => new PickQueue())
   const [outdated, setOutdated] = useState<Outdated | null>(null)
 
-  /** 연 기록을 화면에 놓는다. 카드는 {@code arrange}가 지금 화면의 카드를 보고 정한다 */
+  /** 연 기록을 화면에 놓는다. {@code keepAdded}면 기록 없이 넣어 둔 종목을 남긴다 */
   const put = useCallback(
-    (next: OpenedRecord, arrange: (mine: ExerciseCard[]) => ExerciseCard[]) => {
+    (next: OpenedRecord, keepAdded: boolean) => {
       // 연 회차와 고른 회차는 그 기록의 것이다. 같은 기록을 다시 놓을 때는 그대로 둔다
       const isMoved = shown.current !== null && shown.current.session.id !== next.session.id
       restoreRoutine.current = false
@@ -379,7 +389,8 @@ export function SessionScreen() {
       // 새 날짜의 임시 저장으로 써진다
       setSession(next.session)
       setDraft(next.slot && { slot: next.slot, loaded: next.cards, untouched: !next.complete })
-      setCards(arrange)
+      const opened: Board = { cards: next.cards, parked: next.parked }
+      setBoard((mine) => (keepAdded ? mergeAdded(opened, mine.cards) : opened))
       setOutdated(null)
       if (isMoved) {
         setExtraRounds([])
@@ -390,13 +401,13 @@ export function SessionScreen() {
     [showToast],
   )
 
-  /** 기록을 열어 화면에 놓는다. {@code keepAdded}면 기록 없이 넣어 둔 종목을 남긴다. 여는 사이 다른 날로 옮겼으면 놓지 않는다 */
+  /** 기록을 열어 화면에 놓는다({@link put}). 여는 사이 다른 날로 옮겼으면 놓지 않는다 */
   const show = useCallback(
     (keepAdded: boolean): Promise<WorkoutSession> => {
       const here = place.current
       const work = (async () => {
         const next = await openRecord()
-        if (place.current === here) put(next, (mine) => (keepAdded ? mergeAdded(next.cards, mine) : next.cards))
+        if (place.current === here) put(next, keepAdded)
         return next.session
       })()
       opening.current = work
@@ -416,7 +427,9 @@ export function SessionScreen() {
     if (record?.slot?.kind !== 'plan' || record.session.routineId === null) return
     await routineSaving.settled()
     const routine = isHere() ? await routineApi.get(record.session.routineId).catch(() => null) : null
-    if (routine && isHere() && routineKeyOf(routine) !== record.slot.routineKey) setOutdated({ record, place: here })
+    if (!routine || routineKeyOf(routine) === record.slot.routineKey) return
+    const lasts = await lastsFor(routine, boardRef.current, lastPerformanceOf)
+    if (isHere()) setOutdated({ record, slot: record.slot, routine, lasts, place: here })
   }, [])
 
   useEffect(() => {
@@ -425,7 +438,7 @@ export function SessionScreen() {
     void (async () => {
       // 기록을 열지 못한 채 넣은 종목은 그날 것이다. 들고 가면 옮긴 날의 기록에 저장된다
       if (!shown.current) {
-        setCards([])
+        setCards(() => [])
         setExtraRounds([])
         setSelectedRound(null)
         setLoading(true)
@@ -445,16 +458,16 @@ export function SessionScreen() {
     return () => {
       if (place.current === here) place.current = null
     }
-  }, [show, watchLateRoutine, showToast])
+  }, [show, watchLateRoutine, setCards, showToast])
 
   // 카드가 바뀔 때마다 체크하지 않은 행을 임시 저장한다. 기록을 열지 못했으면 자리가 없어 저장하지 않는다
   useEffect(() => {
     if (!draft || (draft.untouched && cards === draft.loaded)) return
-    if (saveDraft(draft.slot, cards) || draftFailureTold || cards === draft.loaded) return
+    if (saveDraft(draft.slot, cards, parked) || draftFailureTold || cards === draft.loaded) return
     if (!cards.some((card) => card.rows.some((row) => row.savedId === null))) return
     draftFailureTold = true
     showToast({ message: '체크하지 않은 세트를 임시 저장하지 못했어요. 이 화면을 나가면 사라져요', tone: 'danger' })
-  }, [cards, draft, showToast])
+  }, [cards, parked, draft, showToast])
 
   // 종목을 펼쳤을 때만 읽는다. 목록 화면에서는 지표를 보여주지 않는다.
   const sessionId = session?.id ?? null
@@ -537,7 +550,7 @@ export function SessionScreen() {
 
   /**
    * 종목을 카드로 넣는다. 같은 날 다른 회차에서 한 종목이면 그 카드의 값으로, 아니면 직전 기록으로 행을 채운다. 둘 다 없으면
-   * 빈 행 하나. 같은 카드(종목, 회차)가 이미 있으면 넣지 않는다 — 연달아 고른 요청이 겹쳐도 카드가 둘이 되지 않게
+   * 빈 행 하나. 오늘 루틴에서 빠지며 보관한 줄이 있으면 그것이 먼저다({@link addCard})
    */
   const addExercise = (exercise: Exercise, round: number, sameDayRows: SetRow[] | null) => {
     const screen = () => ({ visit: place.current, recordId: shown.current?.session.id ?? null })
@@ -551,6 +564,7 @@ export function SessionScreen() {
           savedId: null,
           recordedAt: null,
           wasSaved: false,
+          edited: false,
           // 체중은 베끼지 않는다. 새 카드의 체중 칸이 정한다
           bodyWeightKg: null,
           reps: row.targetReps ?? row.reps,
@@ -561,20 +575,15 @@ export function SessionScreen() {
       return last !== null && last.sets.length > 0 ? rowsFromLast(last.sets) : [emptyRow()]
     }
     void picks.add(screen, load, (rows) =>
-      setCards((prev) =>
-        prev.some((card) => card.exerciseId === exercise.id && card.round === round)
-          ? prev
-          : byRound([
-              ...prev,
-              {
-                exerciseId: exercise.id,
-                round,
-                name: exercise.nameKo,
-                measureType: exercise.measureType,
-                rows,
-                routineTarget: null,
-              },
-            ]),
+      setBoard((prev) =>
+        addCard(prev, {
+          exerciseId: exercise.id,
+          round,
+          name: exercise.nameKo,
+          measureType: exercise.measureType,
+          rows,
+          routineTarget: null,
+        }),
       ),
     )
   }
@@ -635,6 +644,7 @@ export function SessionScreen() {
     return session ?? shown.current?.session ?? opening.current ?? show(true)
   }
 
+  /** 사용자가 줄을 고친다. 전과 같은 값이어도 직접 적은 줄이다 */
   const updateRow = (cardIndex: number, rowIndex: number, patch: Partial<SetRow>) => {
     setCards((prev) =>
       prev.map((card, ci) =>
@@ -642,7 +652,7 @@ export function SessionScreen() {
           ? card
           : {
               ...card,
-              rows: card.rows.map((row, ri) => (ri !== rowIndex ? row : { ...row, ...patch })),
+              rows: card.rows.map((row, ri) => (ri !== rowIndex ? row : { ...row, ...patch, edited: true })),
             },
       ),
     )
@@ -785,6 +795,8 @@ export function SessionScreen() {
     // 휴식은 저장이 끝난 뒤에 시작한다
     primeSound()
     setBusy(true)
+    // 저장하지 못해도 한 세트다. 채워 둔 값 그대로 체크했어도 직접 적은 줄로 남긴다
+    updateRowById(row.clientSetId, () => ({ edited: true }))
     try {
       const target = await ensureSession()
       const bodyWeightKg = usesBodyWeight(card.measureType)
@@ -810,7 +822,7 @@ export function SessionScreen() {
       })
       // 저장을 기다리는 사이 고친 값이 있으면 이어서 보낸다. 전에 저장되고 응답만 잃은 세트를 고쳐서 다시 체크해도 그렇다 —
       // 서버는 처음 저장한 값을 그대로 돌려준다
-      const current = cardsRef.current.flatMap((c) => c.rows).find((r) => r.clientSetId === row.clientSetId) ?? row
+      const current = boardRef.current.cards.flatMap((c) => c.rows).find((r) => r.clientSetId === row.clientSetId) ?? row
       const wanted: SetValues = {
         ...valuesOf(current),
         targetReps: current.isWarmup ? null : current.targetReps,
@@ -923,7 +935,7 @@ export function SessionScreen() {
   const writeBodyWeight = (card: ExerciseCard, value: number) => {
     const field = bodyWeightFieldOf(card)
     for (const row of card.rows.filter((row) => takesTyped(row, field))) {
-      updateRowById(row.clientSetId, () => ({ bodyWeightKg: value }))
+      updateRowById(row.clientSetId, () => ({ bodyWeightKg: value, edited: true }))
       if (session && row.bodyWeightKg !== value) sendPatch(session.id, row, { bodyWeightKg: value }, false)
     }
   }
@@ -948,10 +960,11 @@ export function SessionScreen() {
               savedId: null,
               recordedAt: null,
               wasSaved: false,
+              edited: true,
               // 저장된 세트의 체중은 베끼지 않는다. 칸에 보이는 값이 들어간다
               bodyWeightKg: isRecorded(last) ? null : last.bodyWeightKg,
             }
-          : emptyRow()
+          : { ...emptyRow(), edited: true }
         return { ...card, rows: [...card.rows, next] }
       }),
     )
@@ -1003,7 +1016,7 @@ export function SessionScreen() {
       setSheet({ kind: 'removeCard', recordId: session.id, card: cardKey(card) })
       return
     }
-    setCards((prev) => prev.filter((it) => cardKey(it) !== cardKey(card)))
+    setBoard((prev) => dropCard(prev, cardKey(card)))
   }
 
   /**
@@ -1018,7 +1031,7 @@ export function SessionScreen() {
     const next = [...cards]
     const [moved] = next.splice(fromIndex, 1)
     next.splice(toIndex, 0, moved)
-    setCards(next)
+    setCards(() => next)
     if (session) {
       workoutApi
         .updateSession(session.id, { cardOrder: next.map((card) => ({ exerciseId: card.exerciseId, round: card.round })) })
@@ -1065,7 +1078,7 @@ export function SessionScreen() {
     bumpStats()
     setSheet((now) => (now?.kind === 'removeCard' && now.recordId === recordId && now.card === key ? null : now))
     // 지우는 동안 다른 날로 옮겼을 수 있다
-    if (shown.current?.session.id === recordId) setCards((prev) => prev.filter((it) => cardKey(it) !== key))
+    if (shown.current?.session.id === recordId) setBoard((prev) => dropCard(prev, key))
   }
 
   /**
@@ -1097,37 +1110,37 @@ export function SessionScreen() {
   const removingCard = sheet?.kind === 'removeCard' ? cardToRemove(sheet, sheetView) : null
 
   /**
-   * 늦게 저장된 루틴에 맞춘다(결정 기록 D-41). 창을 열었거나 종목을 펼쳤거나 끄는 중이거나 보낸 세트의 답을 기다리는 중이면 미뤘다가, 손이 비면
-   * 맞춘다 — 하던 일이 가리키는 카드가 그 사이 바뀌지 않게. 연 카드의 값을 고쳤으면 그것이 먼저다. 그대로 두고 알린다
+   * 늦게 저장된 루틴에 맞춘다(결정 기록 D-41 · D-42). 다시 열 때와 같은 규칙({@link fitRoutine})이라 적어 둔 값이 남는다. 창을 열었거나 종목을
+   * 펼쳤거나 끄는 중이거나 보낸 세트의 답을 기다리는 중이면 미뤘다가, 손이 비면 맞춘다 — 하던 일이 가리키는 카드가 그 사이 바뀌지 않게
    */
   const handsFree = sheet === null && opened === null && liftedIndex < 0
+  const fittedTo = useRef<Outdated | null>(null)
   useEffect(() => {
-    if (!outdated || place.current !== outdated.place) return
-    const { record } = outdated
+    if (!outdated || !handsFree || place.current !== outdated.place) return
     let alive = true
-    void (async () => {
-      let next: OpenedRecord | null = null
-      if (!isPlanTouched(record.cards, cards)) {
-        if (!handsFree) return
-        // 답이 오면 그 카드가 바뀐다. 그러면 여기는 그만두고 다시 돈다
-        await edits.idle()
-        if (alive) next = await openRecord().catch(() => null)
-        if (!alive) return
-      }
-      if (next && next.session.id === record.session.id && next.slot?.routineKey !== record.slot?.routineKey) {
-        const { cards: rebuilt } = next
-        const fitted = refit(record.cards, cards, rebuilt)
-        // 고른 종목이 방금 들어와 아직 그리지 않았을 수 있다. 그것도 살린다
-        put({ ...next, cards: fitted }, (mine) => (mine === cards ? fitted : refit(record.cards, mine, rebuilt)))
-        return
-      }
+    // 답이 오면 그 카드가 바뀐다. 그러면 여기는 그만두고 다시 돈다
+    void edits.idle().then(() => {
+      // 맞춘 것을 그리기 전에 여기가 한 번 더 돌 수 있다. 바뀐 만큼 더하는 규칙이라 두 번 맞추면 줄이 더 붙는다
+      if (!alive || fittedTo.current === outdated) return
+      fittedTo.current = outdated
+      const { record, routine, lasts } = outdated
+      const slot = { ...outdated.slot, routineKey: routineKeyOf(routine) }
+      // 연 뒤에 고친 카드는 루틴에서 빠졌어도 화면에 둔다. 빠진 것을 모르고 적던 것이다
+      const isKept = (card: ExerciseCard) => !record.cards.includes(card)
+      const fit = (mine: Board) => fitRoutine(mine, routine, outdated.slot.routineKey, lasts, { isKept })
+      const fitted = fit(board)
+      shown.current = { ...record, ...fitted, slot }
+      // 깨진 임시 저장은 이것으로도 덮지 않는다. 손댄 것이 아니다
+      setDraft((now) => now && { slot, loaded: fitted.cards, untouched: now.untouched && now.loaded === board.cards })
+      // 고른 종목이 방금 들어와 아직 그리지 않았을 수 있다. 그것도 살린다
+      setBoard((mine) => (mine === board ? fitted : fit(mine)))
       setOutdated(null)
-      showToast({ message: '바꾼 루틴이 늦게 저장됐어요. 하던 기록은 그대로 뒀어요' })
-    })()
+      showToast({ message: '바꾼 루틴이 늦게 저장됐어요. 지금 맞췄어요' })
+    })
     return () => {
       alive = false
     }
-  }, [outdated, cards, handsFree, openRecord, put, showToast])
+  }, [outdated, board, handsFree, showToast])
 
   // 기록 화면에 있는 동안 브라우저의 "가로로 밀어 뒤로·앞으로 가기"를 끈다. 이 화면의 가로 밀기는
   // 목록에서는 이전·다음 날, 종목 화면에서는 이전·다음 종목이다 — 끄지 않으면 터치 화면의 크롬 등은 같은
@@ -1629,6 +1642,7 @@ export function SessionScreen() {
                             className={styles.fieldValue}
                             value={row[primaryField]}
                             allowDecimal={primaryField === 'weightKg'}
+                            commitSame={row.savedId === null}
                             onCommit={(value) =>
                               patchValue(openedIndex, rowIndex, primaryField, clampField(row, primaryField, value))
                             }
@@ -1671,6 +1685,7 @@ export function SessionScreen() {
                             <NumberField
                               className={styles.fieldValue}
                               value={row.reps}
+                              commitSame={row.savedId === null}
                               onCommit={(value) => patchValue(openedIndex, rowIndex, 'reps', clampField(row, 'reps', value))}
                               aria-label="횟수"
                             />
@@ -1707,6 +1722,7 @@ export function SessionScreen() {
                             <NumberField
                               className={styles.fieldValue}
                               value={row.targetReps}
+                              commitSame={row.savedId === null}
                               onCommit={(value) => patchTarget(openedIndex, rowIndex, value)}
                               aria-label="목표 횟수"
                             />

@@ -52,7 +52,8 @@ export function NumberField({
         // 누르자마자 새 값을 칠 수 있게 원래 값을 골라 둔다
         e.currentTarget.select()
       }}
-      onChange={(e) => setDraft(typeDraft(e.target.value, allowDecimal))}
+      // onChange는 글자가 그대로면 오지 않는다 — 골라 둔 6 위에 6을 치면 친 줄 모른다
+      onInput={(e) => setDraft(typeDraft(e.currentTarget.value, allowDecimal))}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur()

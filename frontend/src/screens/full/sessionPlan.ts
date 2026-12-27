@@ -33,6 +33,11 @@ export interface SetRow {
   /** 체크를 푼 세트. 서버에서는 지웠지만 값이 정해져 있던 세트라, 다시 체크하면 체중(없으면 없는 대로)을 그대로 쓴다(D-33) */
   wasSaved: boolean
   /**
+   * 사용자가 적거나 더한 줄. 루틴의 세트 수가 줄어도 빼지 않는다(결정 기록 D-42). 값으로는 알 수 없다 — 채워 둔 숫자를 그대로 다시 적을
+   * 수도, 다섯 세트를 똑같이 적을 수도 있다. 앱이 채운 줄은 false다
+   */
+  edited: boolean
+  /**
    * 그때의 몸무게(맨몸·중량 맨몸·어시스트 종목, 결정 기록 D-26). 계획 행은 비워 두고 체크할 때 체중 칸의 값을 담는다. 체크 전에
    * 칸에 적으면 여기 남는다. 저장된 세트에 없으면 모르는 것이다 — 다른 값으로 메워 계산하지 않는다
    */
@@ -51,6 +56,18 @@ export interface ExerciseCard {
   rows: SetRow[]
   /** 그날 루틴의 종목이면 "4세트 × 8~12회". 루틴 밖 종목은 null */
   routineTarget: string | null
+}
+
+/** 루틴에서 빠져 화면에 없는 카드. 그 종목이 루틴에 돌아오거나 직접 다시 넣으면 적어 둔 줄을 꺼낸다(결정 기록 D-42) */
+export interface ParkedCard extends ExerciseCard {
+  /** 빠질 때의 계획 세트 수. 돌아오면 이것과 견줘 바뀐 만큼만 고친다 */
+  planned: number
+}
+
+/** 화면의 카드와, 화면에는 없지만 임시 저장에 함께 남길 카드. 한쪽에서 빼서 다른 쪽에 넣으므로 늘 같이 바꾼다 */
+export interface Board {
+  cards: ExerciseCard[]
+  parked: ParkedCard[]
 }
 
 export const DEFAULT_REST_SEC = 90
@@ -80,6 +97,7 @@ export function emptyRow(): SetRow {
     savedId: null,
     recordedAt: null,
     wasSaved: false,
+    edited: false,
     bodyWeightKg: null,
   }
 }
@@ -100,6 +118,7 @@ export function rowsFromLast(sets: LastPerformance['sets']): SetRow[] {
     savedId: null,
     recordedAt: null,
     wasSaved: false,
+    edited: false,
     bodyWeightKg: null,
   }))
 }
@@ -123,6 +142,7 @@ export function savedCards(session: WorkoutSession): ExerciseCard[] {
       savedId: set.id,
       recordedAt: set.recordedAt,
       wasSaved: false,
+      edited: false,
       bodyWeightKg: set.bodyWeightKg ?? null,
     })),
   }))
@@ -132,10 +152,7 @@ function routineTargetOf(item: RoutineItem): string {
   return `${item.plannedSets}세트 × ${repRangeLabel(item)}`
 }
 
-/**
- * 루틴의 모양. 후보정으로 종목·세트가 바뀌면 달라진다 — 그때는 임시 저장의 루틴 카드를 버리고
- * 계획을 새로 만든다. 그대로면 임시 저장(고친 중량, 뺀 카드, 순서)을 그대로 살린다.
- */
+/** 루틴의 모양. 카드와 함께 적어 두고, 다음에 맞출 때 종목마다 무엇이 바뀌었는지 견준다({@link fitRoutine}) */
 export function routineKeyOf(routine: Routine | null): string | null {
   if (!routine) return null
   return `${routine.id}/${activeItems(routine)
@@ -143,35 +160,174 @@ export function routineKeyOf(routine: Routine | null): string | null {
     .join(',')}`
 }
 
+/** 그 모양에 적힌 종목별 계획 세트 수. 다른 루틴의 것이면 비었다 */
+function plannedIn(routineKey: string | null, routine: Routine): Map<number, number> {
+  const [id, items = ''] = routineKey?.split('/') ?? []
+  if (id !== String(routine.id)) return new Map()
+  return new Map(items.split(',').map((item) => item.split(':').map(Number)).map(([, exerciseId, sets]) => [exerciseId, sets]))
+}
+
 /** 그 종목의 직전 기록을 읽는 함수. 없거나 못 읽으면 null */
 type LastOf = (exerciseId: number) => Promise<LastPerformance | null>
+/** 종목별 직전 기록 */
+export type Lasts = Map<number, LastPerformance | null>
+
+/** 루틴 항목의 카드 자리. 오늘의 루틴은 1회차다 */
+function placeOf(item: RoutineItem): string {
+  return cardKey({ exerciseId: item.exerciseId, round: 1 })
+}
+
+/** 계획과 견주는 세트 수. 워밍업은 세지 않는다 */
+function setCount(rows: SetRow[]): number {
+  return rows.filter((row) => !row.isWarmup).length
+}
+
+/** 새로 채울 루틴 종목의 직전 기록. 이어서 채울 줄이 있는 종목은 읽지 않는다 */
+export async function lastsFor(routine: Routine, { cards, parked }: Board, lastOf: LastOf): Promise<Lasts> {
+  const filled = new Set([...cards, ...parked].filter((card) => setCount(card.rows) > 0).map(cardKey))
+  const items = activeItems(routine).filter((item) => !item.firstTime && !filled.has(placeOf(item)))
+  return new Map(await Promise.all(items.map(async (item) => [item.exerciseId, await lastOf(item.exerciseId)] as const)))
+}
+
+/** 직전 기록의 본세트로 채운 계획 행. 세트가 더 필요하면 마지막 세트를 잇고, 직전 기록이 없으면 빈 칸이다 */
+function rowsFromHistory(count: number, last: LastPerformance | null | undefined): SetRow[] {
+  const working = last?.sets.filter((set) => !set.isWarmup) ?? []
+  return Array.from({ length: count }, (_, i) =>
+    working.length > 0 ? rowsFromLast([working[Math.min(i, working.length - 1)]])[0] : emptyRow(),
+  )
+}
 
 /**
- * 루틴 항목 하나를 카드로. 이미 체크한 세트는 그대로 두고, 덜 한 만큼 계획 행을 붙인다.
- * 해 본 종목은 지난 본세트 값으로 채우고(세트가 더 필요하면 마지막 세트를 이어서), 처음인 종목은
- * 빈 칸이다.
+ * 하던 줄을 이어 늘린 계획 행. 무게 · 횟수 · 휴식만 잇는다 — 번호 · 저장된 것 · 체크를 푼 것 · 체중 · 직접 적었다는 표시는 그 줄의
+ * 것이다. 실패 세트는 목표 횟수로 잇는다({@link rowsFromLast}와 같다)
  */
-async function routineCard(item: RoutineItem, saved: ExerciseCard | undefined, lastOf: LastOf): Promise<ExerciseCard> {
-  const savedRows = saved?.rows ?? []
-  const remaining = Math.max(0, item.plannedSets - savedRows.filter((row) => !row.isWarmup).length)
-  const last = item.firstTime ? null : await lastOf(item.exerciseId)
-  const working = last?.sets.filter((set) => !set.isWarmup) ?? []
+function rowAfter({ weightKg, reps, targetReps, durationSec, restSec }: SetRow): SetRow {
+  return { ...emptyRow(), weightKg, reps: targetReps ?? reps, durationSec, restSec }
+}
 
-  const planRows: SetRow[] = []
-  for (let i = 0; i < remaining; i++) {
-    const source = working[Math.min(i, working.length - 1)]
-    planRows.push(source ? rowsFromLast([{ ...source, isWarmup: false }])[0] : emptyRow())
-  }
-
-  // 오늘의 루틴은 1회차다
+/** 루틴 항목 하나를 카드로. 이미 있는 줄은 그대로 두고, 모자란 만큼 직전 기록으로 채운다 */
+function routineCard(item: RoutineItem, rows: SetRow[], lasts: Lasts): ExerciseCard {
   return {
     exerciseId: item.exerciseId,
     round: 1,
     name: item.exerciseName,
     measureType: item.measureType,
     routineTarget: routineTargetOf(item),
-    rows: [...savedRows, ...planRows],
+    rows: [...rows, ...rowsFromHistory(Math.max(0, item.plannedSets - setCount(rows)), lasts.get(item.exerciseId))],
   }
+}
+
+/** 앱이 채운 줄만 뒤에서부터 {@code count}개까지 뺀다. 체크했거나 체크를 풀었거나 직접 적은 줄은 값이 서로 같아도 남긴다 */
+function withoutSpare(rows: SetRow[], count: number): SetRow[] {
+  const spare = rows.filter((row) => row.savedId === null && !row.wasSaved && !row.edited && !row.isWarmup).slice(-count)
+  return rows.filter((row) => !spare.includes(row))
+}
+
+/**
+ * 카드에 지금 계획을 입힌다. 계획이 {@code planned}에서 바뀐 만큼만 고치고, 더할 때는 계획을 넘지 않게, 뺄 때는 계획보다 모자라지
+ * 않게 한다 — 직접 더하거나 지운 세트가 남고, 5 → 3 → 5로 되돌려도 줄이 쌓이지 않는다
+ */
+function withPlan(card: ExerciseCard, item: RoutineItem, planned: number, lasts: Lasts): ExerciseCard {
+  const { rows } = card
+  const change = item.plannedSets - planned
+  // 뺐다가 직접 다시 넣은 카드다. 계획이 그대로면 루틴 밖 종목으로 둔다
+  if (change === 0 && card.routineTarget === null) return card
+  const target = routineTargetOf(item)
+  const fitted = card.routineTarget === target ? card : { ...card, routineTarget: target }
+  const short = item.plannedSets - setCount(rows)
+  if (change < 0 && short < 0) return { ...fitted, rows: withoutSpare(rows, Math.min(-change, -short)) }
+  if (change <= 0 || short <= 0) return fitted
+  const count = Math.min(change, short)
+  const last = rows.filter((row) => !row.isWarmup).at(-1)
+  const more = last ? Array.from({ length: count }, () => rowAfter(last)) : rowsFromHistory(count, lasts.get(item.exerciseId))
+  return { ...fitted, rows: [...rows, ...more] }
+}
+
+/**
+ * 카드를 지금 루틴에 맞춘다(결정 기록 D-42). 화면을 열 때와, 연 뒤에 루틴이 늦게 저장됐을 때 같은 규칙이다. 무엇이 바뀌었는지는
+ * 종목마다 본다. 적어 둔 값은 루틴 항목이 아니라 종목의 것이라, 항목 번호가 아니라 종목으로 견준다(한 루틴에 같은 종목은 하나뿐이다).
+ *
+ * <ul>
+ *   <li>그대로인 종목, 루틴 밖 종목, 다른 회차, GTG — 손대지 않는다.</li>
+ *   <li>세트 수가 바뀐 종목 — 바뀐 만큼만 줄을 더하거나 뺀다({@link withPlan}).</li>
+ *   <li>루틴에서 빠지거나 교체된 종목 — 체크한 세트만 화면에 남기고, 나머지 줄은 보관한다. 다른 종목으로 옮기지 않는다.</li>
+ *   <li>루틴에 돌아온 종목 — 보관한 줄을 꺼내, 빠진 적이 없는 것처럼 맞춘다.</li>
+ *   <li>새로 들어온 종목 — 루틴에서 바로 앞 종목의 뒤에 끼운다.</li>
+ *   <li>여기서 뺀 종목 — 되살리지 않는다. {@code restoreRoutine}이면 맨 뒤에 새로 채워 붙인다.</li>
+ * </ul>
+ *
+ * @param madeFrom 카드를 만든 루틴의 모양
+ * @param isKept 루틴에서 빠졌어도 화면에 그대로 둘 카드 — 빠진 것을 모르고 적던 것
+ */
+export function fitRoutine(
+  board: Board,
+  routine: Routine,
+  madeFrom: string | null,
+  lasts: Lasts,
+  { restoreRoutine = false, isKept = () => false }: { restoreRoutine?: boolean; isKept?: (card: ExerciseCard) => boolean } = {},
+): Board {
+  const before = plannedIn(madeFrom, routine)
+  const items = activeItems(routine)
+  const itemOf = new Map(items.map((item) => [placeOf(item), item]))
+  const parked = new Map(board.parked.map((card) => [cardKey(card), card]))
+
+  /** 보관한 줄이 있으면 꺼내, 빠진 적이 없는 것처럼 맞춘다. 화면에 있는 줄이 먼저다 — 그 뒤에 적은 것이다 */
+  const fit = (item: RoutineItem, card: ExerciseCard | null): ExerciseCard => {
+    const left = parked.get(placeOf(item))
+    parked.delete(placeOf(item))
+    if (left) {
+      const { planned, ...away } = left
+      return withPlan({ ...away, rows: joinRows(card?.rows ?? [], away.rows) }, item, planned, lasts)
+    }
+    return card ? withPlan(card, item, before.get(item.exerciseId) ?? 0, lasts) : routineCard(item, [], lasts)
+  }
+
+  const cards = board.cards.flatMap((card) => {
+    const item = itemOf.get(cardKey(card))
+    if (item) return [fit(item, card)]
+    if (card.routineTarget === null) return [card]
+    if (isKept(card)) return [{ ...card, routineTarget: null }]
+    const saved = card.rows.filter((row) => row.savedId !== null)
+    if (card.rows.length > 0) {
+      const planned = before.get(card.exerciseId) ?? 0
+      parked.set(cardKey(card), { ...card, rows: card.rows.filter((row) => row.savedId === null), planned })
+    }
+    return saved.length > 0 ? [{ ...card, routineTarget: null, rows: saved }] : []
+  })
+
+  items.forEach((item, index) => {
+    const indexOf = (it: RoutineItem) => cards.findIndex((card) => cardKey(card) === placeOf(it))
+    const isRemovedHere = before.has(item.exerciseId)
+    if (indexOf(item) >= 0 || (isRemovedHere && !restoreRoutine)) return
+    const ahead = items.slice(0, index).map(indexOf).filter((at) => at >= 0).at(-1)
+    cards.splice(isRemovedHere ? cards.length : (ahead ?? -1) + 1, 0, fit(item, null))
+  })
+  return { cards: byRound(cards), parked: [...parked.values()] }
+}
+
+/** 줄을 잇는다. 이미 있는 줄은 다시 넣지 않는다 */
+function joinRows(rows: SetRow[], more: SetRow[]): SetRow[] {
+  const shown = new Set(rows.map((row) => row.clientSetId))
+  return [...rows, ...more.filter((row) => !shown.has(row.clientSetId))]
+}
+
+/**
+ * 직접 고른 종목을 넣는다. 루틴에서 빠질 때 보관한 줄이 있으면 그것으로 채운다 — 오늘 그 종목에 적어 둔 것이라 직전 기록보다 가깝다.
+ * 같은 카드(종목, 회차)가 이미 있으면 그대로다. 연달아 고른 요청이 겹쳐도 카드가 둘이 되지 않게
+ */
+export function addCard(board: Board, card: ExerciseCard): Board {
+  const isSame = (it: ExerciseCard) => cardKey(it) === cardKey(card)
+  if (board.cards.some(isSame)) return board
+  const left = board.parked.find(isSame)
+  return {
+    cards: byRound([...board.cards, left && left.rows.length > 0 ? { ...card, rows: left.rows } : card]),
+    parked: board.parked.filter((it) => it !== left),
+  }
+}
+
+/** 기록 화면에서 뺀 카드를 지운다. 직접 지운 것이라 보관한 줄도 남기지 않는다 */
+export function dropCard({ cards, parked }: Board, key: string): Board {
+  return { cards: cards.filter((card) => cardKey(card) !== key), parked: parked.filter((card) => cardKey(card) !== key) }
 }
 
 /**
@@ -193,23 +349,23 @@ function byCardOrder(cards: ExerciseCard[], order: CardRef[] | undefined): Exerc
  * 카드를 만든다.
  *
  * <ol>
- *   <li>임시 저장이 있고 루틴이 그대로면 — 임시 저장의 순서·행에 저장된 세트를 끼운다. "이 루틴으로 기록"을
- *       눌러 들어왔으면({@code restoreRoutine}) 기록 화면에서 뺀 루틴 종목을 뒤에 다시 붙인다.</li>
- *   <li>아니면 — 루틴 종목(루틴 순서) → 루틴 밖에서 체크한 종목(한 순서) → 임시 저장의 루틴 밖 종목.</li>
+ *   <li>임시 저장이 있으면 — 임시 저장의 순서 · 줄에 저장된 세트를 끼우고, 지금 루틴에 맞춘다({@link fitRoutine}).</li>
+ *   <li>없으면 — 루틴 종목(루틴 순서) → 루틴 밖에서 체크한 종목(한 순서).</li>
  * </ol>
  *
  * 어느 쪽이든 서버에 저장된 세트는 빠짐없이 들어간다. 다른 기기에서 체크한 세트도 보여야 한다.
  * 카드는 (종목, 회차)로 맞추고, 마지막에 회차 순으로 세운다.
  *
- * @param planKey 펼칠 계획의 모양. 루틴을 읽지 못했으면 임시 저장에 남은 그 루틴의 것을 준다 — 고쳐 둔 카드를 버리지 않게
+ * @param routine 읽지 못했으면 null. 임시 저장에 남은 계획을 그대로 쓴다
+ * @param restoreRoutine "이 루틴으로 기록"을 눌러 들어왔으면, 기록 화면에서 뺀 루틴 종목을 뒤에 다시 붙인다
  */
 export async function buildCards(
   session: WorkoutSession,
   routine: Routine | null,
   draft: Draft | null,
   lastOf: LastOf,
-  { restoreRoutine = false, planKey = routineKeyOf(routine) }: { restoreRoutine?: boolean; planKey?: string | null } = {},
-): Promise<ExerciseCard[]> {
+  { restoreRoutine = false }: { restoreRoutine?: boolean } = {},
+): Promise<Board> {
   const saved = new Map(savedCards(session).map((card) => [cardKey(card), card]))
   // 저장 응답이 오기 전에 화면을 떠나면 그 줄이 체크 전 상태로 임시 저장에 남는다. 서버에 있는 줄은
   // 빼서 같은 세트가 두 번 나오지 않게 한다
@@ -218,90 +374,41 @@ export async function buildCards(
   const take = (key: string) => {
     const card = saved.get(key)
     saved.delete(key)
-    return card
+    return card?.rows ?? []
   }
 
-  if (draft && draft.routineKey === planKey) {
-    const cards = draft.cards.map((card) => ({
-      ...card,
-      rows: [...(take(cardKey(card))?.rows ?? []), ...unsaved(card.rows)],
-    }))
-    const shown = new Set(cards.map(cardKey))
-    const restored =
-      restoreRoutine && routine
-        ? await Promise.all(
-            activeItems(routine)
-              .filter((item) => !shown.has(cardKey({ exerciseId: item.exerciseId, round: 1 })))
-              .map((item) => routineCard(item, take(cardKey({ exerciseId: item.exerciseId, round: 1 })), lastOf)),
-          )
-        : []
-    return byRound([...cards, ...restored, ...saved.values()])
+  if (draft) {
+    const left = draft.cards.map((card) => ({ ...card, rows: [...take(cardKey(card)), ...unsaved(card.rows)] }))
+    const parked = (draft.parked ?? []).map((card) => ({ ...card, rows: unsaved(card.rows) }))
+    if (!routine) return { cards: byRound([...left, ...saved.values()]), parked }
+    // 여기서 뺐거나 깨져서 임시 저장에 없는데 체크한 세트는 있는 루틴 종목. 다시 붙일 때는 남은 계획까지 채운다
+    const isBack = (item: RoutineItem) =>
+      restoreRoutine && saved.has(placeOf(item)) && !parked.some((card) => cardKey(card) === placeOf(item))
+    const back = activeItems(routine).filter(isBack).map((item) => ({ item, rows: take(placeOf(item)) }))
+    const others = [...saved.values()]
+    const lasts = await lastsFor(routine, { cards: [...left, ...others], parked }, lastOf)
+    const cards = [...left, ...back.map(({ item, rows }) => routineCard(item, rows, lasts)), ...others]
+    return fitRoutine({ cards: byRound(cards), parked }, routine, draft.routineKey, lasts, { restoreRoutine })
   }
 
-  const routineCards = routine
-    ? await Promise.all(
-        activeItems(routine).map((item) =>
-          routineCard(item, take(cardKey({ exerciseId: item.exerciseId, round: 1 })), lastOf),
-        ),
-      )
-    : []
-  const cards = byCardOrder([...routineCards, ...saved.values()], session.cardOrder)
-
-  // 루틴이 바뀌어 다시 만들었어도, 루틴 밖에서 추가해 둔 종목은 살린다
-  for (const extra of draft?.cards.filter((card) => card.routineTarget === null) ?? []) {
-    const existing = cards.find((card) => cardKey(card) === cardKey(extra))
-    if (existing) existing.rows = [...existing.rows, ...unsaved(extra.rows)]
-    else cards.push({ ...extra, rows: unsaved(extra.rows) })
-  }
-  return byRound(cards)
+  const lasts: Lasts = routine ? await lastsFor(routine, { cards: [], parked: [] }, lastOf) : new Map()
+  const routineCards = routine ? activeItems(routine).map((item) => routineCard(item, take(placeOf(item)), lasts)) : []
+  return { cards: byRound(byCardOrder([...routineCards, ...saved.values()], session.cardOrder)), parked: [] }
 }
 
-/** 기록을 열지 못한 채 넣은 종목을, 뒤늦게 연 카드에 더한다. 비운 채로 바꾸면 남아 있던 계획이나 방금 넣은 것 중 하나가 사라진다 */
-export function mergeAdded(opened: ExerciseCard[], mine: ExerciseCard[]): ExerciseCard[] {
+/**
+ * 기록을 열지 못한 채 넣은 종목을, 뒤늦게 연 카드에 더한다. 비운 채로 바꾸면 남아 있던 계획이나 방금 넣은 것 중 하나가 사라진다.
+ * 넣은 것이 없으면 연 그대로다
+ */
+export function mergeAdded(opened: Board, mine: ExerciseCard[]): Board {
   if (mine.length === 0) return opened
+  const { cards, parked } = mine.reduce(addCard, opened)
   const added = new Map(mine.map((card) => [cardKey(card), card]))
-  const cards = opened.map((card) => {
-    const same = added.get(cardKey(card))
-    if (!same) return card
-    added.delete(cardKey(card))
-    const shown = new Set(card.rows.map((row) => row.clientSetId))
-    return { ...card, rows: [...card.rows, ...same.rows.filter((row) => !shown.has(row.clientSetId))] }
-  })
-  return byRound([...cards, ...added.values()])
-}
-
-/**
- * 루틴을 다시 펼치면 잃는 것이 있는지 — 연 카드의 값을 고치거나 체크했으면 그렇다. 종목을 더하고 빼고 옮긴 것은 {@link refit}이 살린다. 카드는
- * 고칠 때마다 새 객체가 되므로, 같은 카드인데 객체가 다르면 손댄 것이다
- */
-export function isPlanTouched(opened: ExerciseCard[], now: ExerciseCard[]): boolean {
-  const before = new Map(opened.map((card) => [cardKey(card), card]))
-  return now.some((card) => (before.get(cardKey(card)) ?? card) !== card)
-}
-
-/**
- * 바뀐 루틴으로 다시 만든 카드를 보던 화면에 맞춘다(결정 기록 D-41). 보던 순서는 그대로 두고, 새로 생긴 카드만 제자리 — 다시 만든 목록에서
- * 바로 앞에 있던 카드의 뒤 — 에 끼운다. 연 뒤에 더한 종목은 화면의 것을 그대로 쓰고, 뺀 종목은 되살리지 않는다.
- *
- * @param opened 고치기 전 계획으로 연 카드
- * @param now 지금 화면의 카드
- * @param rebuilt 바뀐 루틴으로 다시 만든 카드
- */
-export function refit(opened: ExerciseCard[], now: ExerciseCard[], rebuilt: ExerciseCard[]): ExerciseCard[] {
-  const places = new Map(now.map((card, index) => [cardKey(card), index]))
-  const removed = new Set(opened.map(cardKey).filter((key) => !places.has(key)))
-  const added = new Map(now.filter((card) => !opened.includes(card)).map((card) => [cardKey(card), card]))
-  const cards = mergeAdded(
-    rebuilt
-      .filter((card) => !removed.has(cardKey(card)))
-      // 새 루틴에 없는 종목이면 화면의 것으로 바꾼다. 있으면 그 계획에 더한다
-      .map((card) => (card.routineTarget === null ? (added.get(cardKey(card)) ?? card) : card)),
-    [...added.values()],
-  )
-  const placeOf = (card: ExerciseCard) => places.get(cardKey(card)) ?? -1
-  const fitted = cards.filter((card) => placeOf(card) >= 0).sort((a, b) => placeOf(a) - placeOf(b))
-  cards.forEach((card, index) => {
-    if (placeOf(card) < 0) fitted.splice(index === 0 ? 0 : fitted.indexOf(cards[index - 1]) + 1, 0, card)
-  })
-  return byRound(fitted)
+  return {
+    cards: cards.map((card) => {
+      const same = added.get(cardKey(card))
+      return same ? { ...card, rows: joinRows(card.rows, same.rows) } : card
+    }),
+    parked,
+  }
 }
