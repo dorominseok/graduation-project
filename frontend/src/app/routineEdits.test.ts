@@ -8,6 +8,7 @@ const TODAY = 1
 const BENCH = 11
 const SQUAT = 12
 const OFFLINE = '서버에 연결하지 못했어요'
+const UNREADABLE = '서버의 답을 읽지 못했어요'
 const NOT_THAT_ONE = '그사이 종목이 바뀌어 루틴에서 빼지 않았어요'
 
 /** 걸려 있는 답이 모두 화면에 닿을 때까지 */
@@ -31,6 +32,8 @@ interface Sent {
   /** 닿지 못하고 끊긴다 */
   cut: () => Promise<void>
   refuse: (message: string, status?: number) => Promise<void>
+  /** 답은 왔는데 이 항목들만 들어 있다. 서버가 처리했는지는 land로 따로 정한다 */
+  only: (itemIds: number[]) => Promise<void>
 }
 
 function rig() {
@@ -79,6 +82,11 @@ function rig() {
         lose: () => (land(), end(offline)),
         cut: () => end(offline),
         refuse: (message, status = 400) => end(() => reject(new ApiError(status, 'REFUSED', message))),
+        only: (itemIds) =>
+          end(() => {
+            const routine = read(routineId)
+            resolve({ ...routine, items: routine.items.filter(({ id }) => itemIds.includes(id)) })
+          }),
       })
     })
 
@@ -535,6 +543,114 @@ describe('빼기는 확인한 종목만', () => {
     await sent[1].ok()
     await sent[3].ok()
     assert.deepEqual([what().includes('벤치 빼기'), saved()], [false, '102·3'])
+  })
+})
+
+/** 서버는 뺀 종목도 removed로 남겨 늘 모든 항목을 준다. 그래서 이런 답은 우리 서버의 것이 아니다 */
+describe('답에 있어야 할 항목이 없을 때', () => {
+  type Edits = Awaited<ReturnType<typeof opened>>['edits']
+  const KINDS: [string, (edits: Edits) => Promise<boolean>, string][] = [
+    ['교체', (edits) => edits.swap(BENCH, 101), '101·3'],
+    ['세트', (edits) => edits.changeSets(BENCH, 5), '100·5'],
+    ['빼기', (edits) => edits.remove(BENCH, 100), '뺌'],
+  ]
+  const MISSING: [string, number[]][] = [
+    ['항목이 하나도 없음', []],
+    ['고친 항목만 없음', [SQUAT]],
+    ['다른 항목이 없음', [BENCH]],
+  ]
+  for (const [kind, edit, after] of KINDS)
+    for (const [missing, left] of MISSING) {
+      test(`${kind}, ${missing} — 저장됐으면 읽어서 맞춘다`, async () => {
+        const { edits, sent, what, told, shown } = await opened()
+        const done = edit(edits)
+        sent[0].land()
+        await sent[0].only(left)
+        assert.deepEqual([what().slice(1), shown(SQUAT)], [['읽기'], '200·3'])
+        await sent[1].ok()
+        assert.deepEqual([await done, shown(), shown(SQUAT), told], [true, after, '200·3', []])
+      })
+
+      test(`${kind}, ${missing} — 저장되지 않았으면 저장됐다고 하지 않는다`, async () => {
+        const { edits, sent, told, shown } = await opened()
+        const done = edit(edits)
+        await sent[0].only(left)
+        await sent[1].ok()
+        assert.deepEqual([await done, shown(), shown(SQUAT), told], [false, '100·3', '200·3', [UNREADABLE]])
+      })
+    }
+
+  test('다시 읽은 것도 그러면 마지막으로 확인한 것을 그대로 보인다', async () => {
+    const { edits, sent, what, told, shown } = await opened()
+    const done = edits.changeSets(BENCH, 5)
+    sent[0].land()
+    await sent[0].only([])
+    await sent[1].only([])
+    assert.deepEqual([await done, what(), told], [false, ['벤치 5', '읽기'], [UNREADABLE]])
+    assert.deepEqual([shown(), shown(SQUAT)], ['100·3', '200·3'])
+  })
+
+  test('기다리던 것은 차례대로 나가고, 뒤의 답으로 앞의 것이 저장됐는지 안다', async () => {
+    const { edits, sent, what, told, shown } = await opened()
+    const done = [edits.changeSets(BENCH, 5), edits.swap(SQUAT, 201), edits.changeSets(SQUAT, 4)]
+    sent[0].land()
+    await sent[0].only([])
+    assert.deepEqual([shown(), shown(SQUAT)], ['100·5', '200·4'])
+    await sent[1].ok()
+    await sent[2].ok()
+    assert.deepEqual([await Promise.all(done), what()], [[true, true, true], ['벤치 5', '스쿼트 →201', '스쿼트 4']])
+    assert.deepEqual([shown(), shown(SQUAT), told], ['100·5', '201·4', []])
+  })
+
+  test('교체의 답이 그러면 뒤의 빼기는 읽어 보고 정한다', async () => {
+    const { edits, sent, what, saved } = await opened()
+    void edits.swap(BENCH, 101)
+    const removed = edits.remove(BENCH, 100)
+    sent[0].land()
+    await sent[0].only([SQUAT])
+    await sent[1].ok()
+    assert.deepEqual([await removed, what(), saved()], [false, ['벤치 →101', '읽기'], '101·3'])
+  })
+
+  test('새로 읽은 것이 그러면 부른 쪽이 알고, 보던 것은 그대로다', async () => {
+    const { edits, sent, shown } = await opened()
+    const read = assert.rejects(edits.refresh(), { message: UNREADABLE })
+    await sent[0].only([SQUAT])
+    await read
+    assert.deepEqual([shown(), shown(SQUAT)], ['100·3', '200·3'])
+  })
+
+  test('처음부터 빈 루틴은 그대로 읽는다. 항목이 늘어도 된다', async () => {
+    const r = rig()
+    r.edits.watch(r.view)
+    for (const items of [[], [], [BENCH, SQUAT]]) {
+      const read = r.edits.refresh()
+      await r.last().only(items)
+      await read
+      assert.equal(r.screen.routine?.items.length, items.length)
+    }
+    assert.deepEqual(r.told, [])
+  })
+
+  test('모두 뺀 루틴은 뺀 종목이 들어 있어 그대로 읽는다', async () => {
+    const { edits, sent, told, shown } = await opened()
+    const done = [edits.remove(BENCH, 100), edits.remove(SQUAT, 200)]
+    await sent[0].ok()
+    await sent[1].ok()
+    const read = edits.refresh()
+    await sent[2].ok()
+    await read
+    assert.deepEqual([await Promise.all(done), shown(), shown(SQUAT), told], [[true, true], '뺌', '뺌', []])
+  })
+
+  test('다른 기기에서 뺀 종목이면 더 고칠 것이 없다', async () => {
+    const { edits, sent, what, told, shown } = await opened()
+    const done = edits.changeSets(BENCH, 5)
+    void edits.remove(BENCH, 100)
+    sent[0].land()
+    await sent[0].lose()
+    await sent[1].ok()
+    assert.deepEqual([await done, what(), told, shown()], [true, ['벤치 5', '벤치 빼기'], [], '뺌'])
   })
 })
 

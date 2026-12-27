@@ -1,4 +1,4 @@
-import { isApiError, isUnsure } from '../api/errors.ts'
+import { isApiError, isUnsure, unreadableAnswer } from '../api/errors.ts'
 import type { EditOptions } from '../api/routines.ts'
 import type { Routine, RoutineItem, UpdateRoutineItemRequest } from '../api/types'
 
@@ -227,7 +227,7 @@ export class RoutineEdits {
     }
     let routine: Routine
     try {
-      routine = await (edit.answer ?? this.send(edit))
+      routine = this.whole(await (edit.answer ?? this.send(edit)))
     } catch (err) {
       if (this.dropped) return
       this.line.shift()
@@ -265,6 +265,12 @@ export class RoutineEdits {
     return !swapping && !this.swapUnsure.has(itemId) && itemIn(this.saved, itemId)?.exerciseId === asked
   }
 
+  /** 서버는 뺀 종목도 `removed`로 남겨 늘 모든 항목을 준다. 알던 항목이 없는 답은 믿지 않는다 — 그대로 보이면 종목이 사라진다 */
+  private whole(routine: Routine): Routine {
+    if (this.saved?.items.every(({ id }) => itemIn(routine, id)) ?? true) return routine
+    throw unreadableAnswer()
+  }
+
   /** @param waiting 이 답을 보고 정할 빼기 */
   private async read(waiting?: Edit): Promise<void> {
     const stop = new AbortController()
@@ -273,7 +279,7 @@ export class RoutineEdits {
     try {
       // 처음 여는 것은 뒤에 선 것이 없어 다른 화면처럼 끝까지 기다린다
       const routine = await (this.saved ? limited(stop, ask) : ask(stop.signal))
-      if (!this.dropped) this.arrive(routine)
+      if (!this.dropped) this.arrive(this.whole(routine))
     } catch (err) {
       // 읽는 사이 새로 고쳤다. 그 답을 본다
       if (this.dropped || (!waiting && this.line.length > 0)) return
@@ -426,10 +432,11 @@ function isSame(a: Edit, b: Edit): boolean {
   return a.itemId === b.itemId && (a.change === 'remove') === (b.change === 'remove') && isSets(a) === isSets(b)
 }
 
-/** 루틴이 고친 대로인가. 뺀 종목이면 더 고칠 것이 없다. */
+/** 루틴이 고친 대로인가. 뺀 종목이면 더 고칠 것이 없다. 항목이 없는 것은 뺀 것이 아니다 */
 function isIn(routine: Routine, { itemId, change }: Edit): boolean {
   const item = itemIn(routine, itemId)
-  if (!item || item.removed) return true
+  if (!item) return false
+  if (item.removed) return true
   if (change === 'remove') return false
   const { exerciseId = item.exerciseId, plannedSets = item.plannedSets } = change
   return item.exerciseId === exerciseId && item.plannedSets === plannedSets

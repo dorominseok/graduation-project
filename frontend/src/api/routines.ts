@@ -7,7 +7,7 @@
 
 import { request } from './client.ts'
 import type { RequestOptions } from './client.ts'
-import { ApiError, ErrorCodes } from './errors.ts'
+import { unreadableAnswer } from './errors.ts'
 import type {
   Routine,
   RoutineAlternative,
@@ -23,7 +23,7 @@ import type {
 async function requestRoutine(path: string, options?: RequestOptions, routineId?: number): Promise<Routine> {
   const answer = await request<unknown>(path, options)
   if (isRoutine(answer) && (routineId === undefined || answer.id === routineId)) return answer
-  throw new ApiError(0, ErrorCodes.NETWORK_ERROR, '서버의 답을 읽지 못했어요')
+  throw unreadableAnswer()
 }
 
 /** 무엇이 저장됐는지 가르고 화면을 그리는 데 없으면 안 되는 것만 본다. 설명 같은 것까지 보면 서버가 칸을 바꿀 때마다 막힌다 */
