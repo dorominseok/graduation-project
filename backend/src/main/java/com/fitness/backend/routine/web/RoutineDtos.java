@@ -9,6 +9,9 @@ import com.fitness.backend.routine.domain.RoutineEnums.FeedbackRating;
 import com.fitness.backend.routine.domain.RoutineEnums.FeedbackReason;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -76,10 +79,33 @@ public final class RoutineDtos {
     public record FeedbackState(FeedbackRating rating, FeedbackReason reason, boolean skipped) {
     }
 
-    /** 후보정 — 종목 교체와 세트 조정. 보내지 않은 항목은 그대로 둔다 */
+    /** 한 요청에 담을 수 있는 {@code expected…} 값의 수 */
+    private static final int MAX_EXPECTED = 10;
+
+    /**
+     * 후보정 — 종목 교체와 세트 조정. 보내지 않은 항목은 그대로 둔다.
+     *
+     * <p>{@code expected…}는 고칠 때 화면이 알던 값이다. 항목의 지금 값이 그 안에 없으면 고치지 않는다(결정 기록 D-43). 앞서 보낸 것이
+     * 저장됐는지 모르면 둘 이상일 수 있다. 둘 다 없으면 이 값을 모르는 예전 화면이다.
+     */
     public record UpdateItemRequest(Long exerciseId,
                                     @Min(value = 1, message = "1 이상이어야 합니다.")
-                                    @Max(value = 10, message = "10 이하여야 합니다.") Integer plannedSets) {
+                                    @Max(value = 10, message = "10 이하여야 합니다.") Integer plannedSets,
+                                    @Size(min = 1, max = MAX_EXPECTED, message = "1~10개여야 합니다.")
+                                    List<@NotNull(message = "필수 항목입니다.")
+                                         @Positive(message = "1 이상이어야 합니다.") Long> expectedExerciseIds,
+                                    @Size(min = 1, max = MAX_EXPECTED, message = "1~10개여야 합니다.")
+                                    List<@NotNull(message = "필수 항목입니다.")
+                                         @Min(value = 1, message = "1 이상이어야 합니다.")
+                                         @Max(value = 10, message = "10 이하여야 합니다.") Integer> expectedPlannedSets) {
+
+        /** 예전 화면이 아닌데 확인할 값을 빠뜨렸다. 예전 화면의 요청으로 받으면 확인하지 않고 덮어쓴다 */
+        public boolean lacksExpected() {
+            if (expectedExerciseIds == null) {
+                return expectedPlannedSets != null;
+            }
+            return plannedSets != null && expectedPlannedSets == null;
+        }
     }
 
     /** 만족도. 답하거나({@code rating}, 보통·별로면 {@code reason}) 건너뛴다({@code skipped: true}) */

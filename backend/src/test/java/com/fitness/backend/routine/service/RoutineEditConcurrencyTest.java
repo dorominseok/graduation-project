@@ -169,10 +169,10 @@ class RoutineEditConcurrencyTest {
             jdbc.queryForList("select 1 from routines where id = ? for update", routine.id());
             RoutineItemResponse item = theirs.items().get(0);
             Object mine = finish(pool.submit(() -> attempt(() ->
-                    routineService.updateItem(friend, theirs.id(), item.id(), new UpdateItemRequest(null, 5)))));
+                    routineService.updateItem(friend, theirs.id(), item.id(), change(null, 5)))));
             assertInstanceOf(RoutineResponse.class, mine);
             Object stranger = finish(pool.submit(() -> attempt(() ->
-                    routineService.updateItem(friend, routine.id(), bench.id(), new UpdateItemRequest(null, 5)))));
+                    routineService.updateItem(friend, routine.id(), bench.id(), change(null, 5)))));
             assertEquals(ErrorCode.RESOURCE_NOT_FOUND,
                     assertInstanceOf(ApiException.class, stranger).errorCode());
         });
@@ -194,6 +194,81 @@ class RoutineEditConcurrencyTest {
         assertEquals(before, doneSets(sessionId));
     }
 
+    // ── 보던 값과 다르면 고치지 않는다(결정 기록 D-43). 아래 요청은 모두 겹치기 전의 루틴을 보고 보낸 것이다
+
+    @Test
+    @DisplayName("같은 값을 보고 함께 바꾸면 먼저 온 것만 저장된다 — 뒤의 것은 기다린 뒤의 값과 견준다")
+    void staleSetsRefused() throws Exception {
+        List<Long> exercise = List.of(bench.exerciseId());
+        List<Integer> before = List.of(bench.plannedSets());
+
+        List<Object> results = overlap(bench, () -> sets(bench, 5, exercise, before), () -> sets(bench, 4, exercise, before));
+
+        assertInstanceOf(RoutineResponse.class, results.get(0));
+        assertChanged(results.get(1));
+        assertEquals(5, stored(bench).getPlannedSets());
+        // 5가 저장됐는지 모르고 보낸 것은 두 값을 함께 보내 받는다
+        assertSaved(overlap(bench, () -> sets(bench, 6, exercise, List.of(5)),
+                () -> sets(bench, 7, exercise, List.of(5, 6))));
+        assertEquals(7, stored(bench).getPlannedSets());
+    }
+
+    @Test
+    @DisplayName("다른 종목으로 바꾸는 사이 원래 종목을 빼면 빼지 않는다. 먼저 뺐으면 바꾸지 않는다")
+    void removeOnlyWhatWasSeen() throws Exception {
+        List<Object> swapped = overlap(bench, () -> swap(bench, other, List.of(bench.exerciseId())),
+                () -> remove(bench, bench.exerciseId()));
+        assertInstanceOf(RoutineResponse.class, swapped.get(0));
+        assertChanged(swapped.get(1));
+        assertEquals(other, stored(bench).getExerciseId());
+        assertFalse(stored(bench).isRemoved());
+
+        Long another = routineService.alternatives(userId, routine.id(), second.id()).get(0).exerciseId();
+        List<Object> removed = overlap(second, () -> remove(second, second.exerciseId()),
+                () -> swap(second, another, List.of(second.exerciseId())));
+        assertInstanceOf(RoutineResponse.class, removed.get(0));
+        assertChanged(removed.get(1));
+        assertTrue(stored(second).isRemoved());
+        assertEquals(second.exerciseId(), stored(second).getExerciseId());
+    }
+
+    @Test
+    @DisplayName("종목이 바뀐 것을 모르고 보낸 세트 수는 새 종목에 저장되지 않는다")
+    void setsBelongToTheExercise() throws Exception {
+        List<Object> results = overlap(bench, () -> swap(bench, other, List.of(bench.exerciseId())),
+                () -> sets(bench, 5, List.of(bench.exerciseId()), List.of(bench.plannedSets())));
+
+        assertInstanceOf(RoutineResponse.class, results.get(0));
+        assertChanged(results.get(1));
+        assertEquals(bench.plannedSets(), stored(bench).getPlannedSets());
+    }
+
+    @Test
+    @DisplayName("다른 항목을 고치는 것은 가리지 않는다. 같은 요청이 두 번 와도 둘 다 받는다")
+    void unrelatedOrSameAccepted() throws Exception {
+        assertSaved(overlap(bench, () -> sets(bench, 5, List.of(bench.exerciseId()), List.of(bench.plannedSets())),
+                () -> remove(second, second.exerciseId())));
+        assertSaved(overlap(bench, () -> sets(bench, 6, List.of(bench.exerciseId()), List.of(5)),
+                () -> sets(bench, 6, List.of(bench.exerciseId()), List.of(5))));
+        assertSaved(overlap(bench, () -> remove(bench, bench.exerciseId()), () -> remove(bench, bench.exerciseId())));
+
+        assertEquals(6, stored(bench).getPlannedSets());
+        assertTrue(stored(bench).isRemoved() && stored(second).isRemoved());
+    }
+
+    @Test
+    @DisplayName("거절한 요청은 아무것도 고치지 않고, 잠금을 놓는다")
+    void refusalChangesNothing() throws Exception {
+        List<Map<String, Object>> before = jdbc.queryForList("select * from routine_items where id = ?", bench.id());
+
+        assertChanged(attempt(() -> sets(bench, 5, List.of(other), List.of(bench.plannedSets()))));
+        assertChanged(attempt(() -> remove(bench, other)));
+
+        assertEquals(before, jdbc.queryForList("select * from routine_items where id = ?", bench.id()));
+        pool.submit(() -> sets(bench, 5)).get(WAIT_SECONDS, TimeUnit.SECONDS);
+        assertEquals(5, stored(bench).getPlannedSets());
+    }
+
     // ── 도우미
 
     /**
@@ -212,9 +287,14 @@ class RoutineEditConcurrencyTest {
         return sent.stream().map(this::finish).toList();
     }
 
-    /** 이 DB에서 잠금을 기다리는 연결 수 */
+    /** 이 DB에서 잠금을 기다리는 연결 수. {@code pg_locks}는 서버의 모든 DB를 보이고, 행을 기다리는 줄에는 DB가 적혀 있지 않다 */
     private int waiting() {
-        return jdbc.queryForObject("select count(distinct pid) from pg_locks where not granted", Integer.class);
+        return jdbc.queryForObject("""
+                select count(distinct pid) from pg_locks
+                 where not granted
+                   and pid in (select l.pid from pg_locks l join pg_database d on d.oid = l.database
+                                where d.datname = current_database())
+                """, Integer.class);
     }
 
     private void await(Callable<Boolean> ready) {
@@ -245,20 +325,44 @@ class RoutineEditConcurrencyTest {
         }
     }
 
+    private static void assertChanged(Object result) {
+        assertEquals(ErrorCode.ROUTINE_ITEM_CHANGED, assertInstanceOf(ApiException.class, result).errorCode());
+    }
+
     private static void assertSaved(List<Object> results) {
         assertTrue(results.stream().allMatch(RoutineResponse.class::isInstance), results.toString());
     }
 
     private RoutineResponse sets(RoutineItemResponse item, int plannedSets) {
-        return routineService.updateItem(userId, routine.id(), item.id(), new UpdateItemRequest(null, plannedSets));
+        return routineService.updateItem(userId, routine.id(), item.id(), change(null, plannedSets));
     }
 
     private RoutineResponse swap(RoutineItemResponse item, Long exerciseId) {
-        return routineService.updateItem(userId, routine.id(), item.id(), new UpdateItemRequest(exerciseId, null));
+        return routineService.updateItem(userId, routine.id(), item.id(), change(exerciseId, null));
+    }
+
+    /** 보던 값을 보내지 않는 예전 화면의 요청 */
+    private static UpdateItemRequest change(Long exerciseId, Integer plannedSets) {
+        return new UpdateItemRequest(exerciseId, plannedSets, null, null);
+    }
+
+    /** 보던 종목과 세트 수를 함께 보내는 지금 화면의 요청 */
+    private RoutineResponse sets(RoutineItemResponse item, int plannedSets, List<Long> exercises, List<Integer> sets) {
+        return routineService.updateItem(userId, routine.id(), item.id(),
+                new UpdateItemRequest(null, plannedSets, exercises, sets));
+    }
+
+    private RoutineResponse swap(RoutineItemResponse item, Long exerciseId, List<Long> exercises) {
+        return routineService.updateItem(userId, routine.id(), item.id(),
+                new UpdateItemRequest(exerciseId, null, exercises, null));
+    }
+
+    private RoutineResponse remove(RoutineItemResponse item, Long exerciseId) {
+        return routineService.removeItem(userId, routine.id(), item.id(), exerciseId);
     }
 
     private RoutineResponse remove(RoutineItemResponse item) {
-        return routineService.removeItem(userId, routine.id(), item.id());
+        return routineService.removeItem(userId, routine.id(), item.id(), null);
     }
 
     private RoutineItem stored(RoutineItemResponse item) {

@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 
 /**
  * 오늘의 루틴.
@@ -90,7 +92,8 @@ public class RoutineController {
     @Operation(summary = "후보정 — 종목 교체·세트 조정")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "바뀐 루틴. 원래 값은 항목에 남는다"),
-            @ApiResponse(responseCode = "400", description = "다른 부위의 종목이거나 지난 루틴")
+            @ApiResponse(responseCode = "400", description = "다른 부위의 종목이거나 지난 루틴"),
+            @ApiResponse(responseCode = "409", description = "그사이 항목이 바뀌거나 빠져 고치지 않음 (ROUTINE_ITEM_CHANGED)")
     })
     @PatchMapping("/{routineId}/items/{itemId}")
     public RoutineResponse updateItem(@AuthenticationPrincipal JwtProvider.AuthenticatedUser principal,
@@ -103,13 +106,24 @@ public class RoutineController {
     @Operation(summary = "후보정 — 종목 빼기")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "바뀐 루틴. 항목은 지우지 않고 removed로 남는다"),
-            @ApiResponse(responseCode = "400", description = "지난 루틴")
+            @ApiResponse(responseCode = "400", description = "지난 루틴"),
+            @ApiResponse(responseCode = "409", description = "그사이 다른 종목이 되어 빼지 않음 (ROUTINE_ITEM_CHANGED)")
     })
-    @DeleteMapping("/{routineId}/items/{itemId}")
+    @DeleteMapping(path = "/{routineId}/items/{itemId}", params = "expectedExerciseId")
     public RoutineResponse removeItem(@AuthenticationPrincipal JwtProvider.AuthenticatedUser principal,
                                       @PathVariable Long routineId,
-                                      @PathVariable Long itemId) {
-        return routineService.removeItem(principal.userId(), routineId, itemId);
+                                      @PathVariable Long itemId,
+                                      @RequestParam @Positive Long expectedExerciseId) {
+        return routineService.removeItem(principal.userId(), routineId, itemId, expectedExerciseId);
+    }
+
+    /** 확인한 종목을 보내지 않는 예전 화면. 주소를 나눠, 이름만 있고 값이 빈 요청({@code ?expectedExerciseId=})이 여기로 오지 않게 한다 */
+    @Operation(summary = "후보정 — 종목 빼기 (예전 화면)", deprecated = true)
+    @DeleteMapping("/{routineId}/items/{itemId}")
+    public RoutineResponse removeItemUnchecked(@AuthenticationPrincipal JwtProvider.AuthenticatedUser principal,
+                                               @PathVariable Long routineId,
+                                               @PathVariable Long itemId) {
+        return routineService.removeItem(principal.userId(), routineId, itemId, null);
     }
 
     @Operation(summary = "교체 후보")

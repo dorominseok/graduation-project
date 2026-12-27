@@ -404,8 +404,12 @@ public class RoutineService {
     /** 종목 교체·세트 조정. 원래 값은 항목에 남는다 — 수행률의 분모다 */
     @Transactional
     public RoutineResponse updateItem(Long userId, Long routineId, Long itemId, UpdateItemRequest request) {
+        if (request.lacksExpected()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "고칠 때 보던 종목과 세트 수를 함께 보내 주세요.");
+        }
         Routine routine = lockToday(userId, routineId);
         RoutineItem item = mustFindItem(routine, itemId);
+        requireAsExpected(item, request);
 
         if (request.exerciseId() != null) {
             Exercise exercise = exerciseRepository.findVisible(request.exerciseId(), userId)
@@ -436,11 +440,19 @@ public class RoutineService {
         return toResponse(routine);
     }
 
-    /** 종목 빼기. 지우지 않고 표시만 한다 — 원래 계획은 수행률의 분모로 남는다 */
+    /**
+     * 종목 빼기. 지우지 않고 표시만 한다 — 원래 계획은 수행률의 분모로 남는다.
+     *
+     * @param expectedExerciseId 빼겠다고 확인한 종목. 그사이 다른 종목이 됐으면 빼지 않는다. 예전 화면은 보내지 않아 {@code null}이다
+     */
     @Transactional
-    public RoutineResponse removeItem(Long userId, Long routineId, Long itemId) {
+    public RoutineResponse removeItem(Long userId, Long routineId, Long itemId, Long expectedExerciseId) {
         Routine routine = lockToday(userId, routineId);
-        mustFindItem(routine, itemId).remove();
+        RoutineItem item = mustFindItem(routine, itemId);
+        if (!item.isRemoved() && expectedExerciseId != null && !expectedExerciseId.equals(item.getExerciseId())) {
+            throw new ApiException(ErrorCode.ROUTINE_ITEM_CHANGED, "그사이 종목이 바뀌어 루틴에서 빼지 않았어요.");
+        }
+        item.remove();
         return toResponse(routine);
     }
 
@@ -497,6 +509,27 @@ public class RoutineService {
     private RoutineItem mustFindItem(Routine routine, Long itemId) {
         return itemRepository.findByIdAndRoutineId(itemId, routine.getId())
                 .orElseThrow(() -> ApiException.notFound("루틴 항목"));
+    }
+
+    /**
+     * 화면이 알던 항목이 아니면 고치지 않는다 — 다른 창·기기에서 바꿨거나, 늦게 닿은 옛 요청이다(결정 기록 D-43). 행을 잠근 뒤에 부른다.
+     * 이미 바꾸려던 값이면 다시 닿은 같은 요청으로 보고 받는다. 세트 수만 바꿀 때도 종목을 본다 — 보던 종목의 세트 수다.
+     */
+    private static void requireAsExpected(RoutineItem item, UpdateItemRequest request) {
+        if (request.expectedExerciseIds() == null) {
+            return;
+        }
+        boolean asExpected = !item.isRemoved()
+                && isEither(item.getExerciseId(), request.expectedExerciseIds(), request.exerciseId())
+                && (request.expectedPlannedSets() == null
+                || isEither((int) item.getPlannedSets(), request.expectedPlannedSets(), request.plannedSets()));
+        if (!asExpected) {
+            throw new ApiException(ErrorCode.ROUTINE_ITEM_CHANGED);
+        }
+    }
+
+    private static <T> boolean isEither(T now, List<T> expected, T wanted) {
+        return expected.contains(now) || now.equals(wanted);
     }
 
     /** 그날 루틴 부위에 본세트를 하나라도 체크했나 — 만족도를 물을 조건 */
