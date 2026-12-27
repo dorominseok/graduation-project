@@ -139,6 +139,62 @@ describe('보존 기간', () => {
     assert.equal(plan('2026-12-31'), null)
   })
 
+  /** 저장한 날과 여는 날. 계획은 저장한 날의 기록이고, 지난 기록은 12월 20일의 것이다 */
+  const CASES: [string, string, boolean][] = [
+    [SUN, SUN, true],
+    [SUN, MON, true],
+    [SUN, '2026-12-29', false],
+    [SUN, '2027-01-10', false],
+    ['2026-12-31', '2027-01-01', true],
+    ['2026-12-31', '2027-01-02', false],
+  ]
+  for (const [savedOn, openedOn, isLeft] of CASES) {
+    test(`${savedOn}에 저장하고 ${openedOn}에 열면 ${isLeft ? '있다' : '없다'} — 그 사이 다른 것을 저장했든 아니든`, () => {
+      for (const kind of ['plan', 'record'] as const) {
+        for (const other of [false, true]) {
+          storage.items.clear()
+          const day = kind === 'plan' ? savedOn : '2026-12-20'
+          setNow(savedOn, '23:59:59')
+          save([card(1, [row({ weightKg: 80 })])], kind, day)
+          setNow(openedOn, '00:00:00')
+          if (other) save([card(2, [row()])], 'plan', '2026-12-01')
+          const read = readDraft(USER, day, kind)
+          assert.equal(read.draft?.cards[0].rows[0].weightKg, isLeft ? 80 : undefined, `${kind} ${other}`)
+          assert.equal(read.damaged, false)
+        }
+      }
+    })
+  }
+
+  test('읽는 것만으로 지우거나 다른 자리를 훑지 않는다', () => {
+    save([card(1, [row()])], 'record', '2026-12-20')
+    save([card(1, [row()])], 'plan', SUN, null, 8)
+    const before = new Map(storage.items)
+    setNow('2027-01-10', '09:00:00')
+    storage.key = () => assert.fail('다른 자리를 훑는다')
+    assert.equal(record('2026-12-20'), null)
+    assert.deepEqual(storage.items, before)
+  })
+
+  test('자정을 넘겨 이어서 하는 동안은 만료되지 않는다', () => {
+    const set = done(SUN, '23:58:00')
+    save([card(1, [set, row({ weightKg: 80 })])])
+    for (const time of ['00:00:00', '00:27:59']) {
+      setNow(MON, time)
+      assert.equal(planSourceOf(session([set.clientSetId, SUN, '23:58:00']), plan(), at(MON, time)), 'routine')
+      assert.equal(plan()?.cards[0].rows[0].weightKg, 80)
+    }
+  })
+
+  test('기기가 어느 시간대에 있든 한국 날짜로 센다', () => {
+    // 로스앤젤레스는 한국보다 17시간 늦다. 기기 날짜로는 28일이지만 한국은 29일이다
+    save([card(1, [row()])])
+    mock.timers.setTime(Date.parse('2026-12-28T23:59:59+09:00'))
+    assert.ok(plan())
+    mock.timers.setTime(Date.parse('2026-12-28T07:00:00-08:00'))
+    assert.equal(plan(), null)
+  })
+
   test('읽을 수 없는 것은 기록의 날짜로 센다. 다른 임시 저장을 지우거나 막지 않는다', () => {
     storage.items.set(`session-draft:${USER}:${SUN}`, '{"savedOn":"2026-12-27","cards":[{"exer')
     storage.items.set(`session-draft:${USER}:2026-12-20`, '깨짐')

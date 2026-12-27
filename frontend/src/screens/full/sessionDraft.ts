@@ -128,13 +128,24 @@ function parseDraft(raw: string | null): DraftRead {
   }
 }
 
-/** 그날 임시 저장. 되살릴지는 부르는 쪽이 정한다({@link planSourceOf}) */
+/** 저장한 다음 날까지 둔다. 저장한 날을 읽을 수 없으면 기록의 날짜로 본다 */
+function isExpired(key: string, savedOn: string | undefined): boolean {
+  return (DATE.test(savedOn ?? '') ? savedOn! : (key.split(':')[2] ?? '')) < koreaDay(Date.now() - DAY_MS)
+}
+
+/** 한 자리를 읽는다. 지난 것은 지우기 전이라도 없는 것이다 — 지우는 것은 다음에 저장할 때라, 그 사이에 저장한 적이 있는지로 갈리면 안 된다 */
+function readSlot(key: string): DraftRead {
+  const read = parseDraft(localStorage.getItem(key))
+  return read.draft && isExpired(key, read.draft.savedOn) ? { draft: null, damaged: false } : read
+}
+
+/** 그날 임시 저장. 되살릴지는 부르는 쪽이 정한다({@link planSourceOf}). 지난 것은 돌려주지 않는다 */
 export function readDraft(userId: number, performedOn: string, kind: DraftKind): DraftRead {
   try {
-    const own = parseDraft(localStorage.getItem(draftKey(userId, performedOn, kind)))
+    const own = readSlot(draftKey(userId, performedOn, kind))
     if (kind === 'plan' || own.draft !== null || own.damaged) return own
     // D-40 전에는 지난 기록도 계획과 같은 자리에 남겼다. 그날이 아닌 날 저장했으면 지난 기록의 것이다
-    const old = parseDraft(localStorage.getItem(draftKey(userId, performedOn, 'plan')))
+    const old = readSlot(draftKey(userId, performedOn, 'plan'))
     return old.draft && old.draft.checked === undefined && old.draft.savedOn !== performedOn
       ? { ...old, draft: { ...old.draft, routineKey: null } }
       : own
@@ -143,17 +154,10 @@ export function readDraft(userId: number, performedOn: string, kind: DraftKind):
   }
 }
 
-/** 저장한 다음 날까지 둔다. 저장한 날을 읽을 수 없으면 기록의 날짜로 본다 */
-function isExpired(key: string, raw: string | null, yesterday: string): boolean {
-  const savedOn = parseDraft(raw).draft?.savedOn ?? ''
-  return (DATE.test(savedOn) ? savedOn : (key.split(':')[2] ?? '')) < yesterday
-}
-
 function dropExpired() {
-  const yesterday = koreaDay(Date.now() - DAY_MS)
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const key = localStorage.key(i)
-    if (key?.startsWith(`${DRAFT_PREFIX}:`) && isExpired(key, localStorage.getItem(key), yesterday)) {
+    if (key?.startsWith(`${DRAFT_PREFIX}:`) && isExpired(key, parseDraft(localStorage.getItem(key)).draft?.savedOn)) {
       localStorage.removeItem(key)
     }
   }
