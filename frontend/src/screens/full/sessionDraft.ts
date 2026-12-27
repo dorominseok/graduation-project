@@ -4,7 +4,7 @@ import { isInProgress, recentSets } from './bodyWeight.ts'
 import type { DayRecord } from './bodyWeight.ts'
 import { GTG_ROUND } from './rounds.ts'
 import { cardKey, DEFAULT_REST_SEC, MAX_ROUND } from './sessionPlan.ts'
-import type { ExerciseCard, SetRow } from './sessionPlan.ts'
+import type { ExerciseCard, ParkedCard, SetRow } from './sessionPlan.ts'
 
 /**
  * 기록 화면의 브라우저 임시 저장과, 어제 기록에 계획을 펼칠지 가르는 규칙(결정 기록 D-40).
@@ -22,6 +22,8 @@ export interface Draft {
   routineKey: string | null
   /** 카드 순서와 체크하지 않은 행. 저장된 행은 서버가 진실이라 넣지 않는다 */
   cards: ExerciseCard[]
+  /** 루틴에서 빠져 화면에 없는 카드(결정 기록 D-42). 없으면 적지 않는다 */
+  parked?: ParkedCard[]
   /**
    * 계획을 펼친 화면에서 체크되어 있던 세트의 번호와 저장된 시각(밀리초). D-40 전에 남긴 것과 지난 기록에는 없다. 시각까지 적는 것은
    * 지난 기록에서 체크를 풀었다 다시 하면 번호는 그대로고 시각만 지금이 되기 때문이다
@@ -33,7 +35,7 @@ export interface DraftSlot {
   userId: number
   performedOn: string
   kind: DraftKind
-  /** 카드를 만든 루틴의 모양. 다음에 열 때 루틴이 바뀌었는지 본다 */
+  /** 카드를 만든 루틴의 모양. 다음에 열 때 종목마다 바뀌었는지 본다 */
   routineKey: string | null
 }
 
@@ -96,6 +98,8 @@ function readRow(raw: unknown, losses: Losses): SetRow | null {
     savedId: null,
     recordedAt: null,
     wasSaved: fieldOf(row.wasSaved, isFlag, false, losses),
+    // 이 칸이 생기기 전에 남긴 줄은 직접 적은 것인지 알 수 없다. 지우지 않는 쪽으로 본다
+    edited: fieldOf(row.edited, isFlag, true, losses),
     bodyWeightKg: fieldOf(row.bodyWeightKg, isNumberOrNull, null, losses),
   }
 }
@@ -123,6 +127,25 @@ function readCard(raw: unknown, losses: Losses): ExerciseCard | null {
   }
 }
 
+/** 같은 카드가 둘이면 하나로 모은다 */
+function readCards(raw: unknown[], losses: Losses): ExerciseCard[] {
+  const cards = new Map<string, ExerciseCard>()
+  for (const card of raw.map((it) => readCard(it, losses))) {
+    if (card === null) continue
+    const same = cards.get(cardKey(card))
+    if (same) same.rows.push(...card.rows)
+    else cards.set(cardKey(card), card)
+  }
+  return [...cards.values()]
+}
+
+/** 빠질 때의 세트 수가 없으면 0 — 돌아올 때 지금 계획까지 채운다 */
+function readParked(raw: unknown, losses: Losses): ParkedCard[] {
+  return fieldOf<unknown[]>(raw, Array.isArray, [], losses).flatMap((it) =>
+    readCards([it], losses).map((card) => ({ ...card, planned: fieldOf((it as Partial<ParkedCard>).planned, isNumber, 0, losses) })),
+  )
+}
+
 /** 읽은 임시 저장 */
 interface DraftRead {
   draft: Draft | null
@@ -141,21 +164,19 @@ function parseDraft(raw: string | null): DraftRead {
     const stored = JSON.parse(raw) as Partial<Draft> | null
     if (!Array.isArray(stored?.cards)) return UNREADABLE
     const losses: Losses = { any: false, card: false }
-    const cards = new Map<string, ExerciseCard>()
-    for (const card of stored.cards.map((it) => readCard(it, losses))) {
-      if (card === null) continue
-      const same = cards.get(cardKey(card))
-      if (same) same.rows.push(...card.rows)
-      else cards.set(cardKey(card), card)
-    }
+    const cards = readCards(stored.cards, losses)
+    // 화면에 없던 카드라, 깨졌어도 화면의 루틴 종목이 없어진 것은 아니다
+    const parkedLosses: Losses = { any: false, card: false }
+    const parked = readParked(stored.parked, parkedLosses)
     const checked = fieldOf<Draft['checked']>(stored.checked, isObject, undefined, losses)
     const draft: Draft = {
       savedOn: fieldOf(stored.savedOn, (value) => typeof value === 'string' && DATE.test(value), '', losses),
       routineKey: fieldOf(stored.routineKey, isTextOrNull, null, losses),
-      cards: [...cards.values()],
+      cards,
+      ...(parked.length > 0 ? { parked } : {}),
       ...(checked ? { checked } : {}),
     }
-    return { draft, damaged: losses.any, cardLost: losses.card }
+    return { draft, damaged: losses.any || parkedLosses.any, cardLost: losses.card }
   } catch {
     return UNREADABLE
   }
@@ -204,13 +225,19 @@ function checkedTimes(cards: ExerciseCard[]): Record<string, number> {
 /**
  * 체크하지 않은 행을 남긴다. 오래된 것은 이참에 지운다.
  *
+ * @param parked 루틴에서 빠져 화면에 없는 카드
  * @return 저장하지 못했으면 false. 전에 남긴 것은 그대로 있다
  */
-export function saveDraft({ userId, performedOn, kind, routineKey }: DraftSlot, cards: ExerciseCard[]): boolean {
+export function saveDraft(
+  { userId, performedOn, kind, routineKey }: DraftSlot,
+  cards: ExerciseCard[],
+  parked: ParkedCard[] = [],
+): boolean {
   const draft: Draft = {
     savedOn: serverToday(),
     routineKey,
     cards: cards.map((card) => ({ ...card, rows: card.rows.filter((row) => row.savedId === null) })),
+    ...(parked.length > 0 ? { parked } : {}),
     ...(kind === 'plan' ? { checked: checkedTimes(cards) } : {}),
   }
   try {

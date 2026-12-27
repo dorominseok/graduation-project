@@ -295,8 +295,8 @@ describe('저장하지 못할 때와 깨진 것', () => {
     const routine = { id: 5, items: [item(1), item(2), item(3)] } as unknown as Routine
     const target = { routineTarget: '2세트 × 8~12회' }
     const parts = [card(1, [row({ weightKg: 80 })], target), { ...card(2, [row({ weightKg: 90 })], target), round: 99 }]
-    const build = (left: ReturnType<typeof readDraft>) =>
-      buildCards(record, routine, left.draft, async () => null, { restoreRoutine: left.cardLost })
+    const build = async (left: ReturnType<typeof readDraft>) =>
+      (await buildCards(record, routine, left.draft, async () => null, { restoreRoutine: left.cardLost })).cards
 
     put(parts, { routineKey: '5/1:1:2,2:2:2,3:3:2' })
     const cards = await build(readDraft(USER, SUN, 'plan'))
@@ -318,13 +318,54 @@ describe('저장하지 못할 때와 깨진 것', () => {
     const read = plan()?.cards[0]
     assert.equal(read?.rows.length, 1)
     assert.match(read!.rows[0].clientSetId, /^[\da-f-]{36}$/)
-    assert.deepEqual({ ...read!.rows[0], clientSetId: '' }, { ...emptyRow(), clientSetId: '', reps: 9 })
+    assert.deepEqual({ ...read!.rows[0], clientSetId: '' }, { ...emptyRow(), clientSetId: '', reps: 9, edited: true })
   })
 
   test('같은 카드가 둘이면 하나로 모은다', () => {
     const [a, b] = [row({ reps: 1 }), row({ reps: 2 })]
     storage.items.set(`session-draft:${USER}:${SUN}`, JSON.stringify({ savedOn: SUN, routineKey: null, cards: [card(1, [a]), card(1, [b])] }))
     assert.deepEqual(plan()?.cards, [card(1, [a, b])])
+  })
+})
+
+describe('루틴에서 빠져 보관한 카드(D-42)', () => {
+  const slot = { userId: USER, performedOn: SUN, kind: 'plan', routineKey: '5/1:1:4' } as const
+  const away = { ...card(2, [row({ weightKg: 100, edited: true }), row()], { routineTarget: '4세트 × 8~12회' }), planned: 4 }
+  const stored = () => JSON.parse(storage.items.get(`session-draft:${USER}:${SUN}`)!)
+  const put = (patch: object) => storage.items.set(`session-draft:${USER}:${SUN}`, JSON.stringify({ savedOn: SUN, routineKey: '5/1:1:4', cards: [card(1, [row()])], ...patch }))
+
+  test('화면의 카드와 함께 남기고 같은 날 · 사용자 · 기한으로 읽는다', () => {
+    saveDraft(slot, [card(1, [row()])], [away])
+    assert.deepEqual(plan()?.parked, [away])
+    assert.equal(readDraft(USER, MON, 'plan').draft, null)
+    assert.equal(readDraft(USER + 1, SUN, 'plan').draft, null)
+    setNow(MON, '23:59:00')
+    assert.deepEqual(plan()?.parked, [away])
+    setNow('2026-12-29', '00:00:00')
+    assert.equal(plan(), null)
+  })
+
+  test('보관한 것이 없으면 칸을 만들지 않는다. 전에 남긴 것에 없어도 깨진 것이 아니다', () => {
+    save([card(1, [row()])])
+    assert.equal('parked' in stored(), false)
+    const read = readDraft(USER, SUN, 'plan')
+    assert.deepEqual([read.damaged, read.draft?.parked], [false, undefined])
+  })
+
+  test('깨졌으면 원래 글자를 덮지 않게 알린다. 화면의 종목이 없어진 것으로 보지는 않는다', () => {
+    for (const parked of [3, {}, [null], [{ ...away, round: 99 }], [{ ...away, planned: '4' }], [{ ...away, rows: [{ ...away.rows[0], reps: 'x' }] }]]) {
+      put({ parked })
+      const { draft, damaged, cardLost } = readDraft(USER, SUN, 'plan')
+      assert.deepEqual([damaged, cardLost, draft?.cards.length], [true, false, 1], JSON.stringify(parked))
+    }
+    put({ parked: [null, away] })
+    assert.deepEqual(plan()?.parked, [away])
+  })
+
+  test('직접 적은 줄인지 모르는 예전 줄은 적은 것으로 읽는다', () => {
+    put({ cards: [card(1, [{ ...row({ weightKg: 80 }), edited: undefined as unknown as boolean }, row()])] })
+    assert.deepEqual(plan()?.cards[0].rows.map((it) => it.edited), [true, false])
+    assert.equal(readDraft(USER, SUN, 'plan').damaged, false)
   })
 })
 

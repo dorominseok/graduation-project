@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import type { NumberDraft } from './numberDraft'
 
 interface RestFieldProps {
   /** 휴식 시간(초) */
   value: number
+  /** 쳤을 때만 부른다. 보이던 시간을 그대로 다시 쳐도 부른다 */
   onCommit: (seconds: number) => void
   className?: string
   'aria-label'?: string
@@ -41,13 +43,12 @@ function parse(digits: string): number | null {
  * 고칠 때는 숫자만("130")이다. 완료나 칸 밖을 누를 때 저장하고, 비우면 원래 값으로 돌아간다.
  */
 export function RestField({ value, onCommit, className, ...rest }: RestFieldProps) {
-  const [draft, setDraft] = useState<string | null>(null)
+  const [draft, setDraft] = useState<NumberDraft | null>(null)
 
   const commit = () => {
-    if (draft === null) return
     setDraft(null)
-    const next = parse(draft)
-    if (next !== null && next !== value) onCommit(next)
+    const next = draft?.typed ? parse(draft.text) : null
+    if (next !== null) onCommit(next)
   }
 
   return (
@@ -57,12 +58,13 @@ export function RestField({ value, onCommit, className, ...rest }: RestFieldProp
       enterKeyHint="done"
       autoComplete="off"
       className={className}
-      value={draft ?? format(value)}
+      value={draft?.text ?? format(value)}
       onFocus={(e) => {
-        setDraft(toDigits(value))
+        setDraft({ text: toDigits(value), typed: false })
         e.currentTarget.select()
       }}
-      onChange={(e) => setDraft(e.target.value.replace(/\D/g, '').slice(0, 4))}
+      // onChange는 글자가 그대로면 오지 않는다({@link NumberField}와 같다)
+      onInput={(e) => setDraft({ text: e.currentTarget.value.replace(/\D/g, '').slice(0, 4), typed: true })}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur()
