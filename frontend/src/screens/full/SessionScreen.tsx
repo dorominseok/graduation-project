@@ -47,13 +47,17 @@ import {
   byRound,
   cardKey,
   emptyRow,
+  isPlanTouched,
   MAX_ROUND,
   mergeAdded,
+  refit,
   routineKeyOf,
   rowsFromLast,
   savedCards,
 } from './sessionPlan'
 import type { ExerciseCard, SetRow } from './sessionPlan'
+import { cardToRemove, isAnswerable } from './sessionSheet'
+import type { Sheet } from './sessionSheet'
 import { useDragReorder } from './useDragReorder'
 import styles from './session.module.css'
 
@@ -100,6 +104,13 @@ interface OpenedRecord {
   complete: boolean
   /** 루틴을 읽지 못했고 여기 남은 계획도 없다 */
   routineError: unknown
+}
+
+/** 고치기 전의 루틴으로 연 기록. 바꾼 루틴은 그 뒤에 저장됐다 */
+interface Outdated {
+  record: OpenedRecord
+  /** 연 자리. 다른 날로 옮기는 중이면 달라진다 */
+  place: object | null
 }
 
 /**
@@ -242,29 +253,24 @@ export function SessionScreen() {
   // 홈의 약점에서 "오늘 운동에 추가"로 들어오면(?pick=판정 부위) 그 부위 종목만 띄운 채
   // 시트를 연다. 무슨 종목이 있는지 구경하는 게 아니라 오늘 할 운동에 바로 넣는 길이다.
   const pickParam = params.get('pick') as MuscleGroupKey | null
-  const [pickerOpen, setPickerOpen] = useState(pickParam !== null)
+  // 열린 창. 띄우는 것은 아래의 sheet다 — 가리키던 것이 화면에서 없어졌으면 닫는다
+  const [askedSheet, setSheet] = useState<Sheet | null>(pickParam !== null ? { kind: 'picker' } : null)
+  const closeSheet = () => setSheet(null)
   const [pickerStep, setPickerStep] = useState<PickerStep>(() =>
     pickParam
       ? { category: null, group: null, muscleGroup: pickParam, muscleLabel: params.get('pickLabel') ?? undefined }
       : { category: null, group: null },
   )
 
-  // 머리줄 ⋮ 메뉴 — 회차 추가, GTG 추가, 운동 일지 보기, 다른 앱 기록 붙여넣기
-  const [moreOpen, setMoreOpen] = useState(false)
   // ⋮ → 회차 추가·GTG 추가로 연 빈 회차. 종목을 넣기 전에는 이 화면에만 있다 — 세트가 생기면 서버에 그 회차로 저장된다
   const [extraRounds, setExtraRounds] = useState<number[]>([])
   // 회차 탭에서 고른 회차. 고르지 않았으면(처음 열 때, 날짜를 옮겼을 때) 마지막 회차다
   const [selectedRound, setSelectedRound] = useState<number | null>(null)
 
-  // 일괄 수정도 같은 이유로 시트다.
-  const [batchOpen, setBatchOpen] = useState(false)
+  // 일괄 수정에서 고른 세트와 넣을 값
   const [batchPicked, setBatchPicked] = useState<Record<string, boolean>>({})
   const [batchPrimary, setBatchPrimary] = useState(0)
   const [batchReps, setBatchReps] = useState(0)
-  // 빼려는 종목의 자리. 기록된 세트가 있을 때만 채워진다
-  const [removeTarget, setRemoveTarget] = useState<number | null>(null)
-  /** 지울지 묻는 완료한 세트(clientSetId) */
-  const [removeSetId, setRemoveSetId] = useState<string | null>(null)
 
   // 그날 추정 1RM. 세트가 저장·수정·삭제될 때마다 다시 읽는다 —
   // 화면에서 Epley를 계산하면 서버와 공식이 둘이 된다.
@@ -274,15 +280,13 @@ export function SessionScreen() {
 
   // 저장을 기다린 뒤에 그 사이 고친 값을 보려고 — 기다리는 함수가 잡고 있는 cards는 누를 때의 것이다
   const cardsRef = useRef(cards)
-  const openedIdRef = useRef(openedId)
   useEffect(() => {
     cardsRef.current = cards
-    openedIdRef.current = openedId
-  }, [cards, openedId])
+  }, [cards])
   // 프로필에 보내는 중인 체중. 답이 오기 전에 연 다음 카드에도 방금 적은 값을 채운다
   const [sendingWeight, setSendingWeight] = useState<number | null>(null)
   const profileLine = useRef<Promise<void>>(Promise.resolve())
-  // 서버에서 지우는 중인 줄. 응답을 기다리는 동안 ✕를 또 눌러도 다시 보내지 않는다
+  // 서버에서 지우는 중인 줄과 카드. 응답을 기다리는 동안 또 눌러도 다시 보내지 않는다
   const removing = useRef(new Set<string>())
 
   const fail = useCallback(
@@ -362,26 +366,37 @@ export function SessionScreen() {
   const opening = useRef<Promise<WorkoutSession> | null>(null)
   // 고른 종목은 고른 순서대로, 고른 그 기록에만 넣는다
   const [picks] = useState(() => new PickQueue())
+  const [outdated, setOutdated] = useState<Outdated | null>(null)
 
-  /** 기록을 열어 화면에 놓는다. {@code keepAdded}면 기록 없이 넣어 둔 종목을 남긴다. {@code wanted}가 아니게 됐으면 놓지 않는다 */
+  /** 연 기록을 화면에 놓는다. 카드는 {@code arrange}가 지금 화면의 카드를 보고 정한다 */
+  const put = useCallback(
+    (next: OpenedRecord, arrange: (mine: ExerciseCard[]) => ExerciseCard[]) => {
+      // 연 회차와 고른 회차는 그 기록의 것이다. 같은 기록을 다시 놓을 때는 그대로 둔다
+      const isMoved = shown.current !== null && shown.current.session.id !== next.session.id
+      restoreRoutine.current = false
+      shown.current = next
+      // 기록·카드를 한 번에 바꾼다. 날짜를 옮길 때 기록만 먼저 바뀌면 앞 날짜의 카드가
+      // 새 날짜의 임시 저장으로 써진다
+      setSession(next.session)
+      setDraft(next.slot && { slot: next.slot, loaded: next.cards, untouched: !next.complete })
+      setCards(arrange)
+      setOutdated(null)
+      if (isMoved) {
+        setExtraRounds([])
+        setSelectedRound(null)
+      }
+      if (isApiError(next.routineError)) showToast({ message: next.routineError.message, tone: 'danger' })
+    },
+    [showToast],
+  )
+
+  /** 기록을 열어 화면에 놓는다. {@code keepAdded}면 기록 없이 넣어 둔 종목을 남긴다. 여는 사이 다른 날로 옮겼으면 놓지 않는다 */
   const show = useCallback(
-    (keepAdded: boolean, wanted: () => boolean = () => true): Promise<WorkoutSession> => {
+    (keepAdded: boolean): Promise<WorkoutSession> => {
       const here = place.current
       const work = (async () => {
         const next = await openRecord()
-        if (place.current !== here || !wanted()) return next.session
-        restoreRoutine.current = false
-        shown.current = next
-        // 기록·카드를 한 번에 바꾼다. 날짜를 옮길 때 기록만 먼저 바뀌면 앞 날짜의 카드가
-        // 새 날짜의 임시 저장으로 써진다
-        setSession(next.session)
-        setDraft(next.slot && { slot: next.slot, loaded: next.cards, untouched: !next.complete })
-        setCards((mine) => (keepAdded ? mergeAdded(next.cards, mine) : next.cards))
-        if (!keepAdded) {
-          setExtraRounds([])
-          setSelectedRound(null)
-        }
-        if (isApiError(next.routineError)) showToast({ message: next.routineError.message, tone: 'danger' })
+        if (place.current === here) put(next, (mine) => (keepAdded ? mergeAdded(next.cards, mine) : next.cards))
         return next.session
       })()
       opening.current = work
@@ -391,24 +406,18 @@ export function SessionScreen() {
       work.then(done, done)
       return work
     },
-    [openRecord, showToast],
+    [openRecord, put],
   )
 
-  /**
-   * 루틴을 고친 것이 늦게 저장돼 고치기 전 계획으로 열었으면, 저장된 뒤에 다시 연다(결정 기록 D-41). 그사이 손댔으면 적던 것이
-   * 먼저다 — 그대로 두고 알린다
-   */
-  const catchUpRoutine = useCallback(async () => {
-    const [here, opened] = [place.current, shown.current]
-    const isHere = () => place.current === here && shown.current === opened
-    if (opened?.slot?.kind !== 'plan' || opened.session.routineId === null) return
+  /** 루틴을 고친 것이 저장되기 전에 열었다. 저장된 뒤에 연 계획과 달라졌는지 본다. 맞추는 것은 손이 비었을 때다(아래의 이펙트) */
+  const watchLateRoutine = useCallback(async () => {
+    const [here, record] = [place.current, shown.current]
+    const isHere = () => place.current === here && shown.current === record
+    if (record?.slot?.kind !== 'plan' || record.session.routineId === null) return
     await routineSaving.settled()
-    const routine = isHere() ? await routineApi.get(opened.session.routineId).catch(() => null) : null
-    if (!routine || routineKeyOf(routine) === opened.slot.routineKey) return
-    const untouched = () => isHere() && cardsRef.current === opened.cards && openedIdRef.current === null
-    if (untouched()) await show(false, untouched).catch(() => undefined)
-    if (isHere()) showToast({ message: '바꾼 루틴이 늦게 저장됐어요. 하던 기록은 그대로 뒀어요' })
-  }, [show, showToast])
+    const routine = isHere() ? await routineApi.get(record.session.routineId).catch(() => null) : null
+    if (routine && isHere() && routineKeyOf(routine) !== record.slot.routineKey) setOutdated({ record, place: here })
+  }, [])
 
   useEffect(() => {
     const here = {}
@@ -426,7 +435,7 @@ export function SessionScreen() {
         const [routineSaved] = await Promise.all([routineSaving.settled(SAVE_WAIT_MS), edits.idle(SAVE_WAIT_MS)])
         if (place.current !== here) return
         await show(false)
-        if (!routineSaved) void catchUpRoutine()
+        if (!routineSaved) void watchLateRoutine()
       } catch (err) {
         if (place.current === here && isApiError(err)) showToast({ message: err.message, tone: 'danger' })
       } finally {
@@ -436,7 +445,7 @@ export function SessionScreen() {
     return () => {
       if (place.current === here) place.current = null
     }
-  }, [show, catchUpRoutine, showToast])
+  }, [show, watchLateRoutine, showToast])
 
   // 카드가 바뀔 때마다 체크하지 않은 행을 임시 저장한다. 기록을 열지 못했으면 자리가 없어 저장하지 않는다
   useEffect(() => {
@@ -580,7 +589,7 @@ export function SessionScreen() {
     // 열면 앞 카드가 열려 쓸 수 없었다(2026-11-28)
     const existing = cards.find((card) => card.exerciseId === exercise.id && card.round === viewRound)
     if (existing) {
-      setPickerOpen(false)
+      closeSheet()
       openCard(existing)
       return
     }
@@ -601,7 +610,6 @@ export function SessionScreen() {
    * 그 회차다. 일반 회차에 종목이 하나도 없으면 1회차 그대로 창만 띄운다
    */
   const addRound = () => {
-    setMoreOpen(false)
     if (cards.some((card) => card.round !== GTG_ROUND) && lastCardRound < MAX_ROUND) {
       const next = lastCardRound + 1
       setExtraRounds((prev) => [...prev.filter((round) => round === GTG_ROUND), next])
@@ -610,16 +618,15 @@ export function SessionScreen() {
       setSelectedRound(lastCardRound)
     }
     setPickerStep({ category: null, group: null })
-    setPickerOpen(true)
+    setSheet({ kind: 'picker' })
   }
 
   /** ⋮ → GTG 추가. 그날 GTG 탭을 열고(하루 하나) 바로 종목 추가 창을 띄운다 */
   const addGtg = () => {
-    setMoreOpen(false)
     setExtraRounds((prev) => (prev.includes(GTG_ROUND) ? prev : [...prev, GTG_ROUND]))
     setSelectedRound(GTG_ROUND)
     setPickerStep({ category: null, group: null })
-    setPickerOpen(true)
+    setSheet({ kind: 'picker' })
   }
 
   /** 그날 기록. 들어올 때 열지 못했으면(신호가 약했으면) 지금 다시 연다 */
@@ -975,28 +982,28 @@ export function SessionScreen() {
    */
   const askRemoveRow = (cardIndex: number, rowIndex: number) => {
     const row = cards[cardIndex].rows[rowIndex]
-    if (row.savedId !== null) setRemoveSetId(row.clientSetId)
+    if (row.savedId !== null) setSheet({ kind: 'removeSet', clientSetId: row.clientSetId })
     else void removeRow(cardIndex, rowIndex)
   }
 
   /** 확인 창에서 지우기 — 묻는 사이 줄이 옮겨졌을 수 있어 줄 번호가 아니라 그 줄을 찾는다 */
-  const confirmRemoveRow = () => {
-    const cardIndex = cards.findIndex((card) => card.rows.some((row) => row.clientSetId === removeSetId))
-    setRemoveSetId(null)
+  const confirmRemoveRow = (clientSetId: string) => {
+    const cardIndex = cards.findIndex((card) => card.rows.some((row) => row.clientSetId === clientSetId))
+    closeSheet()
     if (cardIndex < 0) return
-    void removeRow(cardIndex, cards[cardIndex].rows.findIndex((row) => row.clientSetId === removeSetId))
+    void removeRow(cardIndex, cards[cardIndex].rows.findIndex((row) => row.clientSetId === clientSetId))
   }
 
   /**
    * 종목 빼기. 체크한 세트가 없으면 바로 빼고, 있으면 되돌릴 수 없는 삭제라 한 번 묻는다 —
    * 카드를 여는 자리 바로 옆이라 잘못 누르기 쉽다.
    */
-  const askRemoveCard = (cardIndex: number) => {
-    if (cards[cardIndex].rows.some((row) => row.savedId !== null)) {
-      setRemoveTarget(cardIndex)
+  const askRemoveCard = (card: ExerciseCard) => {
+    if (session && card.rows.some((row) => row.savedId !== null)) {
+      setSheet({ kind: 'removeCard', recordId: session.id, card: cardKey(card) })
       return
     }
-    setCards((prev) => prev.filter((_, ci) => ci !== cardIndex))
+    setCards((prev) => prev.filter((it) => cardKey(it) !== cardKey(card)))
   }
 
   /**
@@ -1034,22 +1041,31 @@ export function SessionScreen() {
     },
   })
 
-  const removeCard = async (cardIndex: number) => {
-    const card = cards[cardIndex]
-    const at = shown.current
-    if (session) {
-      // 세트를 하나씩 지우면 중간에 끊겼을 때 일부만 남는다.
-      try {
-        await workoutApi.deleteExercise(session.id, card.exerciseId, card.round)
-        bumpStats()
-      } catch (err) {
-        fail(err)
-        return
-      }
-    }
-    setRemoveTarget(null)
-    // 지우는 동안 다른 날로 옮겼거나 순서가 바뀌었을 수 있다
-    if (shown.current === at) setCards((prev) => prev.filter((it) => cardKey(it) !== cardKey(card)))
+  /** 확인 창에서 빼기. 창이 가리키던 그 기록의 그 종목·회차만 지운다 */
+  const removeCard = async (recordId: number, { exerciseId, round }: ExerciseCard) => {
+    const key = cardKey({ exerciseId, round })
+    const sending = `${recordId}/${key}`
+    if (removing.current.has(sending)) return
+    removing.current.add(sending)
+    // 세트를 하나씩 지우면 중간에 끊겼을 때 일부만 남는다.
+    const removed = await edits.track(workoutApi.deleteExercise(recordId, exerciseId, round)).then(
+      () => true,
+      async (err: unknown) => {
+        // 지워졌는데 답만 잃었거나, 다른 기기에서 먼저 지웠을 수 있다(404). 서버에 남은 세트가 없으면 지운 것이다
+        if (isUnsure(err) || (isApiError(err) && err.status === 404)) {
+          const record = await workoutApi.getSession(recordId).catch(() => null)
+          if (record && !savedCards(record).some((it) => cardKey(it) === key)) return true
+        }
+        notify(err)
+        return false
+      },
+    )
+    removing.current.delete(sending)
+    if (!removed) return
+    bumpStats()
+    setSheet((now) => (now?.kind === 'removeCard' && now.recordId === recordId && now.card === key ? null : now))
+    // 지우는 동안 다른 날로 옮겼을 수 있다
+    if (shown.current?.session.id === recordId) setCards((prev) => prev.filter((it) => cardKey(it) !== key))
   }
 
   /**
@@ -1073,6 +1089,45 @@ export function SessionScreen() {
 
   const openedIndex = cards.findIndex((card) => String(card.exerciseId) === openedId && card.round === openedRound)
   const opened = openedIndex >= 0 ? cards[openedIndex] : null
+
+  // 가리키던 것이 화면에서 없어진 창은 버린다 — 다른 날로 옮겼거나, 펼친 종목에서 나왔거나. 들고 있으면 나중에 되살아난다
+  const sheetView = { recordId: session?.id ?? null, cards, opened }
+  const sheet = askedSheet && isAnswerable(askedSheet, sheetView) ? askedSheet : null
+  if (askedSheet !== sheet) setSheet(sheet)
+  const removingCard = sheet?.kind === 'removeCard' ? cardToRemove(sheet, sheetView) : null
+
+  /**
+   * 늦게 저장된 루틴에 맞춘다(결정 기록 D-41). 창을 열었거나 종목을 펼쳤거나 끄는 중이거나 보낸 세트의 답을 기다리는 중이면 미뤘다가, 손이 비면
+   * 맞춘다 — 하던 일이 가리키는 카드가 그 사이 바뀌지 않게. 연 카드의 값을 고쳤으면 그것이 먼저다. 그대로 두고 알린다
+   */
+  const handsFree = sheet === null && opened === null && liftedIndex < 0
+  useEffect(() => {
+    if (!outdated || place.current !== outdated.place) return
+    const { record } = outdated
+    let alive = true
+    void (async () => {
+      let next: OpenedRecord | null = null
+      if (!isPlanTouched(record.cards, cards)) {
+        if (!handsFree) return
+        // 답이 오면 그 카드가 바뀐다. 그러면 여기는 그만두고 다시 돈다
+        await edits.idle()
+        if (alive) next = await openRecord().catch(() => null)
+        if (!alive) return
+      }
+      if (next && next.session.id === record.session.id && next.slot?.routineKey !== record.slot?.routineKey) {
+        const { cards: rebuilt } = next
+        const fitted = refit(record.cards, cards, rebuilt)
+        // 고른 종목이 방금 들어와 아직 그리지 않았을 수 있다. 그것도 살린다
+        put({ ...next, cards: fitted }, (mine) => (mine === cards ? fitted : refit(record.cards, mine, rebuilt)))
+        return
+      }
+      setOutdated(null)
+      showToast({ message: '바꾼 루틴이 늦게 저장됐어요. 하던 기록은 그대로 뒀어요' })
+    })()
+    return () => {
+      alive = false
+    }
+  }, [outdated, cards, handsFree, openRecord, put, showToast])
 
   // 기록 화면에 있는 동안 브라우저의 "가로로 밀어 뒤로·앞으로 가기"를 끈다. 이 화면의 가로 밀기는
   // 목록에서는 이전·다음 날, 종목 화면에서는 이전·다음 종목이다 — 끄지 않으면 터치 화면의 크롬 등은 같은
@@ -1725,7 +1780,7 @@ export function SessionScreen() {
                   setBatchPrimary(base?.[primaryField] ?? 0)
                   setBatchReps(base?.reps ?? 0)
                   setBatchPicked({})
-                  setBatchOpen(true)
+                  setSheet({ kind: 'batch', card: cardKey(opened) })
                 }}
               >
                 일괄 수정
@@ -1744,8 +1799,8 @@ export function SessionScreen() {
           것보다 고칠 줄을 먼저 정하고 값을 한 번에 넣는 쪽이 빠르다.
         */}
         <BottomSheet
-          open={batchOpen}
-          onClose={() => setBatchOpen(false)}
+          open={sheet?.kind === 'batch'}
+          onClose={closeSheet}
           title={<span className={styles.sheetTitle}>일괄 수정</span>}
         >
           <div className={styles.batchList}>
@@ -1834,7 +1889,7 @@ export function SessionScreen() {
                 const clearsFail = row.targetReps != null && reps !== null && reps >= row.targetReps
                 patchRow(openedIndex, rowIndex, clearsFail ? { ...values, targetReps: null } : values)
               })
-              setBatchOpen(false)
+              closeSheet()
             }}
           >
             고른 세트에 적용
@@ -1843,12 +1898,16 @@ export function SessionScreen() {
 
         {/* 체크한 세트를 지울 때만 열린다 */}
         <BottomSheet
-          open={removeSetId !== null}
-          onClose={() => setRemoveSetId(null)}
+          open={sheet?.kind === 'removeSet'}
+          onClose={closeSheet}
           title={<span className={styles.sheetTitle}>세트 지우기</span>}
         >
           <p className={styles.confirmText}>이미 완료한 세트예요. 정말 지울까요?</p>
-          <button type="button" className={styles.confirmDanger} onClick={confirmRemoveRow}>
+          <button
+            type="button"
+            className={styles.confirmDanger}
+            onClick={() => sheet?.kind === 'removeSet' && confirmRemoveRow(sheet.clientSetId)}
+          >
             지우기
           </button>
         </BottomSheet>
@@ -1912,7 +1971,7 @@ export function SessionScreen() {
             </button>
           </div>
           {/* 더 보기 — 다른 앱 기록 붙여넣기(「기록가져오기_설계서」 5장) */}
-          <button type="button" className={styles.headerBack} onClick={() => setMoreOpen(true)} aria-label="더 보기">
+          <button type="button" className={styles.headerBack} onClick={() => setSheet({ kind: 'more' })} aria-label="더 보기">
             ⋮
           </button>
         </div>
@@ -1936,7 +1995,7 @@ export function SessionScreen() {
               <div className={styles.emptyTitle}>기록된 운동이 없어요</div>
               <div className={styles.emptyNote}>종목을 추가하면 세트를 기록할 수 있어요</div>
             </div>
-            <button type="button" className={styles.emptyAdd} onClick={() => setPickerOpen(true)}>
+            <button type="button" className={styles.emptyAdd} onClick={() => setSheet({ kind: 'picker' })}>
               + 종목 추가
             </button>
           </div>
@@ -1948,8 +2007,6 @@ export function SessionScreen() {
             onAnimationEnd={() => setDaySlide(null)}
           >
             {visibleCards.map((card, index) => {
-              // 끌기는 보이는 자리(index), 빼기는 전체 목록의 자리(cardIndex)로 가리킨다
-              const cardIndex = cards.indexOf(card)
               const saved = card.rows.filter((row) => row.savedId !== null)
               const planned = card.rows.length - saved.length
               // 수행률은 이 카드의 줄 기준이다. 세트를 더하거나 빼면 분모도 따라간다
@@ -1993,7 +2050,7 @@ export function SessionScreen() {
                     type="button"
                     data-no-drag
                     className={styles.exDelete}
-                    onClick={() => askRemoveCard(cardIndex)}
+                    onClick={() => askRemoveCard(card)}
                     aria-label={`${card.name} 빼기`}
                   >
                     ✕
@@ -2002,7 +2059,7 @@ export function SessionScreen() {
               )
             })}
 
-            <button type="button" className={styles.addExercise} onClick={() => setPickerOpen(true)}>
+            <button type="button" className={styles.addExercise} onClick={() => setSheet({ kind: 'picker' })}>
               + 종목 추가
             </button>
           </div>
@@ -2014,8 +2071,8 @@ export function SessionScreen() {
       </div>
 
       <BottomSheet
-        open={pickerOpen}
-        onClose={() => setPickerOpen(false)}
+        open={sheet?.kind === 'picker'}
+        onClose={closeSheet}
         title={<span className={styles.sheetTitle}>{showRoundTabs ? `${roundLabel(viewRound)}에 종목 추가` : '종목 추가'}</span>}
       >
         <div className={styles.pickerBox}>
@@ -2031,7 +2088,7 @@ export function SessionScreen() {
       </BottomSheet>
 
       {/* ⋮ 메뉴 */}
-      <BottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title={<span className={styles.sheetTitle}>더 보기</span>}>
+      <BottomSheet open={sheet?.kind === 'more'} onClose={closeSheet} title={<span className={styles.sheetTitle}>더 보기</span>}>
         <div className={styles.menuList}>
           {/* 하루 기록은 날짜마다 하나다. 오전·오후처럼 다시 운동하면 그 안을 회차로 나눈다(결정 기록 D-22) */}
           <button type="button" className={styles.menuItem} disabled={lastCardRound >= MAX_ROUND} onClick={addRound}>
@@ -2068,21 +2125,21 @@ export function SessionScreen() {
 
       {/* 기록이 있는 종목을 뺄 때만 열린다. 세트까지 함께 지워지는 일이라 한 번 묻는다 */}
       <BottomSheet
-        open={removeTarget !== null}
-        onClose={() => setRemoveTarget(null)}
+        open={removingCard !== null}
+        onClose={closeSheet}
         title={<span className={styles.sheetTitle}>종목 빼기</span>}
       >
-        {removeTarget !== null && cards[removeTarget] && (
+        {sheet?.kind === 'removeCard' && removingCard && (
           <>
             <p className={styles.confirmText}>
-              <b>{cards[removeTarget].name}</b>에 기록한{' '}
-              {cards[removeTarget].rows.filter((row) => row.savedId !== null).length}세트가 함께
+              <b>{removingCard.name}</b>에 기록한{' '}
+              {removingCard.rows.filter((row) => row.savedId !== null).length}세트가 함께
               지워집니다. 되돌릴 수 없어요.
             </p>
             <button
               type="button"
               className={styles.confirmDanger}
-              onClick={() => void removeCard(removeTarget)}
+              onClick={() => void removeCard(sheet.recordId, removingCard)}
             >
               빼기
             </button>

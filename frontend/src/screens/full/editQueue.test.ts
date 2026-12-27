@@ -171,6 +171,13 @@ describe('기다리기', () => {
     await queue.settled('set')
   })
 
+  test('한도를 주지 않으면 끝까지 기다린다', async () => {
+    const { queue, server, edit } = rig()
+    void edit({ bodyWeightKg: 72 }, 'ok', 60)
+    await queue.idle()
+    assert.equal(server.bodyWeightKg, 72)
+  })
+
   test('실패한 요청도 끝난 것이다', async () => {
     const queue = new EditQueue<Values>()
     await assert.rejects(queue.track(Promise.reject(new Error('x'))))

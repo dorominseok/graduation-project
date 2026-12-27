@@ -158,6 +158,8 @@ export function useDragReorder({ count, onReorder, onLift }: Options) {
     const p = press.current
     if (!p) return
     press.current = null
+    // 누르고 있는 사이 목록이 바뀌어 그 줄이 없어졌다
+    if (!p.el.isConnected) return
     const layout = measure()
     drag.current = {
       from: p.index,
@@ -214,7 +216,15 @@ export function useDragReorder({ count, onReorder, onLift }: Options) {
     el.addEventListener('touchmove', block, { passive: false })
     return () => {
       el.removeEventListener('touchmove', block)
-      if (container.current === el) container.current = null
+      if (container.current !== el) return
+      container.current = null
+      // 끌던 목록이 사라졌다(다른 날의 기록이 왔다). 든 것은 자리로만 알아서, 새 목록에 놓으면 다른 줄이 옮겨진다
+      if (press.current) window.clearTimeout(press.current.timer)
+      if (drag.current) cancelAnimationFrame(drag.current.raf)
+      window.clearTimeout(settleTimer.current)
+      press.current = null
+      drag.current = null
+      setView(null)
     }
   }, [])
 

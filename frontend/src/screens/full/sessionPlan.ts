@@ -269,3 +269,39 @@ export function mergeAdded(opened: ExerciseCard[], mine: ExerciseCard[]): Exerci
   })
   return byRound([...cards, ...added.values()])
 }
+
+/**
+ * 루틴을 다시 펼치면 잃는 것이 있는지 — 연 카드의 값을 고치거나 체크했으면 그렇다. 종목을 더하고 빼고 옮긴 것은 {@link refit}이 살린다. 카드는
+ * 고칠 때마다 새 객체가 되므로, 같은 카드인데 객체가 다르면 손댄 것이다
+ */
+export function isPlanTouched(opened: ExerciseCard[], now: ExerciseCard[]): boolean {
+  const before = new Map(opened.map((card) => [cardKey(card), card]))
+  return now.some((card) => (before.get(cardKey(card)) ?? card) !== card)
+}
+
+/**
+ * 바뀐 루틴으로 다시 만든 카드를 보던 화면에 맞춘다(결정 기록 D-41). 보던 순서는 그대로 두고, 새로 생긴 카드만 제자리 — 다시 만든 목록에서
+ * 바로 앞에 있던 카드의 뒤 — 에 끼운다. 연 뒤에 더한 종목은 화면의 것을 그대로 쓰고, 뺀 종목은 되살리지 않는다.
+ *
+ * @param opened 고치기 전 계획으로 연 카드
+ * @param now 지금 화면의 카드
+ * @param rebuilt 바뀐 루틴으로 다시 만든 카드
+ */
+export function refit(opened: ExerciseCard[], now: ExerciseCard[], rebuilt: ExerciseCard[]): ExerciseCard[] {
+  const places = new Map(now.map((card, index) => [cardKey(card), index]))
+  const removed = new Set(opened.map(cardKey).filter((key) => !places.has(key)))
+  const added = new Map(now.filter((card) => !opened.includes(card)).map((card) => [cardKey(card), card]))
+  const cards = mergeAdded(
+    rebuilt
+      .filter((card) => !removed.has(cardKey(card)))
+      // 새 루틴에 없는 종목이면 화면의 것으로 바꾼다. 있으면 그 계획에 더한다
+      .map((card) => (card.routineTarget === null ? (added.get(cardKey(card)) ?? card) : card)),
+    [...added.values()],
+  )
+  const placeOf = (card: ExerciseCard) => places.get(cardKey(card)) ?? -1
+  const fitted = cards.filter((card) => placeOf(card) >= 0).sort((a, b) => placeOf(a) - placeOf(b))
+  cards.forEach((card, index) => {
+    if (placeOf(card) < 0) fitted.splice(index === 0 ? 0 : fitted.indexOf(cards[index - 1]) + 1, 0, card)
+  })
+  return byRound(fitted)
+}
