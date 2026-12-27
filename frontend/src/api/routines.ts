@@ -5,7 +5,8 @@
  * 마음에 안 들면 후보정(교체·세트·빼기)으로 고친다.
  */
 
-import { request } from './client'
+import { request } from './client.ts'
+import type { RequestOptions } from './client.ts'
 import type {
   Routine,
   RoutineAlternative,
@@ -28,18 +29,26 @@ export async function getFeedbackPending(): Promise<Routine | null> {
   return (await request<Routine | undefined>('/routines/feedback-pending')) ?? null
 }
 
-export function get(routineId: number): Promise<Routine> {
-  return request<Routine>(`/routines/${routineId}`)
+export function get(routineId: number, signal?: AbortSignal): Promise<Routine> {
+  return request<Routine>(`/routines/${routineId}`, { signal })
 }
 
-/** 같은 부위 종목으로만 바꿀 수 있다. 지난 루틴은 고칠 수 없다. */
-export function updateItem(routineId: number, itemId: number, body: UpdateRoutineItemRequest): Promise<Routine> {
-  return request<Routine>(`/routines/${routineId}/items/${itemId}`, { method: 'PATCH', body })
+/** 루틴을 고치는 요청을 어떻게 보낼지 */
+export type EditOptions = Pick<RequestOptions, 'signal' | 'keepalive'>
+
+/** 같은 부위 종목으로만 바꿀 수 있다. 지난 루틴은 고칠 수 없다. 겹쳐 보내지 않게 화면은 `app/routineSaving`을 거쳐 부른다. */
+export function updateItem(
+  routineId: number,
+  itemId: number,
+  body: UpdateRoutineItemRequest,
+  options?: EditOptions,
+): Promise<Routine> {
+  return request<Routine>(`/routines/${routineId}/items/${itemId}`, { ...options, method: 'PATCH', body })
 }
 
 /** 빼기. 지우지 않고 `removed`로 남는다. */
-export function removeItem(routineId: number, itemId: number): Promise<Routine> {
-  return request<Routine>(`/routines/${routineId}/items/${itemId}`, { method: 'DELETE' })
+export function removeItem(routineId: number, itemId: number, options?: EditOptions): Promise<Routine> {
+  return request<Routine>(`/routines/${routineId}/items/${itemId}`, { ...options, method: 'DELETE' })
 }
 
 export function getAlternatives(routineId: number, itemId: number): Promise<RoutineAlternative[]> {
