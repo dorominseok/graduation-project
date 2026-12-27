@@ -6,8 +6,8 @@
  * 리프레시 쿠키(`HttpOnly`, `SameSite=Strict`)가 CORS 없이 그대로 실린다.
  */
 
-import { ApiError, ErrorCodes, toApiError } from './errors'
-import { clearAccessToken, getAccessToken, setAccessToken } from './tokenStore'
+import { ApiError, ErrorCodes, toApiError } from './errors.ts'
+import { clearAccessToken, getAccessToken, setAccessToken } from './tokenStore.ts'
 import type { RefreshResponse } from './types'
 
 const BASE_URL = '/api/v1'
@@ -21,7 +21,10 @@ export interface RequestOptions {
    * 가입·로그인·재발급처럼 액세스 토큰 없이 부르는 경로에 쓴다.
    */
   anonymous?: boolean
+  /** 그만두는 신호. 답의 본문을 받는 중에도, 재발급을 기다리는 중에도 그만둔다. 함께 쓰는 재발급 요청은 끊지 않는다 */
   signal?: AbortSignal
+  /** 화면을 닫아도 브라우저가 끝까지 보낸다. 본문은 64KB까지다 */
+  keepalive?: boolean
 }
 
 /**
@@ -91,7 +94,7 @@ function isRetryableAuthError(error: ApiError): boolean {
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, anonymous = false, signal } = options
+  const { method = 'GET', body, anonymous = false, signal, keepalive } = options
 
   const send = async (): Promise<Response> => {
     const headers: Record<string, string> = {}
@@ -109,11 +112,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         // 의도를 드러내려고 명시한다.
         credentials: 'same-origin',
         signal,
+        keepalive,
       })
     } catch (e) {
-      // 요청을 취소한 경우는 오류가 아니라 흐름이므로 그대로 올린다.
-      if (e instanceof DOMException && e.name === 'AbortError') throw e
-      throw new ApiError(0, ErrorCodes.NETWORK_ERROR, '서버에 연결하지 못했어요')
+      throw toNetworkError(e)
     }
   }
 
@@ -125,7 +127,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     if (anonymous || !isRetryableAuthError(error)) throw error
 
     // 재발급은 한 번만 시도한다. 그래도 실패하면 세션이 끝난 것이다.
-    await refreshAccessToken()
+    await untilAborted(refreshAccessToken(), signal)
     response = await send()
 
     if (!response.ok) throw await toApiError(response)
@@ -134,9 +136,38 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return parseBody<T>(response)
 }
 
-/** 204와 빈 본문을 정상으로 처리한다. 로그아웃·탈퇴가 204로 온다. */
+/**
+ * 204와 빈 본문을 정상으로 처리한다. 로그아웃·탈퇴가 204로 온다.
+ *
+ * 머리만 받고 본문이 끊기거나 서버의 답이 아닌 것(공용 와이파이의 안내 화면 등)이 오면 처리됐는지 알 수 없다. 답을 아예 못 받은 것과
+ * 같은 실패로 올린다 — 그래야 화면이 알리고, 저장됐는지 다시 읽어 본다.
+ */
 async function parseBody<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T
-  const text = await response.text()
-  return (text ? JSON.parse(text) : undefined) as T
+  const text = await response.text().catch((e: unknown) => {
+    throw toNetworkError(e)
+  })
+  if (!text) return undefined as T
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new ApiError(0, ErrorCodes.NETWORK_ERROR, '서버의 답을 읽지 못했어요')
+  }
+}
+
+/** 요청을 취소한 경우는 오류가 아니라 흐름이므로 그대로 올린다. 시간이 다 되어 그만둔 것(TimeoutError)은 연결하지 못한 것이다. */
+function toNetworkError(e: unknown): unknown {
+  if (e instanceof DOMException && e.name === 'AbortError') return e
+  return new ApiError(0, ErrorCodes.NETWORK_ERROR, '서버에 연결하지 못했어요')
+}
+
+/** 여러 요청이 함께 쓰는 일은 끊지 않고, 이 요청만 기다리기를 그만둔다 */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(toNetworkError(signal.reason))
+    if (signal.aborted) stop()
+    signal.addEventListener('abort', stop, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
+  })
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { TouchEvent as ReactTouchEvent } from 'react'
 import { BottomSheet, RestBar, SegmentedTabs, useRestTimer, useToast } from '../../components'
-import { authApi, isApiError, routineApi, statsApi, workoutApi } from '../../api'
+import { authApi, isApiError, isUnsure, routineApi, statsApi, workoutApi } from '../../api'
 import type {
   Exercise,
   MeasureType,
@@ -76,11 +76,6 @@ function valuesOf(set: SetValues): SetValues {
 const edits = new EditQueue<SetValues>()
 /** 기록을 열 때 앞서 보낸 저장을 기다리는 시간. 넘으면 먼저 연다 */
 const SAVE_WAIT_MS = 3000
-
-/** 서버가 받았는지 알 수 없는 실패 — 응답을 못 받았거나(끊긴 응답 포함) 서버 오류 */
-function isUnsure(err: unknown): boolean {
-  return !isApiError(err) || err.status === 0 || err.status >= 500
-}
 
 /** 서버에 있는 그 세트. 없으면 null */
 async function readSet(

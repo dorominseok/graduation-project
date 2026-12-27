@@ -61,6 +61,11 @@ export function isApiError(e: unknown): e is ApiError {
   return e instanceof ApiError
 }
 
+/** 서버가 받았는지 알 수 없는 실패 — 응답을 못 받았거나(끊긴 응답 포함) 서버 오류 */
+export function isUnsure(e: unknown): boolean {
+  return !isApiError(e) || e.status === 0 || e.status >= 500
+}
+
 /**
  * 응답 본문에서 ApiError를 만든다.
  *
@@ -69,7 +74,7 @@ export function isApiError(e: unknown): e is ApiError {
  */
 export async function toApiError(response: Response): Promise<ApiError> {
   try {
-    const body = await response.json()
+    const body = (await response.json()) as { status?: unknown; code?: unknown; message?: unknown; errors?: unknown }
     return new ApiError(
       typeof body.status === 'number' ? body.status : response.status,
       typeof body.code === 'string' ? body.code : 'UNKNOWN',
