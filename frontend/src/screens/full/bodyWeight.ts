@@ -1,4 +1,5 @@
 import type { MeasureType } from '../../api/types'
+import { koreaDay } from '../../app/today.ts'
 
 /**
  * 몸무게가 들어가는 종목의 계산(결정 기록 D-26·D-33). 화면·API를 모르는 순수 함수만 둔다 — `npm test`가 Node로 바로 읽는다
@@ -159,18 +160,24 @@ export function takesTyped(row: WeightRow, field: BodyWeightField): boolean {
 const CONTINUING_GAP_MS = 30 * 60 * 1000
 const DAY_MS = 24 * 60 * 60 * 1000
 
-function localDay(time: number): string {
-  return new Date(time).toLocaleDateString('sv-SE')
-}
-
 /** 가져온 세트의 고정 번호는 UUID v5다. 저장 시각이 지어낸 값이라 언제 했는지 말해 주지 않는다 */
 function isImported(clientSetId: string): boolean {
   return clientSetId[14] === '5'
 }
 
-interface DayRecord {
+export interface DayRecord {
   performedOn: string
-  exercises: { sets: { clientSetId: string; recordedAt: string }[] }[]
+  exercises: { round?: number; sets: { clientSetId: string; recordedAt: string }[] }[]
+}
+
+/** 지금부터 거슬러 30분 안 간격으로 이어지는 세트. 늦게 저장한 것이 앞이다 */
+export function recentSets(session: DayRecord, now: Date): { clientSetId: string; round: number; time: number }[] {
+  const sets = session.exercises
+    .flatMap(({ round = 1, sets }) => sets.map((set) => ({ ...set, round, time: Date.parse(set.recordedAt) })))
+    .filter((set) => !isImported(set.clientSetId))
+    .sort((a, b) => b.time - a.time)
+  const end = sets.findIndex((set, i) => (i === 0 ? now.getTime() : sets[i - 1].time) - set.time > CONTINUING_GAP_MS)
+  return end < 0 ? sets : sets.slice(0, end)
 }
 
 /** 지금 하고 있는 운동의 기록인지. 시간이 가면 답이 바뀐다 — 화면을 켜 둔 채 언제까지 맞는지는 {@link inProgressUntil} */
@@ -180,26 +187,16 @@ export function isInProgress(session: DayRecord, now: Date): boolean {
 
 /**
  * 지금 하고 있는 운동이면 그 답이 맞는 마지막 시각, 아니면 null. 오늘 기록이거나, 자정을 넘겨 이어서 하는 어제 기록이다. 오늘
- * 기록은 자정에, 어제 기록은 마지막 세트에서 30분이 지나면 다시 봐야 한다.
+ * 기록은 자정에, 어제 기록은 마지막 세트에서 30분이 지나면 다시 봐야 한다. 날짜는 서버와 같은 한국 날짜다.
  *
  * <p>어제 기록은 지금부터 거슬러 30분 안 간격으로 이어지는 세트가 어제에 닿을 때만이다. 마지막 저장이 방금인 것만으로는
  * 모른다 — 어제 운동을 오늘 몰아 적어도 그렇다.
  */
 export function inProgressUntil(session: DayRecord, now: Date): number | null {
-  if (session.performedOn === localDay(now.getTime())) {
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - 1
+  if (session.performedOn === koreaDay(now.getTime())) {
+    return Date.parse(`${session.performedOn}T00:00:00+09:00`) + DAY_MS - 1
   }
-  if (session.performedOn !== localDay(now.getTime() - DAY_MS)) return null
-  let next = now.getTime()
-  const times = session.exercises
-    .flatMap((exercise) => exercise.sets)
-    .filter((set) => !isImported(set.clientSetId))
-    .map((set) => Date.parse(set.recordedAt))
-    .sort((a, b) => b - a)
-  for (const time of times) {
-    if (next - time > CONTINUING_GAP_MS) return null
-    if (localDay(time) === session.performedOn) return times[0] + CONTINUING_GAP_MS
-    next = time
-  }
-  return null
+  if (session.performedOn !== koreaDay(now.getTime() - DAY_MS)) return null
+  const recent = recentSets(session, now)
+  return recent.some((set) => koreaDay(set.time) === session.performedOn) ? recent[0].time + CONTINUING_GAP_MS : null
 }

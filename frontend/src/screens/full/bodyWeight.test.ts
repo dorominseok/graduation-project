@@ -184,7 +184,11 @@ describe('새 세트에 채울 체중', () => {
 describe('지금 하는 운동인지', () => {
   const V4 = '11111111-1111-4111-8111-111111111111'
   const V5 = '11111111-1111-5111-8111-111111111111'
-  const at = (text: string) => new Date(2026, 11, ...(text.split(/[ :]/).map(Number) as [number, number, number]))
+  // 서버의 날짜는 한국 날짜라 시각도 한국 시각으로 만든다. 돌리는 기기의 시간대와 상관없어야 한다
+  const at = (text: string) => {
+    const [day, hour, minute] = text.split(/[ :]/).map(Number)
+    return new Date(Date.UTC(2026, 11, day, hour - 9, minute))
+  }
   /** 12월 25일 기록. 시각은 "일 시:분" */
   const day25 = (times: string[], id = V4) => ({
     performedOn: '2026-12-25',
@@ -229,7 +233,7 @@ describe('지금 하는 운동인지', () => {
 
 describe('화면을 켜 둔 동안 언제 다시 볼지', () => {
   const V4 = '11111111-1111-4111-8111-111111111111'
-  const at = (day: number, hour: number, minute: number) => new Date(2026, 11, day, hour, minute).getTime()
+  const at = (day: number, hour: number, minute: number) => Date.UTC(2026, 11, day, hour - 9, minute)
   const day25 = (...times: number[]) => ({
     performedOn: '2026-12-25',
     exercises: [{ sets: times.map((time) => ({ clientSetId: V4, recordedAt: new Date(time).toISOString() })) }],

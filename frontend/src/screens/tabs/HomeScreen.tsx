@@ -295,7 +295,11 @@ export function HomeScreen() {
               routine={hero.value}
               past={hero.day !== day}
               answering={answering}
-              onRecord={() => navigate(paths.session, hero.day === day ? { state: { fromRoutine: true } } : undefined)}
+              onRecord={(routine) =>
+                routine && hero.day === day
+                  ? navigate(paths.sessionOfRoutine(routine.routineDate), { state: { fromRoutine: true } })
+                  : navigate(paths.session)
+              }
               onOpen={(id) => navigate(paths.routineDetail(id))}
               onReply={() => setReplying(hero)}
               onAnswer={(rating, reason) => void answerToday(rating, reason)}
@@ -402,7 +406,8 @@ interface TodayRoutineProps {
   /** 전날 루틴이다 — 답하는 사이 날이 바뀌었거나 새 날의 것을 아직 못 받았다 */
   past: boolean
   answering: boolean
-  onRecord: () => void
+  /** 루틴을 주면 그 루틴의 기록, null이면 직접 기록하기 */
+  onRecord: (routine: Routine | null) => void
   onOpen: (routineId: number) => void
   onReply: () => void
   onAnswer: (rating: FeedbackRating, reason?: FeedbackReason) => void
@@ -423,7 +428,7 @@ function TodayRoutine({ routine, past, answering, onRecord, onOpen, onReply, onA
       <>
         <div className={styles.heroTitle}>{title}</div>
         <div className={styles.heroSub}>{routine.reason ?? routine.comment}</div>
-        <button type="button" className={styles.start} onClick={onRecord}>
+        <button type="button" className={styles.start} onClick={() => onRecord(null)}>
           직접 기록하기
         </button>
       </>
@@ -451,7 +456,7 @@ function TodayRoutine({ routine, past, answering, onRecord, onOpen, onReply, onA
           <span className={styles.progressFill} style={{ width: `${progress}%` }} />
         </span>
       )}
-      <button type="button" className={styles.start} onClick={onRecord}>
+      <button type="button" className={styles.start} onClick={() => onRecord(routine)}>
         {past ? '직접 기록하기' : routine.doneSets > 0 ? '이어서 기록' : '이 루틴으로 기록'}
       </button>
 
