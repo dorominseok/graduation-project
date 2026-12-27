@@ -99,7 +99,7 @@ function RoutineDetail({ routineId }: { routineId: number }) {
   }
 
   const openSwap = async (item: RoutineItem) => {
-    const opened = sheets.open('swap', item)
+    const opened = sheets.open('swap', item, routineSaving.of(routineId).exercisesOf(item.id))
     try {
       opened.change({ alternatives: await routineApi.getAlternatives(routineId, item.id) })
     } catch (err) {

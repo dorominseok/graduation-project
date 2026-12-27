@@ -1,4 +1,4 @@
-import { isApiError, isUnsure, unreadableAnswer } from '../api/errors.ts'
+import { ErrorCodes, isApiError, isUnsure, unreadableAnswer } from '../api/errors.ts'
 import type { EditOptions } from '../api/routines.ts'
 import type { Routine, RoutineItem, UpdateRoutineItemRequest } from '../api/types'
 
@@ -10,6 +10,8 @@ import type { Routine, RoutineItem, UpdateRoutineItemRequest } from '../api/type
  *
  * <p>실패는 "저장되지 않았다"가 아니다 — 저장되고 답만 잃었을 수 있다. 서버의 루틴을 그다음에 알게 될 때(뒤에 보낸 것의 답, 없으면 다시 읽은
  * 것) 저장됐는지 보고 알린다. 실패한 것을 스스로 다시 보내지는 않는다.
+ *
+ * <p>고칠 때 보던 값을 함께 보내, 그사이 다른 창·기기에서 바꾼 항목이나 늦게 닿은 옛 요청은 서버가 거절한다(D-43).
  */
 
 /** 답을 기다리는 시간. 루틴을 고치는 줄에만 둔다 — 답 하나가 오지 않으면 뒤의 것이 모두 서 있게 된다 */
@@ -18,15 +20,20 @@ const LIMIT_MS = 10_000
 const RECHECK_MS = 20_000
 /** 같은 말을 이 안에 또 알리지 않는다. 앞의 알림이 아직 떠 있다 */
 const SAME_NOTICE_MS = 4_000
+/** 함께 보내는 값의 수. 서버가 받는 한도와 같다 */
+const MAX_EXPECTED = 10
 
 const NOT_SAVED = '바꾼 루틴을 저장하지 못했어요'
+const NOT_SURE = '바꾼 루틴이 저장됐는지 확인하지 못했어요'
 const LANDED_LATE = '늦게 저장된 변경이 있어 루틴을 다시 맞췄어요'
 const NOT_THAT_ONE = '그사이 종목이 바뀌어 루틴에서 빼지 않았어요'
+const CHANGED = '그사이 루틴이 바뀌어 저장하지 않았어요'
+const CHANGED_AND_READ = '그사이 루틴이 바뀌어 최신 내용으로 다시 불러왔어요'
 
 export interface RoutineCalls {
   get(routineId: number, signal: AbortSignal): Promise<Routine>
   updateItem(routineId: number, itemId: number, body: UpdateRoutineItemRequest, options: EditOptions): Promise<Routine>
-  removeItem(routineId: number, itemId: number, options: EditOptions): Promise<Routine>
+  removeItem(routineId: number, itemId: number, expectedExerciseId: number, options: EditOptions): Promise<Routine>
 }
 
 export interface RoutineView {
@@ -35,13 +42,24 @@ export interface RoutineView {
   tell: (message: string, tone?: 'danger') => void
 }
 
+/** 항목이 지금 이럴 수 있다고 아는 값 — 서버가 확인해 준 값과, 저장됐는지 모르는 내 값. 확인해 준 값이 앞이다 */
+interface Seen {
+  exerciseIds: number[]
+  plannedSets: number[]
+}
+
 interface Edit {
   itemId: number
-  change: UpdateRoutineItemRequest | 'remove'
-  /** 빼겠다고 확인한 종목. 되돌릴 수 없어, 그 항목이 아직 이 종목일 때만 뺀다 */
-  asked?: number
-  /** 보냈으면 그 답 */
+  change: { exerciseId: number; plannedSets?: undefined } | { plannedSets: number; exerciseId?: undefined } | 'remove'
+  /** 고칠 때 보던 값. 서버의 항목이 이 밖의 값이면 다른 창·기기에서 바꾼 것이라 고치지 않는다 */
+  seen: Seen
+  /** 이 항목을 나도 뺀다. 뺀 것이 보여도 남이 뺀 것이 아니다 */
+  removing: boolean
+  /** 보냈으면 그 답과, 함께 보낸 값 */
   answer?: Promise<Routine>
+  expected?: Seen
+  /** 서버가 거절했다. 늦게 저장될 일이 없다 */
+  refused?: boolean
   /** 끝났다. 저장된 것을 확인했으면 true */
   finish: (saved: boolean) => void
 }
@@ -124,16 +142,21 @@ export class RoutineEdits {
       if (replaced) edit.finish(false)
       return !replaced
     })
-    return this.push(itemId, { plannedSets })
+    return this.push(itemId, { plannedSets }, this.seen(itemId))
   }
 
   swap(itemId: number, exerciseId: number): Promise<boolean> {
-    return this.push(itemId, { exerciseId })
+    return this.push(itemId, { exerciseId }, this.seen(itemId))
   }
 
   /** {@code exerciseId}는 빼겠다고 확인한 종목이다. 차례가 됐을 때 앞의 교체로 다른 종목이 되어 있으면 빼지 않고 알린다 */
   remove(itemId: number, exerciseId: number): Promise<boolean> {
-    return this.push(itemId, 'remove', exerciseId)
+    return this.push(itemId, 'remove', { exerciseIds: [exerciseId], plannedSets: [] })
+  }
+
+  /** 항목이 지금 어느 종목일 수 있는지 — 보이는 종목과, 앞서 바꿨는데 저장됐는지 모르는 종목 */
+  exercisesOf(itemId: number): number[] {
+    return this.seen(itemId).exerciseIds
   }
 
   /** 고친 것이 모두 끝날 때까지. 읽기만 하는 중이면 기다리지 않는다 */
@@ -142,16 +165,16 @@ export class RoutineEdits {
   }
 
   /**
-   * 화면이 닫힌다. 기다리던 것을 지금 보낸다 — 차례를 지키려다 닫히면 아예 사라진다. 앞서 보낸 것보다 먼저 닿으면 앞의 값이 남을 수 있지만,
-   * 보내지 않았을 때 남는 값과 같다. 살아서 돌아오면 다시 읽어 맞춘다. 확인한 종목이 그대로인지 모르는 빼기는 보내지 않는다 — 못 뺀 것은
-   * 다시 뺄 수 있지만, 바뀐 종목을 뺀 것은 되돌릴 수 없다.
+   * 화면이 닫힌다. 기다리던 것을 지금 보낸다 — 차례를 지키려다 닫히면 아예 사라진다. 앞서 보낸 것보다 먼저 닿으면 앞의 것이 거절된다. 살아서
+   * 돌아오면 다시 읽어 맞춘다. 보던 것이 아닌 항목은 보내지 않고, 어느 종목인지 모르는 빼기도 보내지 않는다 — 못 뺀 것은 다시 뺄 수 있지만,
+   * 바뀐 종목을 뺀 것은 되돌릴 수 없다.
    *
    * <p>`keepalive`는 이때만 쓴다. 그렇게 보낸 것은 시간이 다 되어 그만둬도 브라우저가 끝까지 보내서, 막혔던 연결이 풀릴 때 뒤에 고친 것을
    * 덮는다(D-41의 실험).
    */
   sendNow(): void {
     this.line.forEach((edit) => {
-      if (edit.answer || !this.isStillAsked(edit)) return
+      if (edit.answer || !this.isAsSeen(edit)) return
       this.rushed = true
       // 답은 차례가 됐을 때 본다
       this.send(edit, true).catch(() => undefined)
@@ -170,18 +193,36 @@ export class RoutineEdits {
     this.wake()
   }
 
-  /** 실패를 알린다. 같은 까닭으로 잇달아 실패하면 한 번만 */
-  report(err: unknown): void {
+  /** 실패를 알린다. {@code read}가 아니면 서버의 루틴을 못 읽어, 저장됐는지도 모른다 */
+  report(err: unknown, read = true): void {
     if (!isApiError(err) && err !== null) console.error('루틴 수정 실패', err)
     // 떠난 화면의 일이면 무엇을 못 했는지 말한다
-    const message = isApiError(err) && (this.view || !isUnsure(err)) ? err.message : NOT_SAVED
-    if (message === this.told.message && Date.now() - this.told.at < SAME_NOTICE_MS) return
-    this.told = { message, at: Date.now() }
-    this.tell(message, 'danger')
+    const message = isApiError(err) && (this.view || !isUnsure(err)) ? err.message : read ? NOT_SAVED : NOT_SURE
+    this.notify(message, 'danger')
   }
 
-  private push(itemId: number, change: Edit['change'], asked?: number): Promise<boolean> {
-    const done = new Promise<boolean>((finish) => this.line.push({ itemId, change, asked, finish }))
+  /** 항목이 바뀌어 고치지 않았다고 알린다. 뒤에 같은 항목을 빼는 것이 있으면 그쪽이 말한다 */
+  private reportChanged({ itemId, change }: Edit, newer: Edit[], read: boolean): void {
+    if (newer.some((later) => later.itemId === itemId && later.change === 'remove')) return
+    this.notify(change === 'remove' ? NOT_THAT_ONE : read && this.view ? CHANGED_AND_READ : CHANGED)
+  }
+
+  /** 같은 까닭으로 잇달아 실패하면 한 번만 */
+  private notify(message: string, tone?: 'danger'): void {
+    if (message === this.told.message && Date.now() - this.told.at < SAME_NOTICE_MS) return
+    this.told = { message, at: Date.now() }
+    this.tell(message, tone)
+  }
+
+  private push(itemId: number, change: Edit['change'], seen: Seen): Promise<boolean> {
+    const mine = this.mine(itemId)
+    mine.forEach((edit) => {
+      // 앞의 것이 저장됐는지는 이것까지 저장된 뒤에 볼 수도 있다
+      if (change === 'remove') edit.removing = true
+      else if (isSets(edit) && change.exerciseId !== undefined) edit.seen.exerciseIds.push(change.exerciseId)
+    })
+    const removing = change === 'remove' || mine.some((edit) => edit.change === 'remove')
+    const done = new Promise<boolean>((finish) => this.line.push({ itemId, change, seen, removing, finish }))
     // 읽던 것은 그만둔다. 이것의 답이 서버의 지금이다. 앞에 선 빼기가 기다리는 것이면 둔다
     if (this.line.length === 1) this.reading?.abort()
     this.draw()
@@ -217,11 +258,13 @@ export class RoutineEdits {
         await this.read(edit)
         return
       }
-      const done = this.sure && this.saved !== undefined && isIn(this.saved, edit)
-      if (done || !this.isStillAsked(edit)) {
+      // 뺀 종목은 돌아오지 않아, 그것만은 옛 루틴을 보고도 안다
+      const known = this.sure || itemIn(this.saved, edit.itemId)?.removed === true
+      const done = known && this.saved !== undefined && isIn(this.saved, edit)
+      if (done || !this.isAsSeen(edit)) {
         this.line.shift()
         edit.finish(done)
-        if (!done) this.tell(NOT_THAT_ONE)
+        if (!done) this.reportChanged(edit, this.line, true)
         return
       }
     }
@@ -247,22 +290,51 @@ export class RoutineEdits {
 
   private send(edit: Edit, keepalive = false): Promise<Routine> {
     const { itemId, change } = edit
+    // 고칠 때 보던 값 가운데 아직 가능한 것만 보낸다
+    const now = this.seen(itemId, edit)
+    const exerciseIds = now.exerciseIds.filter((id) => edit.seen.exerciseIds.includes(id)).slice(0, MAX_EXPECTED)
+    const plannedSets = now.plannedSets.filter((sets) => edit.seen.plannedSets.includes(sets)).slice(0, MAX_EXPECTED)
+    edit.expected = { exerciseIds, plannedSets }
     edit.answer = limited(new AbortController(), (signal) => {
       const options = { signal, keepalive }
-      return change === 'remove'
-        ? this.api.removeItem(this.routineId, itemId, options)
-        : this.api.updateItem(this.routineId, itemId, change, options)
+      if (change === 'remove') return this.api.removeItem(this.routineId, itemId, exerciseIds[0], options)
+      const body =
+        change.plannedSets === undefined
+          ? { ...change, expectedExerciseIds: exerciseIds }
+          : { ...change, expectedExerciseIds: exerciseIds, expectedPlannedSets: plannedSets }
+      return this.api.updateItem(this.routineId, itemId, body, options)
     })
     return edit.answer
   }
 
-  /** 항목이 아직 빼겠다고 확인한 종목인지. 앞에 섰거나 먼저 나간 교체의 결과를 모르면 아니다. 빼기가 아니면 가리지 않는다 */
-  private isStillAsked(edit: Edit): boolean {
-    const { itemId, asked } = edit
-    if (asked === undefined) return true
+  /** 항목이 고칠 때 보던 그대로인지. 빼기는 되돌릴 수 없어, 앞에 섰거나 먼저 나간 교체의 결과를 몰라도 아니다 */
+  private isAsSeen(edit: Edit): boolean {
+    const { itemId } = edit
+    const item = itemIn(this.saved, itemId)
+    if (!item || !fits(edit, edit.seen, item)) return false
+    if (edit.change !== 'remove') return true
     const at = this.line.indexOf(edit)
     const swapping = this.line.some((it, i) => it.itemId === itemId && isSwap(it) && (i < at || it.answer))
-    return !swapping && !this.swapUnsure.has(itemId) && itemIn(this.saved, itemId)?.exerciseId === asked
+    return !swapping && !this.swapUnsure.has(itemId)
+  }
+
+  /** 이 항목을 고친 것 가운데 아직 잊지 않은 것. 뒤가 새것이다 */
+  private mine(itemId: number): Edit[] {
+    return [...this.late, ...this.failed.map(({ edit }) => edit), ...this.line].filter((edit) => edit.itemId === itemId)
+  }
+
+  /** 거절된 것과, 함께 보낸 값이 이제 맞지 않는 것은 저장될 수 없어 뺀다. 그래서 끝난 요청의 값이 쌓이지 않는다 */
+  private seen(itemId: number, except?: Edit): Seen {
+    const item = itemIn(this.saved, itemId)
+    const mine = this.mine(itemId)
+      .filter((edit) => edit !== except && !edit.refused)
+      .filter((edit) => !item || !edit.expected || fits(edit, edit.expected, item))
+      .reverse()
+    const changes = mine.flatMap(({ change }) => (change === 'remove' ? [] : [change]))
+    return {
+      exerciseIds: distinct([item?.exerciseId, ...changes.map(({ exerciseId }) => exerciseId)]),
+      plannedSets: distinct([item?.plannedSets, ...changes.map(({ plannedSets }) => plannedSets)]),
+    }
   }
 
   /** 서버는 뺀 종목도 `removed`로 남겨 늘 모든 항목을 준다. 알던 항목이 없는 답은 믿지 않는다 — 그대로 보이면 종목이 사라진다 */
@@ -300,7 +372,8 @@ export class RoutineEdits {
 
   private doubt(edit: Edit, err: unknown): void {
     this.failed.push({ edit, err })
-    if (isSwap(edit) && (err === null || isUnsure(err))) this.swapUnsure.add(edit.itemId)
+    edit.refused = err !== null && !isUnsure(err)
+    if (isSwap(edit) && !edit.refused) this.swapUnsure.add(edit.itemId)
     this.sure = false
     this.wantsRead = true
   }
@@ -318,10 +391,12 @@ export class RoutineEdits {
     const landed = this.late.some((edit) => before && hasLanded(edit, before, routine) && !(by && isSame(edit, by)))
     if (this.rechecking) this.late = []
     this.rechecking = false
-    this.judge((edit) => isIn(routine, edit), by)
+    const changed = this.failed.some(({ err }) => isChanged(err))
+    this.judge(routine, by)
     // 답을 못 받은 것을 다시 고쳤다. 막혔던 둘이 함께 닿으면 옛것이 뒤에 저장될 수 있어 바로 읽어 본다
     if (by && this.late.some((edit) => isSame(edit, by))) this.wantsRead = true
-    if (landed) this.tell(LANDED_LATE)
+    // 다시 불러왔다고 이미 알렸으면 또 알리지 않는다
+    if (landed && !changed) this.tell(LANDED_LATE)
     this.readers.splice(0).forEach(({ resolve }) => resolve())
   }
 
@@ -330,21 +405,24 @@ export class RoutineEdits {
     this.wantsRead = false
     if (this.rechecking) this.late = []
     this.rechecking = false
-    this.judge(() => false)
+    this.judge(undefined)
     this.readers.splice(0).forEach(({ reject }) => reject(err))
   }
 
-  private judge(isSaved: (edit: Edit) => boolean, by?: Edit): void {
+  /** @param routine 서버의 루틴. 못 읽었으면 없다 */
+  private judge(routine: Routine | undefined, by?: Edit): void {
     const judged = this.failed
     this.failed = []
     judged.forEach(({ edit, err }, i) => {
-      const saved = isSaved(edit)
+      const saved = routine !== undefined && isIn(routine, edit)
       edit.finish(saved)
       if (saved) return
       if (isApiError(err) && err.status === 0) this.checkLater(edit)
       // 뒤에 다시 고친 것은 뒤의 것으로 말한다
       const newer = [...judged.slice(i + 1).map((later) => later.edit), ...(by ? [by] : []), ...this.line]
-      if (!newer.some((later) => isSame(later, edit))) this.report(err)
+      if (newer.some((later) => isSame(later, edit))) return
+      if (isChanged(err)) this.reportChanged(edit, newer, routine !== undefined)
+      else this.report(err, routine !== undefined)
     })
   }
 
@@ -415,6 +493,14 @@ function isSignedOut(err: unknown): boolean {
   return isApiError(err) && err.status === 401
 }
 
+function isChanged(err: unknown): boolean {
+  return isApiError(err) && err.code === ErrorCodes.ROUTINE_ITEM_CHANGED
+}
+
+function distinct(values: (number | undefined)[]): number[] {
+  return [...new Set(values)].filter((value) => value !== undefined)
+}
+
 function isSets({ change }: Edit): boolean {
   return change !== 'remove' && change.plannedSets !== undefined
 }
@@ -432,14 +518,20 @@ function isSame(a: Edit, b: Edit): boolean {
   return a.itemId === b.itemId && (a.change === 'remove') === (b.change === 'remove') && isSets(a) === isSets(b)
 }
 
-/** 루틴이 고친 대로인가. 뺀 종목이면 더 고칠 것이 없다. 항목이 없는 것은 뺀 것이 아니다 */
-function isIn(routine: Routine, { itemId, change }: Edit): boolean {
+/** 서버가 견주는 것과 같다. 세트 수는 그 종목의 세트 수라 종목도 보고, 교체·빼기는 세트 수를 가리지 않는다 */
+function fits(edit: Edit, { exerciseIds, plannedSets }: Seen, item: RoutineItem): boolean {
+  return !item.removed && exerciseIds.includes(item.exerciseId) && (!isSets(edit) || plannedSets.includes(item.plannedSets))
+}
+
+/** 루틴이 고친 대로인가. 나도 뺀 종목이면 더 고칠 것이 없다. 항목이 없는 것은 뺀 것이 아니다 */
+function isIn(routine: Routine, { itemId, change, seen, removing }: Edit): boolean {
   const item = itemIn(routine, itemId)
   if (!item) return false
-  if (item.removed) return true
+  if (item.removed) return removing
   if (change === 'remove') return false
-  const { exerciseId = item.exerciseId, plannedSets = item.plannedSets } = change
-  return item.exerciseId === exerciseId && item.plannedSets === plannedSets
+  // 보던 종목이 아니면 세트 수가 우연히 같은 것이다
+  if (change.exerciseId === undefined) return item.plannedSets === change.plannedSets && seen.exerciseIds.includes(item.exerciseId)
+  return item.exerciseId === change.exerciseId
 }
 
 /** 저장되지 않은 줄 알았던 것이 그사이 저장됐는가. 뺀 종목이면 교체·세트가 저장됐는지는 알 수 없다 */
@@ -448,10 +540,11 @@ function hasLanded(edit: Edit, before: Routine, after: Routine): boolean {
   return !isIn(before, edit) && isIn(after, edit)
 }
 
-function withSets(routine: Routine, { itemId, change }: Edit): Routine {
+function withSets(routine: Routine, { itemId, change, seen }: Edit): Routine {
   if (change === 'remove' || change.plannedSets === undefined) return routine
   const { plannedSets } = change
-  const items = routine.items.map((item) => (item.id === itemId ? { ...item, plannedSets, adjusted: true } : item))
+  const isIts = (item: RoutineItem) => item.id === itemId && seen.exerciseIds.includes(item.exerciseId)
+  const items = routine.items.map((item) => (isIts(item) ? { ...item, plannedSets, adjusted: true } : item))
   const totalSets = items.reduce((sum, item) => sum + (item.removed ? 0 : item.plannedSets), 0)
   return { ...routine, items, totalSets }
 }

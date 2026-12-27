@@ -16,6 +16,7 @@ const realFetch = globalThis.fetch
 
 let db: Map<number, { exerciseId: number; plannedSets: number; removed: boolean }>
 let sent: string[]
+let bodies: string[]
 /** 고치는 요청의 답. 순서대로 쓰고, 다 쓰면 제대로 답한다 */
 let answers: { save: boolean; answer: () => Response }[]
 let all: AllRoutineEdits
@@ -36,6 +37,7 @@ const cut = () =>
 beforeEach(() => {
   setAccessToken('있음')
   sent = []
+  bodies = []
   answers = []
   all = new AllRoutineEdits(routineApi)
   db = new Map([
@@ -46,8 +48,10 @@ beforeEach(() => {
     sent.push(`${method} ${path.replace('/api/v1/routines/', '')}`)
     if (method === 'GET') return new Response(JSON.stringify(routine()))
     const { save, answer } = answers.shift() ?? { save: true, answer: () => new Response(JSON.stringify(routine())) }
-    const item = db.get(Number(path.split('/').at(-1)))!
-    if (save) Object.assign(item, method === 'DELETE' ? { removed: true } : JSON.parse(String(raw)))
+    const item = db.get(Number(/items\/(\d+)/.exec(path)![1]))!
+    const { exerciseId = item.exerciseId, plannedSets = item.plannedSets } = raw ? JSON.parse(String(raw)) : {}
+    if (save) Object.assign(item, method === 'DELETE' ? { removed: true } : { exerciseId, plannedSets })
+    if (raw) bodies.push(String(raw))
     return answer()
   }) as typeof fetch
 })
@@ -99,7 +103,7 @@ describe('루틴을 고친 답이 루틴이 아닐 때', () => {
       answers = [{ save: false, answer }]
       assert.equal(await edits.remove(BENCH, 100), false)
       await edits.settled()
-      assert.deepEqual(sent, ['DELETE 1/items/11', 'GET 1'])
+      assert.deepEqual(sent, ['DELETE 1/items/11?expectedExerciseId=100', 'GET 1'])
       assert.deepEqual([seen.exercises, seen.told.length], [[100, 200], 1])
     })
 
@@ -108,7 +112,7 @@ describe('루틴을 고친 답이 루틴이 아닐 때', () => {
       answers = [{ save: false, answer }]
       const done = await Promise.all([edits.swap(BENCH, 101), edits.changeSets(SQUAT, 5), edits.remove(BENCH, 100)])
       await edits.settled()
-      assert.deepEqual(sent, ['PATCH 1/items/11', 'PATCH 1/items/12', 'DELETE 1/items/11'])
+      assert.deepEqual(sent, ['PATCH 1/items/11', 'PATCH 1/items/12', 'DELETE 1/items/11?expectedExerciseId=100'])
       assert.deepEqual([done[1], done[2], edits.idle], [true, true, true])
       assert.deepEqual([db.get(SQUAT)?.plannedSets, db.get(BENCH)?.removed, seen.exercises], [5, true, [200]])
     })
@@ -127,6 +131,32 @@ describe('루틴을 고친 답이 루틴이 아닐 때', () => {
     const { edits, seen } = await opened()
     assert.equal(await edits.swap(BENCH, 101), true)
     assert.deepEqual([sent, seen.told], [['PATCH 1/items/11'], []])
+  })
+})
+
+describe('고칠 때 보던 값', () => {
+  test('서버가 읽는 이름으로 함께 보낸다', async () => {
+    const { edits } = await opened()
+    await edits.changeSets(BENCH, 5)
+    await edits.swap(BENCH, 101)
+    await edits.remove(BENCH, 101)
+    assert.deepEqual(bodies.map((it) => JSON.parse(it)), [
+      { plannedSets: 5, expectedExerciseIds: [100], expectedPlannedSets: [3] },
+      { exerciseId: 101, expectedExerciseIds: [100] },
+    ])
+    assert.equal(sent.at(-1), 'DELETE 1/items/11?expectedExerciseId=101')
+  })
+
+  test('그사이 바뀌었다는 409는 다시 읽어 맞추고, 보낸 것을 다시 보내지 않는다', async () => {
+    const { edits, seen } = await opened()
+    const conflict = { status: 409, code: 'ROUTINE_ITEM_CHANGED', message: '그사이 종목이 바뀌어 루틴에서 빼지 않았어요.' }
+    answers = [{ save: false, answer: body(JSON.stringify(conflict), 409) }]
+    const removed = edits.remove(BENCH, 100)
+    db.get(BENCH)!.exerciseId = 150
+    assert.equal(await removed, false)
+    await edits.settled()
+    assert.deepEqual(sent, ['DELETE 1/items/11?expectedExerciseId=100', 'GET 1'])
+    assert.deepEqual(seen, { exercises: [150, 200], told: ['그사이 종목이 바뀌어 루틴에서 빼지 않았어요'] })
   })
 })
 

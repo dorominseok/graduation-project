@@ -769,11 +769,13 @@ export interface RoutineAlternative {
   sameEquipment: boolean
 }
 
-/** 후보정. 보내지 않은 항목은 그대로 둔다 */
-export interface UpdateRoutineItemRequest {
-  exerciseId?: number
-  plannedSets?: number
-}
+/**
+ * 후보정 — 교체나 세트 수 하나. `expected…`는 고칠 때 화면이 알던 값이다. 항목의 지금 값이 그 안에 없으면 409(ROUTINE_ITEM_CHANGED).
+ * 빠뜨리면 확인 없이 덮어쓰므로 꼭 넣는다.
+ */
+export type UpdateRoutineItemRequest =
+  | { exerciseId: number; plannedSets?: undefined; expectedExerciseIds: number[] }
+  | { plannedSets: number; exerciseId?: undefined; expectedExerciseIds: number[]; expectedPlannedSets: number[] }
 
 export interface RoutineFeedbackRequest {
   rating?: FeedbackRating
