@@ -35,6 +35,7 @@ import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
 import { lastPerformanceOf } from './lastPerformance'
 import { NumberField } from './NumberField'
+import { PickQueue } from './pickQueue'
 import { RestField } from './RestField'
 import { GTG_ROUND, roundLabel, roundRank } from './rounds'
 import { planSourceOf, readDraft, saveDraft } from './sessionDraft'
@@ -360,6 +361,8 @@ export function SessionScreen() {
   // 화면에 있는 카드의 기록과, 여는 중인 요청. 상태는 다음에 그릴 때 바뀌어서 기다리는 함수가 바로 볼 수 없다
   const shown = useRef<OpenedRecord | null>(null)
   const opening = useRef<Promise<WorkoutSession> | null>(null)
+  // 고른 종목은 고른 순서대로, 고른 그 기록에만 넣는다
+  const [picks] = useState(() => new PickQueue())
 
   /** 기록을 열어 화면에 놓는다. {@code keepAdded}면 기록 없이 넣어 둔 종목을 남긴다 */
   const show = useCallback(
@@ -396,6 +399,13 @@ export function SessionScreen() {
     const here = {}
     place.current = here
     void (async () => {
+      // 기록을 열지 못한 채 넣은 종목은 그날 것이다. 들고 가면 옮긴 날의 기록에 저장된다
+      if (!shown.current) {
+        setCards([])
+        setExtraRounds([])
+        setSelectedRound(null)
+        setLoading(true)
+      }
       try {
         // 방금 고치고 나갔다 돌아왔으면 그 저장이 끝난 뒤에 읽는다 — 먼저 읽으면 옛 값이 보인다
         await edits.idle(SAVE_WAIT_MS)
@@ -503,52 +513,45 @@ export function SessionScreen() {
    * 종목을 카드로 넣는다. 같은 날 다른 회차에서 한 종목이면 그 카드의 값으로, 아니면 직전 기록으로 행을 채운다. 둘 다 없으면
    * 빈 행 하나. 같은 카드(종목, 회차)가 이미 있으면 넣지 않는다 — 연달아 고른 요청이 겹쳐도 카드가 둘이 되지 않게
    */
-  const addExercise = async (exercise: Exercise, round: number, sameDayRows: SetRow[] | null) => {
-    // 들어올 때 기록을 열지 못했으면 지금 다시 연다. 열리면 남아 있던 계획이 돌아오고 고른 종목은 그 뒤에 붙는다
-    const here = place.current
-    if (!shown.current) await ensureSession().catch(() => undefined)
-    if (place.current !== here) return
-    const at = shown.current
-    let rows: SetRow[]
-    if (sameDayRows && sameDayRows.length > 0) {
-      rows = sameDayRows.map((row) => ({
-        ...row,
-        clientSetId: crypto.randomUUID(),
-        savedId: null,
-        recordedAt: null,
-        wasSaved: false,
-        // 체중은 베끼지 않는다. 새 카드의 체중 칸이 정한다
-        bodyWeightKg: null,
-        reps: row.targetReps ?? row.reps,
-        targetReps: null,
-      }))
-    } else {
+  const addExercise = (exercise: Exercise, round: number, sameDayRows: SetRow[] | null) => {
+    const screen = () => ({ visit: place.current, recordId: shown.current?.session.id ?? null })
+    const load = async (): Promise<SetRow[]> => {
+      // 들어올 때 기록을 열지 못했으면 지금 다시 연다. 열리면 남아 있던 계획이 돌아오고 고른 종목은 그 뒤에 붙는다
+      if (!shown.current) await ensureSession().catch(() => undefined)
+      if (sameDayRows && sameDayRows.length > 0) {
+        return sameDayRows.map((row) => ({
+          ...row,
+          clientSetId: crypto.randomUUID(),
+          savedId: null,
+          recordedAt: null,
+          wasSaved: false,
+          // 체중은 베끼지 않는다. 새 카드의 체중 칸이 정한다
+          bodyWeightKg: null,
+          reps: row.targetReps ?? row.reps,
+          targetReps: null,
+        }))
+      }
       const last = await lastPerformanceOf(exercise.id, round === GTG_ROUND)
-      rows = last !== null && last.sets.length > 0 ? rowsFromLast(last.sets) : [emptyRow()]
+      return last !== null && last.sets.length > 0 ? rowsFromLast(last.sets) : [emptyRow()]
     }
-    // 직전 기록을 기다리는 사이 다른 날로 옮겼으면 그날 카드에 넣지 않는다
-    if (shown.current !== at) return
-
-    setCards((prev) =>
-      prev.some((card) => card.exerciseId === exercise.id && card.round === round)
-        ? prev
-        : byRound([
-            ...prev,
-            {
-              exerciseId: exercise.id,
-              round,
-              name: exercise.nameKo,
-              measureType: exercise.measureType,
-              rows,
-              routineTarget: null,
-            },
-          ]),
+    void picks.add(screen, load, (rows) =>
+      setCards((prev) =>
+        prev.some((card) => card.exerciseId === exercise.id && card.round === round)
+          ? prev
+          : byRound([
+              ...prev,
+              {
+                exerciseId: exercise.id,
+                round,
+                name: exercise.nameKo,
+                measureType: exercise.measureType,
+                rows,
+                routineTarget: null,
+              },
+            ]),
+      ),
     )
   }
-
-  // 고른 순서대로 카드가 쌓이게 앞의 추가가 끝난 뒤 넣는다. 직전 기록을 읽는 시간이 종목마다 달라
-  // 연달아 고르면 순서가 뒤바뀐다
-  const addQueue = useRef<Promise<void>>(Promise.resolve())
 
   /**
    * 종목을 고르면 시트는 그대로 두고 처음 단계(부위 고르기)로 돌아간다 — 여러 종목을 넣을 때마다
@@ -571,9 +574,7 @@ export function SessionScreen() {
       .find((card) => card.exerciseId === exercise.id && (card.round === GTG_ROUND) === (round === GTG_ROUND))
     // 넣었다는 표시는 목록의 "추가됨" 알약 하나다. 화면 아래 알림과 시트 머리줄의 개수는 두지 않는다
     // (사용자 의견 2026-11-18 — 연달아 넣을 때 번거롭고, 알약으로 충분하다)
-    addQueue.current = addQueue.current
-      .then(() => addExercise(exercise, round, earlier ? earlier.rows : null))
-      .catch((err: unknown) => console.error('종목 추가 실패', err))
+    addExercise(exercise, round, earlier ? earlier.rows : null)
   }
   // "추가됨"은 지금 넣는 회차의 종목에만 — 다른 회차에 한 종목도 이 회차에 다시 넣을 수 있다
   const addedIds = new Set(cards.filter((card) => card.round === viewRound).map((card) => card.exerciseId))
