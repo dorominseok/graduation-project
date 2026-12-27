@@ -208,20 +208,23 @@ export class RoutineEdits {
       edit.finish(true)
       return
     }
+    let routine: Routine
     try {
-      const routine = await (edit.answer ?? this.send(edit))
-      if (this.dropped) return
-      this.line.shift()
-      if (this.rushed) this.doubt(edit, null)
-      else {
-        edit.finish(true)
-        this.arrive(routine, edit)
-      }
+      routine = await (edit.answer ?? this.send(edit))
     } catch (err) {
       if (this.dropped) return
       this.line.shift()
       this.doubt(edit, err)
       if (isSignedOut(err)) this.signOut(err)
+      return
+    }
+    if (this.dropped) return
+    this.line.shift()
+    // 고친 것이 답에 없으면 저장됐다고 하지 않는다. 읽어 보고 정한다
+    if (this.rushed || !isIn(routine, edit)) this.doubt(edit, null)
+    else {
+      edit.finish(true)
+      this.arrive(routine, edit)
     }
   }
 
