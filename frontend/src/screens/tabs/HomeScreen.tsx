@@ -11,6 +11,7 @@ import { useAuth } from '../../auth'
 import { fromDateKey } from '../../app/dates'
 import { keepTrying } from '../../app/keepTrying'
 import { paths } from '../../app/paths'
+import { routineSaving } from '../../app/routineSaving'
 import { serverIsLate } from '../../app/today'
 import { useToday } from '../../app/useToday'
 import { heroRoutine, nextShown, withAnswer } from './homeDay'
@@ -71,6 +72,8 @@ function greetingStats(today: Date, counts: Counts): string {
 
 /** 같은 말을 이 안에 또 알리지 않는다. 연결이 끊기면 요청이 한꺼번에 실패한다 */
 const SAME_NOTICE_MS = 1000
+/** 방금 고친 루틴의 저장을 기다리는 시간. 넘으면 먼저 읽고, 저장된 뒤에 한 번 더 읽는다 */
+const SAVE_WAIT_MS = 3000
 
 /** 잠시 뒤 다시 받아 볼 만한 실패. 연결이 끊겼거나(0) 서버 쪽 문제다 */
 function isPassing(err: unknown): boolean {
@@ -87,6 +90,8 @@ function isPassing(err: unknown): boolean {
  *
  * <p>켜 둔 채 날이 바뀌면 새 날의 것을 한 번 다시 받는다(결정 기록 D-38). 새 날의 횟수와 루틴이 다 올 때까지는 전날 것을 둔다.
  * 그동안, 그리고 못 받았을 때는 전날 것임을 날짜로 적는다. 약점·균형은 서로만 맞으면 되어 따로 바뀐다.
+ *
+ * <p>루틴을 고치고 바로 나왔으면 저장된 뒤에 루틴을 읽는다(결정 기록 D-41).
  */
 export function HomeScreen() {
   const navigate = useNavigate()
@@ -104,6 +109,8 @@ export function HomeScreen() {
     undefined,
   )
   const [routine, setRoutine] = useState<DayRoutine | null>(null)
+  // 저장되기 전에 읽은 루틴을 다시 읽은 횟수
+  const [routineAgain, setRoutineAgain] = useState(0)
   const [shown, setShown] = useState<Shown | null>(null)
   // 답하기 시작한 루틴. 저장될 때까지 그대로 둔다 — 날이 바뀌어도 고르던 것이 사라지지 않게
   const [replying, setReplying] = useState<DayRoutine | null>(null)
@@ -181,21 +188,31 @@ export function HomeScreen() {
         },
         retryAfter,
       }),
+    ]
+    return () => stops.forEach((stop) => stop())
+  }, [day, enteredOn, loadFailed])
+
+  useEffect(
+    () =>
       keepTrying(window, {
         day,
-        load: routineApi.getToday,
+        load: async () => {
+          const saved = await routineSaving.settled(SAVE_WAIT_MS)
+          if (!saved) void routineSaving.settled().then(() => setRoutineAgain((n) => n + 1))
+          return routineApi.getToday()
+        },
         isLate: (data, sentAt) => data !== null && serverIsLate(data.routineDate, sentAt),
         // 서버가 아직 전날이면 어제 루틴이다. 새 날의 루틴은 서버의 날이 바뀐 뒤에야 생기므로 아직 없는 것이 맞다
         done: (data, late) => setRoutine({ day, value: late ? null : data }),
         failed: (err, silent) => {
-          setRoutine({ day, value: undefined })
+          // 다시 읽다 실패했으면 읽어 둔 루틴은 남긴다
+          setRoutine((prev) => (prev?.day === day && prev.value ? prev : { day, value: undefined }))
           loadFailed(err, silent)
         },
-        retryAfter,
+        retryAfter: (err) => day !== enteredOn && isPassing(err),
       }),
-    ]
-    return () => stops.forEach((stop) => stop())
-  }, [day, enteredOn, loadFailed])
+    [day, enteredOn, loadFailed, routineAgain],
+  )
 
   // 지난 루틴은 홈에 들어올 때 한 번만 묻는다. 보고 있는 화면에 창이 저절로 뜨면 닫는 것이 건너뛰기가 된다
   useEffect(() => {

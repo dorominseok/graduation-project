@@ -16,6 +16,7 @@ import { useAuth } from '../../auth'
 import { formatDuration, formatRest } from '../../app/dates'
 import { paths } from '../../app/paths'
 import { primeSound } from '../../app/restAlert'
+import { routineSaving } from '../../app/routineSaving'
 import { serverToday } from '../../app/today'
 import {
   bodyWeightField,
@@ -74,7 +75,7 @@ function valuesOf(set: SetValues): SetValues {
  * 저장된 세트의 수정이 서는 줄. 화면을 떠나도 보낸 것은 이어지고, 돌아왔을 때 끝나길 기다렸다 읽어야 해서 화면 밖에 둔다
  */
 const edits = new EditQueue<SetValues>()
-/** 기록을 열 때 앞서 보낸 저장을 기다리는 시간. 넘으면 먼저 연다 */
+/** 기록을 열 때 앞서 보낸 저장(세트·루틴)을 기다리는 시간. 넘으면 먼저 연다 */
 const SAVE_WAIT_MS = 3000
 
 /** 서버에 있는 그 세트. 없으면 null */
@@ -273,9 +274,11 @@ export function SessionScreen() {
 
   // 저장을 기다린 뒤에 그 사이 고친 값을 보려고 — 기다리는 함수가 잡고 있는 cards는 누를 때의 것이다
   const cardsRef = useRef(cards)
+  const openedIdRef = useRef(openedId)
   useEffect(() => {
     cardsRef.current = cards
-  }, [cards])
+    openedIdRef.current = openedId
+  }, [cards, openedId])
   // 프로필에 보내는 중인 체중. 답이 오기 전에 연 다음 카드에도 방금 적은 값을 채운다
   const [sendingWeight, setSendingWeight] = useState<number | null>(null)
   const profileLine = useRef<Promise<void>>(Promise.resolve())
@@ -360,13 +363,13 @@ export function SessionScreen() {
   // 고른 종목은 고른 순서대로, 고른 그 기록에만 넣는다
   const [picks] = useState(() => new PickQueue())
 
-  /** 기록을 열어 화면에 놓는다. {@code keepAdded}면 기록 없이 넣어 둔 종목을 남긴다 */
+  /** 기록을 열어 화면에 놓는다. {@code keepAdded}면 기록 없이 넣어 둔 종목을 남긴다. {@code wanted}가 아니게 됐으면 놓지 않는다 */
   const show = useCallback(
-    (keepAdded: boolean): Promise<WorkoutSession> => {
+    (keepAdded: boolean, wanted: () => boolean = () => true): Promise<WorkoutSession> => {
       const here = place.current
       const work = (async () => {
         const next = await openRecord()
-        if (place.current !== here) return next.session
+        if (place.current !== here || !wanted()) return next.session
         restoreRoutine.current = false
         shown.current = next
         // 기록·카드를 한 번에 바꾼다. 날짜를 옮길 때 기록만 먼저 바뀌면 앞 날짜의 카드가
@@ -391,6 +394,22 @@ export function SessionScreen() {
     [openRecord, showToast],
   )
 
+  /**
+   * 루틴을 고친 것이 늦게 저장돼 고치기 전 계획으로 열었으면, 저장된 뒤에 다시 연다(결정 기록 D-41). 그사이 손댔으면 적던 것이
+   * 먼저다 — 그대로 두고 알린다
+   */
+  const catchUpRoutine = useCallback(async () => {
+    const [here, opened] = [place.current, shown.current]
+    const isHere = () => place.current === here && shown.current === opened
+    if (opened?.slot?.kind !== 'plan' || opened.session.routineId === null) return
+    await routineSaving.settled()
+    const routine = isHere() ? await routineApi.get(opened.session.routineId).catch(() => null) : null
+    if (!routine || routineKeyOf(routine) === opened.slot.routineKey) return
+    const untouched = () => isHere() && cardsRef.current === opened.cards && openedIdRef.current === null
+    if (untouched()) await show(false, untouched).catch(() => undefined)
+    if (isHere()) showToast({ message: '바꾼 루틴이 늦게 저장됐어요. 하던 기록은 그대로 뒀어요' })
+  }, [show, showToast])
+
   useEffect(() => {
     const here = {}
     place.current = here
@@ -404,8 +423,10 @@ export function SessionScreen() {
       }
       try {
         // 방금 고치고 나갔다 돌아왔으면 그 저장이 끝난 뒤에 읽는다 — 먼저 읽으면 옛 값이 보인다
-        await edits.idle(SAVE_WAIT_MS)
-        if (place.current === here) await show(false)
+        const [routineSaved] = await Promise.all([routineSaving.settled(SAVE_WAIT_MS), edits.idle(SAVE_WAIT_MS)])
+        if (place.current !== here) return
+        await show(false)
+        if (!routineSaved) void catchUpRoutine()
       } catch (err) {
         if (place.current === here && isApiError(err)) showToast({ message: err.message, tone: 'danger' })
       } finally {
@@ -415,7 +436,7 @@ export function SessionScreen() {
     return () => {
       if (place.current === here) place.current = null
     }
-  }, [show, showToast])
+  }, [show, catchUpRoutine, showToast])
 
   // 카드가 바뀔 때마다 체크하지 않은 행을 임시 저장한다. 기록을 열지 못했으면 자리가 없어 저장하지 않는다
   useEffect(() => {
