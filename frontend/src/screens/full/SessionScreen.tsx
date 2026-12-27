@@ -340,7 +340,8 @@ export function SessionScreen() {
     const leftKey = left.draft?.routineKey?.startsWith(`${routineId}/`) ? left.draft.routineKey : null
     const planKey = routine ? routineKeyOf(routine) : leftKey
     const cards = await buildCards(opened, routine, left.draft, lastPerformanceOf, {
-      restoreRoutine: restoreRoutine.current && performedOn === routineDay,
+      // 카드째 깨진 것이 있으면 여기 없는 루틴 종목을 뺀 것으로 보지 않는다
+      restoreRoutine: (restoreRoutine.current && performedOn === routineDay) || left.cardLost,
       planKey,
     }).catch((err: unknown) => {
       console.error('카드 만들기 실패', err)

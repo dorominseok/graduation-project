@@ -3,7 +3,8 @@ import { beforeEach, describe, mock, test } from 'node:test'
 import { bodyWeightField, isInProgress, newSetBodyWeight } from './bodyWeight.ts'
 import { planSourceOf, readDraft, saveDraft } from './sessionDraft.ts'
 import type { Draft, DraftKind } from './sessionDraft.ts'
-import { emptyRow } from './sessionPlan.ts'
+import type { Routine, WorkoutSession } from '../../api/types'
+import { buildCards, emptyRow, MAX_ROUND } from './sessionPlan.ts'
 import type { ExerciseCard, SetRow } from './sessionPlan.ts'
 
 const USER = 7
@@ -220,15 +221,15 @@ describe('저장하지 못할 때와 깨진 것', () => {
       },
       configurable: true,
     })
-    assert.deepEqual(readDraft(USER, SUN, 'plan'), { draft: null, damaged: true })
+    assert.deepEqual(readDraft(USER, SUN, 'plan'), { draft: null, damaged: true, cardLost: true })
     assert.equal(save([card(1, [row()])]), false)
   })
 
   test('없는 것과 못 읽은 것을 가른다', () => {
-    assert.deepEqual(readDraft(USER, SUN, 'plan'), { draft: null, damaged: false })
+    assert.deepEqual(readDraft(USER, SUN, 'plan'), { draft: null, damaged: false, cardLost: false })
     for (const raw of ['{"savedOn"', 'null', '3', '[]', '{}', '{"cards":{}}']) {
       storage.items.set(`session-draft:${USER}:${SUN}`, raw)
-      assert.deepEqual(readDraft(USER, SUN, 'plan'), { draft: null, damaged: true }, raw)
+      assert.deepEqual(readDraft(USER, SUN, 'plan'), { draft: null, damaged: true, cardLost: true }, raw)
     }
   })
 
@@ -236,19 +237,85 @@ describe('저장하지 못할 때와 깨진 것', () => {
     const good = card(1, [row({ weightKg: 80 })])
     const cards = [null, { ...good, exerciseId: '1' }, { ...good, measureType: '?' }, { ...good, rows: null }, good]
     storage.items.set(`session-draft:${USER}:${SUN}`, JSON.stringify({ savedOn: SUN, routineKey: '5/', cards }))
-    const { draft, damaged } = readDraft(USER, SUN, 'plan')
+    const { draft, damaged, cardLost } = readDraft(USER, SUN, 'plan')
     assert.deepEqual(draft?.cards, [good])
-    assert.equal(damaged, true)
+    assert.deepEqual([damaged, cardLost], [true, true])
+  })
+
+  /** 저장된 글자를 그대로 둔다 */
+  const put = (cards: unknown[], patch: object = {}) =>
+    storage.items.set(`session-draft:${USER}:${SUN}`, JSON.stringify({ savedOn: SUN, routineKey: '5/1:1:4', cards, ...patch }))
+
+  test('회차가 없으면 회차 전에 남긴 것이라 1회차, 0은 GTG, 상한까지는 그 회차다', () => {
+    put([{ ...card(1, [row()]), round: undefined }, card(2, [row()], { round: 0 }), card(3, [row()], { round: MAX_ROUND })])
+    const { draft, damaged } = readDraft(USER, SUN, 'plan')
+    assert.deepEqual(draft?.cards.map((it) => it.round), [1, 0, MAX_ROUND])
+    assert.equal(damaged, false)
+  })
+
+  test('틀린 회차를 1회차로 바꾸지 않는다 — 같은 종목의 1회차에 섞이면 거기에 저장된다', () => {
+    const good = card(1, [row({ weightKg: 80 })])
+    for (const round of [MAX_ROUND + 1, 99, -1, 1.5, '2', null, true, {}]) {
+      put([good, { ...card(1, [row({ weightKg: 200, reps: 1 })]), round }, card(2, [row()], { round: 2 })])
+      const { draft, damaged, cardLost } = readDraft(USER, SUN, 'plan')
+      assert.deepEqual(draft?.cards.map((it) => [it.exerciseId, it.round, it.rows.length]), [[1, 1, 1], [2, 2, 1]], String(round))
+      assert.equal(draft?.cards[0].rows[0].weightKg, 80)
+      assert.deepEqual([damaged, cardLost], [true, true], String(round))
+    }
+  })
+
+  test('버린 줄이나 칸이 있으면 못 읽은 것이 있다고 알린다 — 아니면 여는 순간 원본이 덮인다', () => {
+    const good = row({ weightKg: 80 })
+    const rows: unknown[] = [null, 3, [], { ...good, weightKg: '80' }, { ...good, reps: {} }, { ...good, isWarmup: 'yes' }, { ...good, restSec: null }]
+    for (const bad of rows) {
+      put([card(1, [good, bad as SetRow])])
+      const { draft, damaged, cardLost } = readDraft(USER, SUN, 'plan')
+      assert.deepEqual(draft?.cards[0].rows[0], good)
+      assert.deepEqual([damaged, cardLost], [true, false], JSON.stringify(bad))
+    }
+    for (const patch of [{ routineKey: 5 }, { checked: [] }, { savedOn: '어제' }]) {
+      put([card(1, [good])], patch)
+      assert.deepEqual([readDraft(USER, SUN, 'plan').damaged, plan()?.cards.length], [true, 1], JSON.stringify(patch))
+    }
+    put([{ ...card(1, [good]), routineTarget: 3 }])
+    assert.equal(readDraft(USER, SUN, 'plan').damaged, true)
+  })
+
+  test('깨진 것이 있어도 서버에 저장된 세트는 모두 그대로 나온다. 깨진 루틴 종목은 뺀 것이 아니라 다시 채운다', async () => {
+    const set = (id: number, round: number) => ({ id, clientSetId: uuid(), setNo: 1, weightKg: 60, reps: 8, durationSec: null, isWarmup: false, targetReps: null, bodyWeightKg: null, recordedAt: at(SUN, '23:40:00').toISOString(), round })
+    const saved = [set(11, 1), set(12, 2)]
+    const record = {
+      id: 1,
+      performedOn: SUN,
+      routineId: 5,
+      cardOrder: [],
+      exercises: saved.map((it) => ({ exerciseId: 1, exerciseName: '종목1', measureType: 'WEIGHT_REPS', round: it.round, sets: [it] })),
+    } as unknown as WorkoutSession
+    const item = (id: number) => ({ id, exerciseId: id, exerciseName: `종목${id}`, measureType: 'WEIGHT_REPS', plannedSets: 2, repMin: 8, repMax: 12, removed: false, firstTime: true, position: id })
+    const routine = { id: 5, items: [item(1), item(2), item(3)] } as unknown as Routine
+    const target = { routineTarget: '2세트 × 8~12회' }
+    const parts = [card(1, [row({ weightKg: 80 })], target), { ...card(2, [row({ weightKg: 90 })], target), round: 99 }]
+    const build = (left: ReturnType<typeof readDraft>) =>
+      buildCards(record, routine, left.draft, async () => null, { restoreRoutine: left.cardLost })
+
+    put(parts, { routineKey: '5/1:1:2,2:2:2,3:3:2' })
+    const cards = await build(readDraft(USER, SUN, 'plan'))
+    assert.deepEqual(cards.flatMap((it) => it.rows).map((it) => it.savedId).filter((id) => id !== null).sort(), [11, 12])
+    assert.deepEqual(cards.map((it) => [it.exerciseId, it.round, it.rows.length]), [[1, 1, 2], [2, 1, 2], [3, 1, 2], [1, 2, 1]])
+    assert.ok(cards.every((it) => it.rows.every((line) => line.weightKg !== 90)))
+
+    // 깨진 것이 없으면 여기 없는 루틴 종목은 사용자가 뺀 것이다
+    put([parts[0]], { routineKey: '5/1:1:2,2:2:2,3:3:2' })
+    assert.deepEqual((await build(readDraft(USER, SUN, 'plan'))).map((it) => [it.exerciseId, it.round]), [[1, 1], [1, 2]])
   })
 
   test('칸이 없거나 모양이 틀리면 그 칸만 비운다. 저장된 세트로 보이게 하지 않는다', () => {
     const bad = { clientSetId: 'x', weightKg: '80', reps: 9, savedId: 12, isWarmup: 'yes' }
     storage.items.set(
       `session-draft:${USER}:${SUN}`,
-      JSON.stringify({ savedOn: SUN, routineKey: null, cards: [{ ...card(1, []), round: 99, rows: [bad, null] }] }),
+      JSON.stringify({ savedOn: SUN, routineKey: null, cards: [{ ...card(1, []), rows: [bad, null] }] }),
     )
     const read = plan()?.cards[0]
-    assert.equal(read?.round, 1)
     assert.equal(read?.rows.length, 1)
     assert.match(read!.rows[0].clientSetId, /^[\da-f-]{36}$/)
     assert.deepEqual({ ...read!.rows[0], clientSetId: '' }, { ...emptyRow(), clientSetId: '', reps: 9 })

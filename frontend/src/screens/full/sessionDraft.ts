@@ -53,90 +53,123 @@ function draftKey(userId: number, performedOn: string, kind: DraftKind): string 
   return `${DRAFT_PREFIX}:${userId}:${performedOn}${kind === 'record' ? ':record' : ''}`
 }
 
-function numberOf(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
+/** 읽다가 버린 것. 하나라도 있으면 원본을 덮지 않는다 */
+interface Losses {
+  /** 칸이나 줄, 카드 */
+  any: boolean
+  /** 카드째로 */
+  card: boolean
 }
+
+/** 칸 하나. 없으면 그 칸이 생기기 전에 남긴 것이라 {@code empty}고, 있는데 모양이 다르면 깨진 것이다 */
+function fieldOf<T>(value: unknown, isValid: (value: unknown) => boolean, empty: T, losses: Losses): T {
+  if (value === undefined) return empty
+  if (isValid(value)) return value as T
+  losses.any = true
+  return empty
+}
+
+const isNumber = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
+const isNumberOrNull = (value: unknown) => value === null || isNumber(value)
+const isTextOrNull = (value: unknown) => value === null || typeof value === 'string'
+const isFlag = (value: unknown) => typeof value === 'boolean'
+const isObject = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isRound = (value: unknown) => Number.isInteger(value) && Number(value) >= GTG_ROUND && Number(value) <= MAX_ROUND
 
 /** 저장된 세트가 아니라 체크 전의 행이라 {@code savedId}는 늘 비운다. 나중에 생긴 칸은 예전 것에 없다 */
-function readRow(raw: unknown): SetRow | null {
-  if (typeof raw !== 'object' || raw === null) return null
+function readRow(raw: unknown, losses: Losses): SetRow | null {
+  if (!isObject(raw)) {
+    losses.any = true
+    return null
+  }
   const row = raw as Partial<SetRow>
+  const hasId = typeof row.clientSetId === 'string' && UUID.test(row.clientSetId)
+  if (!hasId) losses.any = true
   return {
-    clientSetId: typeof row.clientSetId === 'string' && UUID.test(row.clientSetId) ? row.clientSetId : crypto.randomUUID(),
-    weightKg: numberOf(row.weightKg),
-    reps: numberOf(row.reps),
-    durationSec: numberOf(row.durationSec),
-    isWarmup: row.isWarmup === true,
-    targetReps: numberOf(row.targetReps),
-    restSec: numberOf(row.restSec) ?? DEFAULT_REST_SEC,
+    clientSetId: hasId ? row.clientSetId! : crypto.randomUUID(),
+    weightKg: fieldOf(row.weightKg, isNumberOrNull, null, losses),
+    reps: fieldOf(row.reps, isNumberOrNull, null, losses),
+    durationSec: fieldOf(row.durationSec, isNumberOrNull, null, losses),
+    isWarmup: fieldOf(row.isWarmup, isFlag, false, losses),
+    targetReps: fieldOf(row.targetReps, isNumberOrNull, null, losses),
+    restSec: fieldOf(row.restSec, isNumber, DEFAULT_REST_SEC, losses),
     savedId: null,
     recordedAt: null,
-    wasSaved: row.wasSaved === true,
-    bodyWeightKg: numberOf(row.bodyWeightKg),
+    wasSaved: fieldOf(row.wasSaved, isFlag, false, losses),
+    bodyWeightKg: fieldOf(row.bodyWeightKg, isNumberOrNull, null, losses),
   }
 }
 
-function readCard(raw: unknown): ExerciseCard | null {
+/** 회차(D-22) 전에 남긴 카드에는 회차가 없다 — 1회차다. 있는데 틀렸으면 어느 회차인지 모르므로 짐작하지 않고 카드째 버린다 */
+function readCard(raw: unknown, losses: Losses): ExerciseCard | null {
   const card = raw as Partial<ExerciseCard> | null
-  if (!Number.isInteger(card?.exerciseId) || typeof card?.name !== 'string' || !Array.isArray(card.rows)) return null
-  if (!MEASURE_TYPES.includes(card.measureType as MeasureType)) return null
-  // 회차(D-22) 전에 남긴 것에는 회차가 없다
-  const round = Number.isInteger(card.round) && card.round! >= GTG_ROUND && card.round! <= MAX_ROUND ? card.round! : 1
+  if (
+    !Number.isInteger(card?.exerciseId) ||
+    typeof card?.name !== 'string' ||
+    !Array.isArray(card.rows) ||
+    !MEASURE_TYPES.includes(card.measureType as MeasureType) ||
+    !(card.round === undefined || isRound(card.round))
+  ) {
+    losses.any = losses.card = true
+    return null
+  }
   return {
     exerciseId: card.exerciseId!,
-    round,
+    round: card.round ?? 1,
     name: card.name,
     measureType: card.measureType!,
-    routineTarget: typeof card.routineTarget === 'string' ? card.routineTarget : null,
-    rows: card.rows.map(readRow).filter((row) => row !== null),
+    routineTarget: fieldOf(card.routineTarget, isTextOrNull, null, losses),
+    rows: card.rows.map((row) => readRow(row, losses)).filter((row) => row !== null),
   }
 }
 
-/** 읽은 임시 저장. {@code damaged}면 못 읽은 것이 있다 — 사용자가 손대기 전에는 덮지 않는다 */
+/** 읽은 임시 저장 */
 interface DraftRead {
   draft: Draft | null
+  /** 못 읽은 것이 있다. 사용자가 손대기 전에는 덮지 않는다 */
   damaged: boolean
+  /** 카드째 못 읽은 것이 있다. 여기 없는 루틴 종목이 뺀 것인지 깨진 것인지 알 수 없다 */
+  cardLost: boolean
 }
 
+const NOTHING: DraftRead = { draft: null, damaged: false, cardLost: false }
+const UNREADABLE: DraftRead = { draft: null, damaged: true, cardLost: true }
+
 function parseDraft(raw: string | null): DraftRead {
-  if (raw === null) return { draft: null, damaged: false }
+  if (raw === null) return NOTHING
   try {
     const stored = JSON.parse(raw) as Partial<Draft> | null
-    if (!Array.isArray(stored?.cards)) return { draft: null, damaged: true }
+    if (!Array.isArray(stored?.cards)) return UNREADABLE
+    const losses: Losses = { any: false, card: false }
     const cards = new Map<string, ExerciseCard>()
-    let damaged = false
-    for (const card of stored.cards.map(readCard)) {
-      if (card === null) {
-        damaged = true
-        continue
-      }
+    for (const card of stored.cards.map((it) => readCard(it, losses))) {
+      if (card === null) continue
       const same = cards.get(cardKey(card))
       if (same) same.rows.push(...card.rows)
       else cards.set(cardKey(card), card)
     }
-    return {
-      draft: {
-        savedOn: typeof stored.savedOn === 'string' ? stored.savedOn : '',
-        routineKey: typeof stored.routineKey === 'string' ? stored.routineKey : null,
-        cards: [...cards.values()],
-        ...(typeof stored.checked === 'object' && stored.checked !== null ? { checked: stored.checked } : {}),
-      },
-      damaged,
+    const checked = fieldOf<Draft['checked']>(stored.checked, isObject, undefined, losses)
+    const draft: Draft = {
+      savedOn: fieldOf(stored.savedOn, (value) => typeof value === 'string' && DATE.test(value), '', losses),
+      routineKey: fieldOf(stored.routineKey, isTextOrNull, null, losses),
+      cards: [...cards.values()],
+      ...(checked ? { checked } : {}),
     }
+    return { draft, damaged: losses.any, cardLost: losses.card }
   } catch {
-    return { draft: null, damaged: true }
+    return UNREADABLE
   }
 }
 
 /** 저장한 다음 날까지 둔다. 저장한 날을 읽을 수 없으면 기록의 날짜로 본다 */
 function isExpired(key: string, savedOn: string | undefined): boolean {
-  return (DATE.test(savedOn ?? '') ? savedOn! : (key.split(':')[2] ?? '')) < koreaDay(Date.now() - DAY_MS)
+  return (savedOn || (key.split(':')[2] ?? '')) < koreaDay(Date.now() - DAY_MS)
 }
 
 /** 한 자리를 읽는다. 지난 것은 지우기 전이라도 없는 것이다 — 지우는 것은 다음에 저장할 때라, 그 사이에 저장한 적이 있는지로 갈리면 안 된다 */
 function readSlot(key: string): DraftRead {
   const read = parseDraft(localStorage.getItem(key))
-  return read.draft && isExpired(key, read.draft.savedOn) ? { draft: null, damaged: false } : read
+  return read.draft && isExpired(key, read.draft.savedOn) ? NOTHING : read
 }
 
 /** 그날 임시 저장. 되살릴지는 부르는 쪽이 정한다({@link planSourceOf}). 지난 것은 돌려주지 않는다 */
@@ -150,7 +183,7 @@ export function readDraft(userId: number, performedOn: string, kind: DraftKind):
       ? { ...old, draft: { ...old.draft, routineKey: null } }
       : own
   } catch {
-    return { draft: null, damaged: true }
+    return UNREADABLE
   }
 }
 
