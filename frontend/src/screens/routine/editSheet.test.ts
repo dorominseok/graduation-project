@@ -69,16 +69,18 @@ describe('고치는 창', () => {
 
 describe('창이 묻는 항목', () => {
   const item = ({ id, exerciseId }: { id: number; exerciseId: number }, removed = false) => ({ id, exerciseId, removed }) as RoutineItem
-  const askIn = (kind: EditSheet['kind'], items: RoutineItem[]) => {
+  const askIn = (kind: EditSheet['kind'], items: RoutineItem[], exerciseIds?: number[]) => {
     const { sheets, screen } = rig()
-    sheets.open(kind, BENCH)
+    sheets.open(kind, BENCH, exerciseIds)
     return itemOf(screen.sheet, items)?.exerciseId
   }
 
-  test('빼려던 항목의 종목이 묻는 사이 바뀌었으면 묻지 않는다. 교체 창은 그대로다', () => {
+  test('묻는 사이 종목이 바뀌었으면 묻지 않는다. 앞서 보낸 내 교체가 저장된 것이면 교체 창은 그대로다', () => {
     const swapped = [item({ ...BENCH, exerciseId: 101 }), item(SQUAT)]
     assert.equal(askIn('remove', swapped), undefined)
-    assert.equal(askIn('swap', swapped), 101)
+    assert.equal(askIn('swap', swapped), undefined)
+    assert.equal(askIn('swap', swapped, [100, 101]), 101)
+    assert.equal(askIn('swap', [item(BENCH), item(SQUAT)], [100, 101]), 100)
     assert.equal(askIn('remove', [item(BENCH), item({ ...SQUAT, exerciseId: 201 })]), 100)
   })
 

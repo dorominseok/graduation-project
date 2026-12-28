@@ -28,6 +28,8 @@ export const ErrorCodes = {
   /** 종목의 측정 유형이 요구하는 값이 빠졌다 */
   INVALID_MEASURE_INPUT: 'INVALID_MEASURE_INPUT',
   RESOURCE_NOT_FOUND: 'RESOURCE_NOT_FOUND',
+  /** 루틴 항목이 고칠 때 보던 것과 다르다. 다른 창·기기에서 바꿨거나, 늦게 닿은 옛 요청이다 */
+  ROUTINE_ITEM_CHANGED: 'ROUTINE_ITEM_CHANGED',
   /** 붙여넣은 글이 바디캘린더 운동 일지가 아니다(날짜 줄이 없다) */
   IMPORT_FORMAT_UNKNOWN: 'IMPORT_FORMAT_UNKNOWN',
   /** 전에 가져온 기록과 겹치는데 같은 일지인지 알 수 없다. errors의 `days[i]`가 그 일지다 */

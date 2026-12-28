@@ -75,9 +75,15 @@ export function updateItem(
   return requestRoutine(`/routines/${routineId}/items/${itemId}`, { ...options, method: 'PATCH', body }, routineId)
 }
 
-/** 빼기. 지우지 않고 `removed`로 남는다. */
-export function removeItem(routineId: number, itemId: number, options?: EditOptions): Promise<Routine> {
-  return requestRoutine(`/routines/${routineId}/items/${itemId}`, { ...options, method: 'DELETE' }, routineId)
+/** 빼기. 지우지 않고 `removed`로 남는다. 확인한 종목이 그사이 바뀌었으면 빼지 않고 409(ROUTINE_ITEM_CHANGED). */
+export function removeItem(
+  routineId: number,
+  itemId: number,
+  expectedExerciseId: number,
+  options?: EditOptions,
+): Promise<Routine> {
+  const path = `/routines/${routineId}/items/${itemId}?expectedExerciseId=${expectedExerciseId}`
+  return requestRoutine(path, { ...options, method: 'DELETE' }, routineId)
 }
 
 export function getAlternatives(routineId: number, itemId: number): Promise<RoutineAlternative[]> {

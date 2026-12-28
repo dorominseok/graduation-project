@@ -28,6 +28,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -364,6 +365,158 @@ class RoutineApiTest {
                 .andExpect(jsonPath("$.totalSets").value(15));
     }
 
+    // ── 보던 값과 다르면 고치지 않는다(결정 기록 D-43)
+
+    /** 종목은 A(지금)·B(바꾸려는 것)·C(그 밖). 지금은 A·3세트다 */
+    @ParameterizedTest(name = "{0} 보던 값 {1} → {2}")
+    @CsvSource(delimiter = '|', textBlock = """
+            plannedSets:5                | A / 3     | 200
+            plannedSets:5                | C,A / 6,3 | 200
+            plannedSets:5                | A / 6     | 409
+            plannedSets:5                | C / 3     | 409
+            plannedSets:3                | A / 6     | 200
+            plannedSets:3                | C / 6     | 409
+            plannedSets:3                | C / 3     | 409
+            exerciseId:B                 | A         | 200
+            exerciseId:B                 | C,A       | 200
+            exerciseId:B                 | C         | 409
+            exerciseId:A                 | C         | 200
+            exerciseId:B                 | A / 6     | 409
+            exerciseId:B,plannedSets:5   | A / 3     | 200
+            exerciseId:B,plannedSets:5   | A / 6     | 409
+            exerciseId:B,plannedSets:5   | C / 3     | 409
+            """)
+    void onlyWhenAsExpected(String change, String expected, int status) throws Exception {
+        long routineId = idOf(createToday());
+        long itemId = itemId(routineId, 0);
+        long a = itemExerciseId(routineId, 0);
+        long b = alternative(routineId, itemId, 0);
+        String[] seen = expected.split(" / ");
+        String body = ("{" + change + ",expectedExerciseIds:[" + seen[0] + "]"
+                + (seen.length > 1 ? ",expectedPlannedSets:[" + seen[1] + "]" : "") + "}")
+                .replaceAll("([a-zA-Z]{2,}):", "\"$1\":")
+                .replaceAll("\\bA\\b", "" + a).replaceAll("\\bB\\b", "" + b)
+                .replaceAll("\\bC\\b", "" + alternative(routineId, itemId, 1));
+
+        ResultActions answer = updateItem(routineId, itemId, body).andExpect(status().is(status));
+
+        boolean saved = status == 200;
+        if (!saved) {
+            answer.andExpect(jsonPath("$.code").value("ROUTINE_ITEM_CHANGED"));
+        }
+        routine(routineId)
+                .andExpect(jsonPath("$.items[0].exerciseId").value(saved && change.contains(":B") ? b : a))
+                .andExpect(jsonPath("$.items[0].plannedSets").value(saved && change.contains("Sets:5") ? 5 : 3));
+    }
+
+    @Test
+    @DisplayName("확인한 종목일 때만 뺀다. 세트 수만 바뀐 것은 뺀다. 이미 뺀 것은 다시 와도 받고, 뺀 뒤에 온 수정은 거절한다")
+    void removesOnlyExpectedExercise() throws Exception {
+        long routineId = idOf(createToday());
+        long itemId = itemId(routineId, 0);
+        long exerciseId = itemExerciseId(routineId, 0);
+        long other = alternative(routineId, itemId, 0);
+
+        remove(routineId, itemId, "" + other)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ROUTINE_ITEM_CHANGED"))
+                .andExpect(jsonPath("$.message").value("그사이 종목이 바뀌어 루틴에서 빼지 않았어요."));
+        routine(routineId).andExpect(jsonPath("$.items[0].removed").value(false));
+
+        updateItem(routineId, itemId, "{\"plannedSets\":4}").andExpect(status().isOk());
+        remove(routineId, itemId, "" + exerciseId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].removed").value(true));
+        for (long expected : List.of(exerciseId, other)) {
+            remove(routineId, itemId, "" + expected).andExpect(status().isOk());
+        }
+
+        for (String change : List.of("\"plannedSets\":5,\"expectedPlannedSets\":[4]", "\"exerciseId\":" + other)) {
+            updateItem(routineId, itemId, "{" + change + ",\"expectedExerciseIds\":[" + exerciseId + "]}")
+                    .andExpect(status().isConflict());
+        }
+        routine(routineId)
+                .andExpect(jsonPath("$.items[0].removed").value(true))
+                .andExpect(jsonPath("$.items[0].plannedSets").value(4))
+                .andExpect(jsonPath("$.items[0].exerciseId").value(exerciseId));
+    }
+
+    /** 일부만 보낸 것을 예전 화면의 요청으로 받으면, 확인하지 않은 채 덮어쓴다 */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "\"plannedSets\":5,\"expectedExerciseIds\":[A]",
+            "\"plannedSets\":5,\"expectedPlannedSets\":[3]",
+            "\"exerciseId\":A,\"expectedPlannedSets\":[3]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":[],\"expectedPlannedSets\":[3]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":[A],\"expectedPlannedSets\":[]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":[A,null],\"expectedPlannedSets\":[3]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":[A,0],\"expectedPlannedSets\":[3]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":[A],\"expectedPlannedSets\":[3,0]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":[A],\"expectedPlannedSets\":[3,11]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":[A],\"expectedPlannedSets\":[3,null]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":[A,A,A,A,A,A,A,A,A,A,A],\"expectedPlannedSets\":[3]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":[\"가\"],\"expectedPlannedSets\":[3]",
+            "\"plannedSets\":5,\"expectedExerciseIds\":{\"a\":1},\"expectedPlannedSets\":[3]",
+    })
+    void badExpectationsRejected(String fields) throws Exception {
+        long routineId = idOf(createToday());
+        long itemId = itemId(routineId, 0);
+        String body = "{" + fields.replaceAll("\\bA\\b", "" + itemExerciseId(routineId, 0)) + "}";
+
+        updateItem(routineId, itemId, body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        routine(routineId).andExpect(jsonPath("$.items[0].plannedSets").value(3));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "0", "-1", "undefined", "1.5"})
+    void badExpectedExerciseNeverRemoves(String expected) throws Exception {
+        long routineId = idOf(createToday());
+
+        remove(routineId, itemId(routineId, 0), expected)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        routine(routineId).andExpect(jsonPath("$.items[0].removed").value(false));
+    }
+
+    @Test
+    @DisplayName("같은 값이 두 번 들어 있거나 그런 종목이 없어도 나머지로 본다")
+    void harmlessExpectations() throws Exception {
+        long routineId = idOf(createToday());
+        long exerciseId = itemExerciseId(routineId, 0);
+
+        updateItem(routineId, itemId(routineId, 0), "{\"plannedSets\":5,\"expectedExerciseIds\":[999999999,"
+                + exerciseId + "," + exerciseId + "],\"expectedPlannedSets\":[3,3]}").andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("보던 값이 맞아도 원래 규칙은 그대로다 — 다른 부위, 이미 있는 종목, 지난 루틴, 남의 루틴. 지난·남의 루틴은 값을 견주기 전에 막는다")
+    void expectationsDoNotReplaceRules() throws Exception {
+        long routineId = idOf(createToday());
+        long itemId = itemId(routineId, 0);
+        long exerciseId = itemExerciseId(routineId, 0);
+        for (long refused : new long[] {barbellCurl, itemExerciseId(routineId, 1)}) {
+            updateItem(routineId, itemId, "{\"exerciseId\":" + refused + ",\"expectedExerciseIds\":[" + exerciseId + "]}")
+                    .andExpect(status().isBadRequest());
+        }
+
+        String mine = bearer;
+        bearer = signUp();
+        String wrong = "{\"plannedSets\":5,\"expectedExerciseIds\":[999],\"expectedPlannedSets\":[1]}";
+        updateItem(routineId, itemId, wrong).andExpect(status().isNotFound());
+        remove(routineId, itemId, "" + exerciseId).andExpect(status().isNotFound());
+
+        bearer = mine;
+        moveToYesterday(routineId);
+        updateItem(routineId, itemId, wrong).andExpect(status().isBadRequest());
+        remove(routineId, itemId, "999").andExpect(status().isBadRequest());
+        remove(routineId, itemId, "" + exerciseId).andExpect(status().isBadRequest());
+        routine(routineId)
+                .andExpect(jsonPath("$.items[0].removed").value(false))
+                .andExpect(jsonPath("$.items[0].plannedSets").value(3));
+    }
+
     @Test
     @DisplayName("지난 루틴은 고칠 수 없다")
     void pastRoutineIsFrozen() throws Exception {
@@ -478,6 +631,17 @@ class RoutineApiTest {
                 .header(HttpHeaders.AUTHORIZATION, bearer)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body));
+    }
+
+    private ResultActions remove(long routineId, long itemId, String expectedExerciseId) throws Exception {
+        return mvc.perform(delete("/api/v1/routines/" + routineId + "/items/" + itemId)
+                .queryParam("expectedExerciseId", expectedExerciseId)
+                .header(HttpHeaders.AUTHORIZATION, bearer));
+    }
+
+    private long alternative(long routineId, long itemId, int index) throws Exception {
+        return readLong(mvc.perform(get("/api/v1/routines/" + routineId + "/items/" + itemId + "/alternatives")
+                .header(HttpHeaders.AUTHORIZATION, bearer)), "$[" + index + "].exerciseId");
     }
 
     private ResultActions feedback(long routineId, String body) throws Exception {

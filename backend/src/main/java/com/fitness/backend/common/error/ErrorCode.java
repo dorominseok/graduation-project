@@ -35,6 +35,7 @@ public enum ErrorCode {
     IMPORT_CONFLICT(HttpStatus.CONFLICT, "전에 가져온 기록과 겹치는 일지가 있어요."),
     GROUP_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "그룹 한도를 넘었습니다."),
     ROUTINE_FEEDBACK_EXISTS(HttpStatus.CONFLICT, "이미 답한 루틴입니다."),
+    ROUTINE_ITEM_CHANGED(HttpStatus.CONFLICT, "그사이 루틴이 바뀌어 저장하지 않았어요."),
     EXERCISE_NAME_TAKEN(HttpStatus.CONFLICT, "이미 있는 종목 이름이에요."),
     EXERCISE_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "직접 만든 종목은 100개까지예요."),
 
