@@ -274,7 +274,7 @@ RIR을 적거나 고쳐도 부위별 볼륨 · 균형 · 회복 · 1RM · 홈 ·
 
 ## 4. 빠른 입력, 직전 RIR, 지난 기록, 설정 (작업 108, #109) — 구현 완료
 
-안을 고른 까닭과 버린 안, 실험 결과는 결정 기록 D-46(빠른 입력) · D-47(직전 RIR) · D-48(설정) · D-49(지난 기록)에 있다. 여기에는 지금의 동작만 적는다.
+안을 고른 까닭과 버린 안, 실험 결과는 결정 기록 D-46(빠른 입력) · D-47(직전 RIR) · D-48(설정) · D-49(지난 기록) · D-50(계정이 바뀔 때) · D-51(좁은 화면)에 있다. 여기에는 지금의 동작만 적는다.
 
 ### 4.1 휴식 중 빠른 입력
 
@@ -293,6 +293,7 @@ RIR을 적거나 고쳐도 부위별 볼륨 · 균형 · 회복 · 1RM · 홈 ·
 | 워밍업 · GTG · 그날의 마지막 세트 · 휴식 0초 | 휴식이 돌지 않아 아무것도 없다. 마지막 세트는 줄의 `+ RIR`에서 적는다 |
 | 화면 높이가 460px보다 낮다(작은 휴대폰의 키보드, 가로 화면) | 시간만 |
 | 기록 화면이 아니다 | 시간만 |
+| 폭이 360px보다 좁다 | 숫자 버튼은 그대로고, 아래의 시간 줄에서 "휴식 중"과 막대만 빠진다(D-51) |
 | 설정에서 껐다(4.4) | 시간만. 줄과 상세에서 적는 것은 그대로다 |
 
 **어느 세트에 적나.** 세 가지가 서로 다르다.
@@ -316,7 +317,8 @@ RIR을 적거나 고쳐도 부위별 볼륨 · 균형 · 회복 · 1RM · 홈 ·
 | 쉬는 사이 휴식이 돌지 않는 세트를 완료함 | 앞 휴식은 시간만 남는다(`unlink`) |
 | 두 세트의 저장 답이 뒤바뀌어 옴 | 나중에 누른 세트다(`DoneOrder`) |
 | 다른 날의 기록을 엶, 이전 판이 남긴 타이머 | 시간만 |
-| 다른 계정으로 들어옴 | 타이머도 보이지 않는다(전과 같다) |
+| 로그아웃, 다른 계정으로 들어옴 | 쉬는 중이든 끝났든 타이머까지 보이지 않는다. 같은 사람이 돌아오면 그 세트로 이어진다(D-50) |
+| 앞 사람이 완료한 세트의 답이 늦게 옴 | 지금 사람의 휴식과 그 세트가 그대로다(D-50) |
 
 **잘못 누르지 않게**(`pressGuard.ts`, `useDock.ts`). 화면이 사용자가 정하지 않은 때에 바뀌므로, 누르는 사이 바뀐 것을 가린다.
 
@@ -331,7 +333,7 @@ RIR을 적거나 고쳐도 부위별 볼륨 · 균형 · 회복 · 1RM · 홈 ·
 - `useDock`이 화면 아래에서 카드의 위까지를 CSS에 알린다. 휴대폰의 홈 막대(안전 영역)만큼 올라간 것까지 센다. 목록 끝의 여백과 알림의 자리가 그것을 따른다. 카드 위에 있는 목록에는 `data-above-dock`을 단다.
 - 카드가 자라거나 키보드가 올라와 치던 칸을 덮으면 그만큼만 올린다. 그 밖에는 화면을 움직이지 않는다.
 
-**저장하지 못했을 때.** 빠른 입력이 그 세트를 보이고 있으면 거기와 줄에만 적고, 빨간 알림은 띄우지 않는다. 그사이 사라졌으면(끝남 · 건너뜀 · 다른 화면) 전처럼 알림과 줄에 남는다.
+**저장하지 못했을 때.** 빠른 입력이 그 세트를 보이고 있으면 거기와 줄에만 적고, 빨간 알림은 띄우지 않는다. 그사이 사라졌으면(끝남 · 건너뜀 · 다른 화면) 전처럼 알림과 줄에 남는다. 보낸 사람이 로그아웃했으면 알림은 뜨지 않고 그 사람의 줄에만 남는다(D-50).
 
 ### 4.2 직전 RIR 참고
 
@@ -603,14 +605,14 @@ total     = 주동근이 같은 세트들의 remaining 합
 
 ## 10. 관련
 
-- 결정 기록 D-14(휴식 알림) · D-15(실패 세트) · D-23(GTG) · D-27(남은 피로 %) · D-32(운동 시각) · D-33(세트 수정 줄) · D-34(종목 기록의 회차) · D-40(임시 저장) · D-42(루틴이 바뀔 때 적어 둔 값) · **D-44(저장 방식) · D-45(기록 화면) · D-46(휴식 중 빠른 입력) · D-47(직전 RIR) · D-48(설정) · D-49(지난 기록)**
+- 결정 기록 D-14(휴식 알림) · D-15(실패 세트) · D-23(GTG) · D-27(남은 피로 %) · D-32(운동 시각) · D-33(세트 수정 줄) · D-34(종목 기록의 회차) · D-40(임시 저장) · D-42(루틴이 바뀔 때 적어 둔 값) · **D-44(저장 방식) · D-45(기록 화면) · D-46(휴식 중 빠른 입력) · D-47(직전 RIR) · D-48(설정) · D-49(지난 기록) · D-50(휴식의 주인) · D-51(좁은 화면)**
 - 「API_명세서」 4.5 · 4.6 · 5.5 · 5.8 · 6.4 · 6.5 · 6.11, 「운동기록_방식_설계서」 2.2 · 3.2 · 3.7, 「회복지도_설계서」
 
 | 장 | 코드 | 테스트 |
 |---|---|---|
 | 2 | `workout/domain/Rir` · `WorkoutSet`, `workout/web/RirInput`, `V27__set_rir.sql` | `RirTest`(규칙), `SetRirApiTest`(요청 · 응답 · 저장), `SetEditConcurrencyTest`(겹친 수정), `SetRirMigrationTest`(V26 → V27), `GroupActivityTest` · `ImportJournalApiTest`(그룹 · 가져오기) |
 | 3 | `rir.ts` · `setSaver.ts` · `setSync.ts` · `unsavedRir.ts` · `justDone.ts`, `RirPicker.tsx` | 같은 이름의 `.test.ts` |
-| 4.1 | `quickRir.ts` · `pressGuard.ts` · `useDock.ts`, `QuickRirInput.tsx`, `components/RestBar.tsx` · `RestTimerProvider.tsx` | `quickRir.test.ts` · `pressGuard.test.ts` · `justDone.test.ts` |
+| 4.1 | `quickRir.ts` · `pressGuard.ts` · `useDock.ts`, `QuickRirInput.tsx`, `components/RestBar.tsx` · `RestTimerProvider.tsx` · `restState.ts` | `quickRir.test.ts` · `pressGuard.test.ts` · `justDone.test.ts` · `restState.test.ts` |
 | 4.2 | `previousRir.ts`, `WorkoutDtos.LastPerformanceSet` | `previousRir.test.ts`, `LastPerformanceApiTest` |
 | 4.3 | `SetGrid.tsx` · `journalSheet.ts`, `WorkoutDtos.ExerciseHistorySet` | `journalSheet.test.ts`, `SetRirApiTest` · `GroupActivityTest` |
 | 4.4 | `rirSettings.ts` · `userChange.ts`, `user/domain/User`, `V28__rir_settings.sql` | `rirSettings.test.ts` · `userChange.test.ts`, `UserProfileTest` · `UserSettingsConcurrencyTest` · `RirSettingsMigrationTest` |
