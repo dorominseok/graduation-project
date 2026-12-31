@@ -87,6 +87,38 @@
   flex-shrink: 0;
 }
 
+/*
+ * 320px 휴대폰에서는 버튼 셋과 시간을 두고 나면 문구와 막대의 자리가 2px뿐이다. 눌린 글자와 점 같은 막대 대신 시간만 남긴다 —
+ * 버튼은 줄이지 않는다. 눌러 돌아가는 곳이면 ›는 둔다. "휴식 중"은 화면 읽기 프로그램에는 그대로 있다
+ */
+@media (max-width: 359px) {
+  .open {
+    gap: var(--space-4);
+  }
+
+  .time,
+  .main {
+    flex: none;
+  }
+
+  .label {
+    margin: 0;
+    font-size: var(--font-md);
+  }
+
+  .word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .track {
+    display: none;
+  }
+}
+
 .button {
   composes: g-secondary from global;
   height: 34px;

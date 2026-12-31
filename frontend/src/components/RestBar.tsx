@@ -56,11 +56,11 @@ export function RestBar({ aboveTabBar = false, ref, children }: RestBarProps) {
               onClick={goNext}
               aria-label={`${origin.exerciseName} ${origin.setNumber}세트로`}
             >
-              <RestTime rest={rest} label="휴식 중 ›" />
+              <RestTime rest={rest} canOpen />
             </button>
           ) : (
             <span className={styles.open}>
-              <RestTime rest={rest} label="휴식 중" />
+              <RestTime rest={rest} />
             </span>
           )}
           <div className={styles.buttons}>
@@ -96,13 +96,16 @@ export function RestBar({ aboveTabBar = false, ref, children }: RestBarProps) {
   )
 }
 
-/** 남은 시간과 막대 */
-function RestTime({ rest, label }: { rest: { left: number; total: number }; label: string }) {
+/** 남은 시간과 막대. 좁은 화면에서는 시간만 보인다 */
+function RestTime({ rest, canOpen = false }: { rest: { left: number; total: number }; canOpen?: boolean }) {
   return (
     <>
       <span className={styles.time}>{formatRest(rest.left)}</span>
       <span className={styles.main}>
-        <span className={styles.label}>{label}</span>
+        <span className={styles.label}>
+          <span className={styles.word}>휴식 중</span>
+          {canOpen && ' ›'}
+        </span>
         <span className={styles.track}>
           <span className={styles.bar} style={{ width: `${Math.round((rest.left / rest.total) * 100)}%` }} />
         </span>
