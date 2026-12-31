@@ -149,9 +149,9 @@ describe('세트 수를 늘린다', () => {
     assert.equal((await resize([], 3, 5, session([2, 1, [['a', 60, 10], ['b', 60, 10], ['c', 60, 10], ['d', 60, 10]]]))).length, 5)
   })
 
-  test('마지막 본세트의 무게 · 횟수 · 휴식만 잇는다. 번호 · 저장된 것 · 체중 · 직접 적은 표시는 잇지 않는다', async () => {
+  test('마지막 본세트의 무게 · 횟수 · 휴식만 잇는다. 번호 · 저장된 것 · 체중 · RIR · 직접 적은 표시는 잇지 않는다', async () => {
     const added = async (row: SetRow, now = session()) => (await resize(row.savedId === null ? [row] : [], 1, 2, now)).at(-1)!
-    const blank = { savedId: null, recordedAt: null, wasSaved: false, edited: false, isWarmup: false, targetReps: null, bodyWeightKg: null, durationSec: null }
+    const blank = { savedId: null, recordedAt: null, wasSaved: false, edited: false, isWarmup: false, targetReps: null, bodyWeightKg: null, durationSec: null, manualRir: null, toFailure: false }
     const check = (row: SetRow, expected: Partial<SetRow>) => {
       const { clientSetId, ...rest } = row
       assert.match(clientSetId, /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/)
@@ -160,6 +160,8 @@ describe('세트 수를 늘린다', () => {
     check(await added(typed(80, 9, { restSec: 180, bodyWeightKg: 72.5 })), { weightKg: 80, reps: 9, restSec: 180 })
     check(await added(typed(80, 7, { targetReps: 10 })), { weightKg: 80, reps: 10 })
     check(await added(typed(80, 8, { wasSaved: true })), { weightKg: 80, reps: 8 })
+    check(await added(typed(80, 8, { manualRir: 0 })), { weightKg: 80, reps: 8 })
+    check(await added(typed(80, 8, { targetReps: 10, manualRir: 2, toFailure: true })), { weightKg: 80, reps: 10 })
     check((await resize([], 1, 2, session([2, 1, [['a', 95, 5]]]))).at(-1)!, { weightKg: 95, reps: 5 })
     // 워밍업을 잇지 않는다. 이을 본세트가 없으면 직전 기록으로 채운다
     check((await resize([typed(100, 5), typed(20, 15, { isWarmup: true })], 1, 2)).at(-1)!, { weightKg: 100, reps: 5 })
@@ -291,6 +293,42 @@ describe('루틴에서 빠진 종목', () => {
   test('루틴을 읽지 못했으면 보관한 것까지 그대로 둔다', async () => {
     const away = await reopen(plan(4), cards(), without2)
     assert.deepEqual(await buildCards(session(), null, { savedOn: '2026-12-27', routineKey: routineKeyOf(without2), ...away }, last), away)
+  })
+})
+
+describe('RIR만 적은 줄도 적은 줄이다', () => {
+  // 체크를 풀어도 RIR은 남는다. 0도, 적었다 지운 것도 사용자가 정한 것이다
+  const zero = () => filled(50, 9)
+  const left = (patch: Partial<SetRow>) => ({ ...zero(), edited: true, wasSaved: true, ...patch })
+  const rirs = (rows: SetRow[]) => rows.map((it) => `${it.manualRir}${it.toFailure ? '!' : ''}`).join(' ')
+
+  test('세트 수를 줄여도 남는다', async () => {
+    const rows = [left({ manualRir: 2 }), zero(), left({ manualRir: 0 }), left({ manualRir: null }), left({ manualRir: 3, targetReps: 10, toFailure: true })]
+    assert.deepEqual(await resize(rows, 5, 2), rows.filter((it) => it.edited))
+  })
+
+  test('종목을 바꿨다 돌아와도 그 종목의 줄에 그대로 있다. 바꾼 종목에는 옮기지 않는다', async () => {
+    const mine = [left({ manualRir: 0 }), left({ manualRir: 4 }), left({ manualRir: 1, targetReps: 10, toFailure: true })]
+    const start = [card(1, [typed(80)]), card(2, mine), card(3, [typed(50)])]
+    for (const other of [swapped, without2]) {
+      const away = await reopen(plan(3), start, other)
+      assert.equal(rirs(away.parked[0].rows), '0 4 1!')
+      for (const it of away.cards.filter(({ exerciseId }) => exerciseId !== 2)) assert.ok(it.rows.every((r) => r.manualRir === null && !r.toFailure))
+      const back = await reopen(other, away, plan(3))
+      assert.deepEqual(back.cards.find(({ exerciseId }) => exerciseId === 2)!.rows, mine)
+    }
+  })
+
+  test('뺐다가 직접 다시 넣어도 그대로고, 다른 회차나 GTG에 넣으면 옮기지 않는다', async () => {
+    const mine = [left({ manualRir: 0 }), left({ manualRir: 4 })]
+    const board = await reopen(plan(4), [card(2, mine)], without2)
+    const added = (round: number) => addCard(board, card(2, [filled(40)], { ...own, round })).cards.find((it) => it.exerciseId === 2 && it.round === round)!
+    assert.equal(rirs(added(1).rows), '0 4')
+    for (const round of [2, 0]) assert.equal(rirs(added(round).rows), 'null')
+  })
+
+  test('늘어난 줄에는 적지 않은 채로 온다', async () => {
+    assert.equal(rirs(await resize([left({ manualRir: 2 }), left({ manualRir: 0 })], 2, 4)), '2 0 null null')
   })
 })
 

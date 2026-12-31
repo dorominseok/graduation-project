@@ -321,6 +321,35 @@ describe('저장하지 못할 때와 깨진 것', () => {
     assert.deepEqual({ ...read!.rows[0], clientSetId: '' }, { ...emptyRow(), clientSetId: '', reps: 9, edited: true })
   })
 
+  test('RIR도 남긴다. 0과 적지 않은 것, 직접 적은 0과 실패로 표시한 것을 가른다', () => {
+    const rows = [
+      row({ manualRir: 0 }), row({ manualRir: null }), row({ manualRir: 4 }),
+      row({ manualRir: 3, targetReps: 12, toFailure: true }), row({ targetReps: 12 }), row({ manualRir: 2, isWarmup: true }),
+    ]
+    assert.equal(save([card(1, rows), card(1, [row({ manualRir: 1 })], { round: 2 })]), true)
+    assert.deepEqual(plan()?.cards[0].rows, rows)
+    assert.equal(plan()?.cards[1].rows[0].manualRir, 1)
+    assert.equal(readDraft(USER, SUN, 'plan').damaged, false)
+  })
+
+  test('RIR 칸이 생기기 전에 남긴 것은 적지 않은 것이다. 깨진 것이 아니고, 실패 세트에 0을 적용하지 않는다', () => {
+    const before = row({ reps: 8, targetReps: 10 })
+    // undefined인 칸은 저장되지 않는다 — 칸이 없던 때와 같다
+    put([{ ...card(1, []), rows: [{ ...before, manualRir: undefined, toFailure: undefined }] }])
+    const { draft, damaged } = readDraft(USER, SUN, 'plan')
+    assert.deepEqual(draft?.cards[0].rows[0], { ...before, manualRir: null, toFailure: false })
+    assert.equal(damaged, false)
+  })
+
+  test('RIR이 틀렸으면 그 칸만 비우고 깨졌다고 알린다. 비슷한 숫자로 바꾸거나 0을 만들지 않는다', () => {
+    for (const bad of [{ manualRir: 5 }, { manualRir: -1 }, { manualRir: 1.5 }, { manualRir: '2' }, { manualRir: true }, { toFailure: 'true' }, { toFailure: 1 }]) {
+      put([{ ...card(1, []), rows: [{ ...row({ weightKg: 80, reps: 8, targetReps: 10 }), ...bad }] }])
+      const { draft, damaged, cardLost } = readDraft(USER, SUN, 'plan')
+      const { weightKg, targetReps, manualRir, toFailure } = draft!.cards[0].rows[0]
+      assert.deepEqual([weightKg, targetReps, manualRir, toFailure, damaged, cardLost], [80, 10, null, false, true, false], JSON.stringify(bad))
+    }
+  })
+
   test('같은 카드가 둘이면 하나로 모은다', () => {
     const [a, b] = [row({ reps: 1 }), row({ reps: 2 })]
     storage.items.set(`session-draft:${USER}:${SUN}`, JSON.stringify({ savedOn: SUN, routineKey: null, cards: [card(1, [a]), card(1, [b])] }))

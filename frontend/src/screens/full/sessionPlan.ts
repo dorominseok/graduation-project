@@ -1,5 +1,8 @@
-import type { CardRef, LastPerformance, MeasureType, Routine, RoutineItem, WorkoutSession } from '../../api/types'
+import type { CardRef, LastPerformance, MeasureType, Routine, RoutineItem, SetInGroup, WorkoutSession } from '../../api/types'
 import { activeItems, repRangeLabel } from '../routine/format.ts'
+import { isRecorded } from './bodyWeight.ts'
+import { readRir } from './rir.ts'
+import type { UnsavedRir } from './rir.ts'
 import { roundRank } from './rounds.ts'
 import type { Draft } from './sessionDraft.ts'
 
@@ -42,6 +45,12 @@ export interface SetRow {
    * 칸에 적으면 여기 남는다. 저장된 세트에 없으면 모르는 것이다 — 다른 값으로 메워 계산하지 않는다
    */
   bodyWeightKg: number | null
+  /** 직접 적은 RIR(결정 기록 D-45). 실패·워밍업으로 바꿔도 남아 있다. null은 적지 않은 것이고 0과 다르다 */
+  manualRir: number | null
+  /** 실패로 표시해 RIR 0이 적용되는지. 실패 세트인지는 {@code targetReps}가 가린다 */
+  toFailure: boolean
+  /** 저장된 세트에서 저장하지 못한 RIR. {@code manualRir}은 서버가 확인해 준 값 그대로다 */
+  unsavedRir?: UnsavedRir
 }
 
 /**
@@ -99,6 +108,8 @@ export function emptyRow(): SetRow {
     wasSaved: false,
     edited: false,
     bodyWeightKg: null,
+    manualRir: null,
+    toFailure: false,
   }
 }
 
@@ -108,19 +119,20 @@ export function emptyRow(): SetRow {
  */
 export function rowsFromLast(sets: LastPerformance['sets']): SetRow[] {
   return sets.map((set) => ({
-    clientSetId: crypto.randomUUID(),
+    ...emptyRow(),
     weightKg: set.weightKg,
     reps: set.targetReps ?? set.reps,
     durationSec: set.durationSec,
     isWarmup: set.isWarmup,
-    targetReps: null,
-    restSec: DEFAULT_REST_SEC,
-    savedId: null,
-    recordedAt: null,
-    wasSaved: false,
-    edited: false,
-    bodyWeightKg: null,
   }))
+}
+
+/** 저장된 세트의 RIR. 모르는 서버이거나 답이 규칙과 맞지 않으면 보이지 않는다 — 짐작해서 채우지 않는다 */
+function savedRir(group: WorkoutSession['exercises'][number], set: SetInGroup): Pick<SetRow, 'manualRir' | 'toFailure'> {
+  const rir = readRir({ measureType: group.measureType, round: group.round ?? 1 }, set)
+  if (rir.state === 'known') return { manualRir: rir.manualRir, toFailure: rir.toFailure }
+  if (rir.state === 'unreadable') console.error('세트의 RIR을 읽지 못했다', set.id)
+  return { manualRir: null, toFailure: false }
 }
 
 /** 그날 기록의 저장된 세트를 카드로 */
@@ -144,6 +156,7 @@ export function savedCards(session: WorkoutSession): ExerciseCard[] {
       wasSaved: false,
       edited: false,
       bodyWeightKg: set.bodyWeightKg ?? null,
+      ...savedRir(group, set),
     })),
   }))
 }
@@ -198,11 +211,31 @@ function rowsFromHistory(count: number, last: LastPerformance | null | undefined
 }
 
 /**
- * 하던 줄을 이어 늘린 계획 행. 무게 · 횟수 · 휴식만 잇는다 — 번호 · 저장된 것 · 체크를 푼 것 · 체중 · 직접 적었다는 표시는 그 줄의
- * 것이다. 실패 세트는 목표 횟수로 잇는다({@link rowsFromLast}와 같다)
+ * 하던 줄을 이어 늘린 계획 행. 무게 · 횟수 · 휴식만 잇는다 — 번호 · 저장된 것 · 체크를 푼 것 · 체중 · RIR · 직접 적었다는 표시는 그
+ * 줄의 것이다. 실패 세트는 목표 횟수로 잇는다({@link rowsFromLast}와 같다)
  */
 function rowAfter({ weightKg, reps, targetReps, durationSec, restSec }: SetRow): SetRow {
   return { ...emptyRow(), weightKg, reps: targetReps ?? reps, durationSec, restSec }
+}
+
+/**
+ * "+ 세트 추가"로 더하는 줄. 보통 같은 무게로 이어가므로 바로 앞 줄을 잇고, 워밍업 뒤면 워밍업이다. 실패 세트 뒤는 목표 횟수의
+ * 메인 세트다. RIR과 실패는 그 세트를 하고 나서 적는 것이라 잇지 않는다
+ */
+export function addedRow(last: SetRow | undefined): SetRow {
+  if (!last) return { ...emptyRow(), edited: true }
+  return {
+    ...rowAfter(last),
+    isWarmup: last.isWarmup,
+    edited: true,
+    // 저장된 세트의 체중은 잇지 않는다. 체중 칸에 보이는 값이 들어간다
+    bodyWeightKg: isRecorded(last) ? null : last.bodyWeightKg,
+  }
+}
+
+/** 같은 날 다른 회차에서 한 종목을 또 넣을 때의 줄. 체중은 새 카드의 체중 칸이 정한다 */
+export function rowsFromSameDay(rows: SetRow[]): SetRow[] {
+  return rows.map((row) => ({ ...rowAfter(row), isWarmup: row.isWarmup }))
 }
 
 /** 루틴 항목 하나를 카드로. 이미 있는 줄은 그대로 두고, 모자란 만큼 직전 기록으로 채운다 */

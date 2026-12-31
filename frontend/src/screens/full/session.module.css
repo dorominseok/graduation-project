@@ -573,6 +573,13 @@
   margin-left: auto;
 }
 
+/* 줄 아래의 RIR은 누르는 자리와 그 둘레가 넓다. ✕·⌄의 아래쪽을 가리지 않게 그보다 위에 둔다 */
+.removeWrap,
+.rowActions {
+  position: relative;
+  z-index: 2;
+}
+
 /* 세트 삭제 ✕ — 횟수 바로 오른쪽(값 칸 밖 형제). 남는 자리는 ✕와 펼치기(⌄) 사이로 간다 */
 .removeWrap {
   flex-shrink: 0;

@@ -5,11 +5,9 @@ import { BottomSheet, RestBar, SegmentedTabs, useRestTimer, useToast } from '../
 import { authApi, isApiError, isUnsure, routineApi, statsApi, workoutApi } from '../../api'
 import type {
   Exercise,
-  MeasureType,
   MuscleGroupKey,
   Routine,
   SessionIntensity,
-  UpdateSetRequest,
   WorkoutSession,
 } from '../../api'
 import { useAuth } from '../../auth'
@@ -31,19 +29,24 @@ import {
   usesBodyWeight,
 } from './bodyWeight'
 import type { BodyWeightField } from './bodyWeight'
-import { EditQueue } from './editQueue'
 import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
+import { afterDone, afterRemoved, justDoneOf } from './justDone'
+import type { LastDone } from './justDone'
 import { lastPerformanceOf } from './lastPerformance'
 import { NumberField } from './NumberField'
 import { PickQueue } from './pickQueue'
 import { RestField } from './RestField'
+import { canWriteRir, isAutoZero, rirFailure } from './rir'
+import { RirAutoZero, RirPicker, RirTag } from './RirPicker'
+import rirStyles from './rir.module.css'
 import { GTG_ROUND, roundLabel, roundRank } from './rounds'
 import { planSourceOf, readDraft, saveDraft } from './sessionDraft'
 import type { DraftSlot } from './sessionDraft'
 import { describeSet, trimNumber } from './setFormat'
 import {
   addCard,
+  addedRow,
   buildCards,
   cardKey,
   dropCard,
@@ -54,43 +57,29 @@ import {
   mergeAdded,
   routineKeyOf,
   rowsFromLast,
+  rowsFromSameDay,
   savedCards,
 } from './sessionPlan'
 import type { Board, ExerciseCard, Lasts, SetRow } from './sessionPlan'
 import { cardToRemove, isAnswerable } from './sessionSheet'
 import type { Sheet } from './sessionSheet'
+import { kindChange, kindOf } from './setKind'
+import type { SetKind } from './setKind'
+import { SetSaver } from './setSaver'
+import type { RirResult, SetView } from './setSaver'
+import { changeFor, fieldsOf, uncheckedRow } from './setSync'
+import type { Field, SetCard, SetValues } from './setSync'
+import { dropRirs, isFirstUnsupported, keepRir, keptRirs, leftRirs, rirSupported, withUnsaved } from './unsavedRir'
 import { useDragReorder } from './useDragReorder'
 import styles from './session.module.css'
-
-/** 세트에서 숫자로 입력하는 값 */
-type Field = 'weightKg' | 'reps' | 'durationSec'
-
-/** 서버에 저장되는 세트의 값 */
-type SetValues = Pick<SetRow, 'weightKg' | 'reps' | 'durationSec' | 'isWarmup' | 'targetReps' | 'bodyWeightKg'>
 
 /** 줄에서 고치는 값 — 실패 세트의 목표를 지우는 것(null)은 서버에 0으로 보낸다 */
 type RowChange = Partial<Omit<SetValues, 'bodyWeightKg'>>
 
-function valuesOf(set: SetValues): SetValues {
-  const { weightKg, reps, durationSec, isWarmup, targetReps, bodyWeightKg } = set
-  return { weightKg, reps, durationSec, isWarmup, targetReps, bodyWeightKg }
-}
-
-/**
- * 저장된 세트의 수정이 서는 줄. 화면을 떠나도 보낸 것은 이어지고, 돌아왔을 때 끝나길 기다렸다 읽어야 해서 화면 밖에 둔다
- */
-const edits = new EditQueue<SetValues>()
+/** 세트를 저장하고 고치는 곳. 화면을 떠나도 보낸 것은 이어지고, 돌아왔을 때 끝나길 기다렸다 읽어야 해서 화면 밖에 둔다 */
+const saver = new SetSaver(workoutApi)
 /** 기록을 열 때 앞서 보낸 저장(세트·루틴)을 기다리는 시간. 넘으면 먼저 연다 */
 const SAVE_WAIT_MS = 3000
-
-/** 서버에 있는 그 세트. 없으면 null */
-async function readSet(
-  sessionId: number,
-  clientSetId: string,
-): Promise<(SetValues & { id: number; recordedAt: string }) | null> {
-  const { exercises } = await workoutApi.getSession(sessionId)
-  return exercises.flatMap((group) => group.sets).find((set) => set.clientSetId === clientSetId) ?? null
-}
 
 /** 임시 저장을 못 한다고 알렸는지. 저장 공간이 없으면 고칠 때마다 실패하므로 앱을 켠 동안 한 번만 알린다 */
 let draftFailureTold = false
@@ -116,19 +105,8 @@ interface Outdated {
   place: object | null
 }
 
-/**
- * 세트 종류(결정 기록 D-15). 숫자 칸을 눌러 고르고, 번호는 줄 위치 그대로 두고 숫자 색으로만 가른다(사용자 결정).
- * 워밍업은 분석에서 빠지고, 실패 세트는 해낸 횟수의 본세트로 센다.
- */
-type SetKind = 'MAIN' | 'WARMUP' | 'FAIL'
-
 const KIND_LABEL: Record<SetKind, string> = { MAIN: '메인 세트', WARMUP: '워밍업 세트', FAIL: '실패 세트' }
 const KIND_COLOR: Record<SetKind, string> = { MAIN: '', WARMUP: styles.kindWarmup, FAIL: styles.kindFail }
-
-function kindOf(row: SetRow): SetKind {
-  if (row.isWarmup) return 'WARMUP'
-  return row.targetReps != null ? 'FAIL' : 'MAIN'
-}
 
 /** 지표를 낼 수 없는 까닭 */
 const MISSING_LABEL = { bodyWeight: '체중 미입력', assist: '보조 무게 미입력' } as const
@@ -150,6 +128,15 @@ const STEP_WEIGHT = 2.5
 const STEP_REST = 30
 /** 저장된 줄이 초록으로 물들어 있는 시간 */
 const FLASH_MS = 600
+/** RIR을 고른 것이 보이게 두었다가 접기까지 */
+const RIR_CLOSE_MS = 280
+/** 접히면 아래 줄이 올라온다. 그 자리를 잇달아 누른 탭이 다음 세트를 완료하거나 지우지 않게 받지 않는 시간 */
+const RIR_QUIET_MS = 350
+
+/** 펼친 자리가 화면 아래나 휴식 띠에 가리면 그만큼만 올린다. 붙을 때 한 번만 부르게 밖에 둔다 */
+const showWhole = (node: HTMLElement | null) => node?.scrollIntoView({ block: 'nearest' })
+/** 줄의 RIR 버튼을 찾는 이름 */
+const rirTagId = (clientSetId: string) => `rir-${clientSetId}`
 
 /**
  * 종목 화면을 옆으로 밀어 이전·다음 종목으로(사용자 요청, 2026-11-18). 위아래 스크롤하다 살짝 옆으로 간 것을
@@ -160,13 +147,6 @@ const SWIPE_MIN_PX = 60
 const SWIPE_RATIO = 1.5
 const SWIPE_MAX_MS = 800
 const SWIPE_EDGE_PX = 24
-
-/** 측정 유형이 실제로 쓰는 입력 칸만 고른다. */
-function fieldsOf(measureType: MeasureType): Field[] {
-  if (measureType === 'TIME') return ['durationSec']
-  if (measureType === 'BODYWEIGHT_REPS') return ['reps']
-  return ['weightKg', 'reps']
-}
 
 /** 로컬 날짜를 YYYY-MM-DD로. toISOString은 UTC로 바꿔 하루가 밀린다 */
 function toDateString(date: Date): string {
@@ -253,6 +233,14 @@ export function SessionScreen() {
   /** 세트 종류 메뉴가 열린 줄 */
   const [kindMenuId, setKindMenuId] = useState<string | null>(null)
   const [flashId, setFlashId] = useState<string | null>(null)
+  /** 줄 아래에서 RIR을 고르는 줄. 상세(expandedId)와 하나만 연다 */
+  const [rirOpenId, setRirOpenId] = useState<string | null>(null)
+  /** RIR을 방금 고른 줄. 잠깐 뒤에 접는다 */
+  const [rirPicked, setRirPicked] = useState<{ clientSetId: string } | null>(null)
+  const quietUntil = useRef(0)
+  // 방금 완료한 세트. 그 세트에만 "+ RIR"을 보인다
+  const [lastDone, setLastDone] = useState<LastDone | null>(null)
+  const doneOrder = useRef(0)
 
   // 휴식 타이머. 종목 상세를 보러 가도 이어지게 화면 밖(RestTimerProvider)에 있다
   const restTimer = useRestTimer()
@@ -359,9 +347,12 @@ export function SessionScreen() {
       console.error('카드 만들기 실패', err)
       return null
     })
+    for (const [clientSetId, rir] of leftRirs(opened, left.draft)) keepRir(userId, clientSetId, rir)
+    const { board: marked, saved } = withUnsaved(built ?? { ...savedOnly, parked: left.draft?.parked ?? [] }, opened, keptRirs(userId))
+    dropRirs(userId, saved)
     return {
       session: opened,
-      ...(built ?? { ...savedOnly, parked: left.draft?.parked ?? [] }),
+      ...marked,
       slot: { userId, performedOn, kind: source === null ? 'record' : 'plan', routineKey: routine ? routineKeyOf(routine) : leftKey },
       complete:
         built !== null && source !== null && !left.damaged && (routineId === null || routine !== null || leftKey !== null),
@@ -445,7 +436,7 @@ export function SessionScreen() {
       }
       try {
         // 방금 고치고 나갔다 돌아왔으면 그 저장이 끝난 뒤에 읽는다 — 먼저 읽으면 옛 값이 보인다
-        const [routineSaved] = await Promise.all([routineSaving.settled(SAVE_WAIT_MS), edits.idle(SAVE_WAIT_MS)])
+        const [routineSaved] = await Promise.all([routineSaving.settled(SAVE_WAIT_MS), saver.edits.idle(SAVE_WAIT_MS)])
         if (place.current !== here) return
         await show(false)
         if (!routineSaved) void watchLateRoutine()
@@ -523,6 +514,20 @@ export function SessionScreen() {
     }
   }, [session, recheckedAt])
 
+  // 고른 RIR이 보이게 잠깐 두었다가 접는다. 다시 고르면 그때부터 다시 센다
+  useEffect(() => {
+    if (!rirPicked) return
+    const { clientSetId } = rirPicked
+    const timer = window.setTimeout(() => {
+      quietUntil.current = performance.now() + RIR_QUIET_MS
+      // 키보드로 골랐으면 초점이 사라지지 않게 그 줄의 RIR로 돌려준다
+      if (document.activeElement?.closest('[data-rir-strip]')) document.getElementById(rirTagId(clientSetId))?.focus()
+      setRirOpenId((id) => (id === clientSetId ? null : id))
+      setRirPicked(null)
+    }, RIR_CLOSE_MS)
+    return () => window.clearTimeout(timer)
+  }, [rirPicked])
+
   useEffect(() => {
     if (!flashId) return
     const timer = window.setTimeout(() => setFlashId(null), FLASH_MS)
@@ -557,20 +562,7 @@ export function SessionScreen() {
     const load = async (): Promise<SetRow[]> => {
       // 들어올 때 기록을 열지 못했으면 지금 다시 연다. 열리면 남아 있던 계획이 돌아오고 고른 종목은 그 뒤에 붙는다
       if (!shown.current) await ensureSession().catch(() => undefined)
-      if (sameDayRows && sameDayRows.length > 0) {
-        return sameDayRows.map((row) => ({
-          ...row,
-          clientSetId: crypto.randomUUID(),
-          savedId: null,
-          recordedAt: null,
-          wasSaved: false,
-          edited: false,
-          // 체중은 베끼지 않는다. 새 카드의 체중 칸이 정한다
-          bodyWeightKg: null,
-          reps: row.targetReps ?? row.reps,
-          targetReps: null,
-        }))
-      }
+      if (sameDayRows && sameDayRows.length > 0) return rowsFromSameDay(sameDayRows)
       const last = await lastPerformanceOf(exercise.id, round === GTG_ROUND)
       return last !== null && last.sets.length > 0 ? rowsFromLast(last.sets) : [emptyRow()]
     }
@@ -660,16 +652,19 @@ export function SessionScreen() {
 
   /**
    * 응답을 기다린 뒤에 고칠 때 쓴다. 기다리는 사이 줄이 지워지거나 더해지면 "몇 번째 줄"은 다른 줄을
-   * 가리키므로 {@code clientSetId}로 찾는다. 그 사이 지워진 줄이면 아무 일도 없다.
+   * 가리키므로 {@code clientSetId}로 찾는다. 그 사이 지워진 줄이거나 바꿀 것이 없으면(null) 아무 일도 없다.
    */
-  const updateRowById = (clientSetId: string, change: (row: SetRow) => Partial<SetRow>) => {
-    setCards((prev) =>
-      prev.map((card) =>
-        card.rows.some((row) => row.clientSetId === clientSetId)
-          ? { ...card, rows: card.rows.map((row) => (row.clientSetId === clientSetId ? { ...row, ...change(row) } : row)) }
+  const updateRowById = (clientSetId: string, change: (row: SetRow) => Partial<SetRow> | null) => {
+    setCards((prev) => {
+      const row = prev.flatMap((card) => card.rows).find((it) => it.clientSetId === clientSetId)
+      const patch = row ? change(row) : null
+      if (patch === null) return prev
+      return prev.map((card) =>
+        card.rows.some((it) => it === row)
+          ? { ...card, rows: card.rows.map((it) => (it === row ? { ...it, ...patch } : it)) }
           : card,
-      ),
-    )
+      )
+    })
   }
 
   /** 저장 실패를 알린다. {@link fail}과 달리 던지지 않는다 — 줄 세운 요청이 끊기지 않게 */
@@ -678,57 +673,56 @@ export function SessionScreen() {
     showToast({ message: isApiError(err) ? err.message : '저장했는지 확인하지 못했어요', tone: 'danger' })
   }
 
+  /** 세트가 화면과 다르게 됐으면 알린다. 어느 세트인지는 줄에 적혀 있다. {@code value}는 적으려던 RIR이다 */
+  const tellRir = (result: RirResult, value?: number | null) => {
+    if (result === null) return
+    if (result === 'saved') {
+      rirSupported()
+      return
+    }
+    // 이전 서버라면 세트마다 같다. 한 번만 알린다
+    if (result === 'unsupported' && userId !== null && !isFirstUnsupported(userId)) return
+    const message = {
+      unsupported: '지금은 RIR을 저장할 수 없어요. 세트는 저장됐어요.',
+      replaced: '다른 곳에서 바뀐 세트예요. 저장된 값으로 맞췄어요',
+      failed: value === undefined ? 'RIR을 저장하지 못했어요' : rirFailure('failed', value),
+      unknown: value === undefined ? 'RIR이 저장됐는지 확인하지 못했어요' : rirFailure('unknown', value),
+      unread: '저장된 RIR을 확인하지 못했어요',
+    }[result]
+    if (result === 'replaced') showToast({ message })
+    else showToast({ message: result === 'unsupported' ? message : `${message}. 세트는 그대로예요`, tone: 'danger' })
+  }
+
+  /** 세트를 저장하고 고친 결과를 이 화면에 보인다. 부르는 때의 줄은 누를 때의 것이 아니라 지금 것이다 */
+  const setView: SetView = {
+    current: (clientSetId) =>
+      boardRef.current.cards.flatMap((card) => card.rows).find((row) => row.clientSetId === clientSetId) ?? null,
+    update: updateRowById,
+    statsChanged: bumpStats,
+    told: tellRir,
+    fail: notify,
+  }
+
   /**
-   * 저장된 세트의 값을 서버에 맞춘다. 화면은 이미 바뀌어 있고, 실패하면 서버가 마지막으로 확인해 준 값으로 되돌린다({@link EditQueue}).
+   * 저장된 세트의 값을 서버에 맞춘다. 화면은 이미 바뀌어 있고, 실패하면 서버가 마지막으로 확인해 준 값으로 되돌린다({@link SetSaver}).
    * 같은 세트의 요청은 앞 요청이 끝난 뒤 보낸다. 서버는 세트 한 줄을 통째로 덮어써서, 둘이 겹치면 늦게 끝난 쪽이 앞선 변경을
    * 되돌린다 — 화면은 65kg·8회인데 서버는 65kg·10회로 남는다. +2.5를 빠르게 여러 번 눌러도 마지막 값이 남는다.
    *
    * @param row 고치기 전의 줄
    */
-  const sendPatch = (targetSessionId: number, row: SetRow, change: Partial<SetValues>, affectsStats: boolean) => {
-    const { savedId, clientSetId } = row
-    if (savedId === null) return
-    // 비우는 신호가 있는 것은 목표 횟수(0)뿐이다. 다른 칸의 null은 보내지 않는다
-    const body = Object.fromEntries(
-      Object.entries({ ...change, ...('targetReps' in change ? { targetReps: change.targetReps ?? 0 } : {}) }).filter(
-        ([, value]) => value !== null,
-      ),
-    ) as UpdateSetRequest
-    void edits.push(clientSetId, {
-      before: valuesOf(row),
-      change,
-      save: async () => {
-        const saved = await workoutApi.updateSet(targetSessionId, savedId, body)
-        if (affectsStats) bumpStats()
-        return valuesOf(saved)
-      },
-      reload: async () => {
-        const set = await readSet(targetSessionId, clientSetId)
-        return set && valuesOf(set)
-      },
-      show: (values) => updateRowById(clientSetId, () => values),
-      fail: notify,
-      isUnsure,
-    })
+  const sendPatch = (card: SetCard, row: SetRow, change: Partial<SetValues>) => {
+    if (session) void saver.edit({ sessionId: session.id, card, row, userId }, change, setView)
   }
 
-  /** 서버에서 세트를 지운다. 응답을 못 받았으면 다시 읽어 지워졌는지 본다. 남아 있으면 알리고 false */
-  const deleteSaved = async (targetSessionId: number, row: SetRow & { savedId: number }): Promise<boolean> => {
-    try {
-      // 줄 세워 둔 수정이 있으면 먼저 닿게 한 뒤 지운다
-      await edits.settled(row.clientSetId)
-      await edits.track(workoutApi.deleteSet(targetSessionId, row.savedId))
-      return true
-    } catch (err) {
-      // 앞서 지웠는데 응답만 잃었으면 다시 지울 때 404가 온다
-      if (isUnsure(err) || (isApiError(err) && err.status === 404)) {
-        const left = await readSet(targetSessionId, row.clientSetId).catch(() => undefined)
-        if (left === null) return true
-      }
-      notify(err)
-      return false
-    }
-  }
+  /** 서버에서 세트를 지운다. 남아 있으면 알리고 false */
+  const deleteSaved = (sessionId: number, card: SetCard, row: SetRow & { savedId: number }): Promise<boolean> =>
+    saver.remove(sessionId, card, row).then(
+      () => true,
+      (err: unknown) => {
+        notify(err)
+        return false
+      },
+    )
 
   /**
    * 쉬고 나서 할 세트. 이 종목에 체크 안 한 줄이 남았으면 이 종목, 다 했으면 목록에서 다음 종목이고,
@@ -763,6 +757,15 @@ export function SessionScreen() {
   const bodyWeightFieldOf = (card: ExerciseCard, live = inProgress) =>
     bodyWeightField(card, newSetBodyWeight(card, cards, live, sendingWeight ?? user?.bodyWeightKg ?? null))
 
+  // 방금 완료한 세트. 여러 종목을 오가도 하나뿐이다
+  const justDoneId = session ? justDoneOf(session, cards, lastDone, new Date()) : null
+
+  /** 서버에서 지운 세트들. 저장하지 못한 RIR을 치우고, 방금 완료한 세트였으면 그 표시도 거둔다 */
+  const forgetSets = (recordId: number, clientSetIds: string[]) => {
+    setLastDone((last) => afterRemoved(last, recordId, justDoneId, clientSetIds))
+    if (userId !== null) dropRirs(userId, clientSetIds)
+  }
+
   const toggleSaved = async (cardIndex: number, rowIndex: number) => {
     if (busy) return
     const card = cards[cardIndex]
@@ -772,8 +775,10 @@ export function SessionScreen() {
     if (row.savedId !== null) {
       if (!session) return
       setBusy(true)
-      if (await deleteSaved(session.id, { ...row, savedId: row.savedId })) {
-        updateRowById(row.clientSetId, () => ({ savedId: null, recordedAt: null, wasSaved: true }))
+      if (await deleteSaved(session.id, card, { ...row, savedId: row.savedId })) {
+        updateRowById(row.clientSetId, uncheckedRow)
+        forgetSets(session.id, [row.clientSetId])
+        setRirOpenId(null)
         bumpStats()
       }
       setBusy(false)
@@ -795,6 +800,7 @@ export function SessionScreen() {
     // 휴식은 저장이 끝난 뒤에 시작한다
     primeSound()
     setBusy(true)
+    const order = ++doneOrder.current
     // 저장하지 못해도 한 세트다. 채워 둔 값 그대로 체크했어도 직접 적은 줄로 남긴다
     updateRowById(row.clientSetId, () => ({ edited: true }))
     try {
@@ -802,48 +808,12 @@ export function SessionScreen() {
       const bodyWeightKg = usesBodyWeight(card.measureType)
         ? bodyWeightOf(row, bodyWeightFieldOf(card, inProgressNow(target)))
         : null
-      const request = workoutApi.addSet(target.id, {
-        clientSetId: row.clientSetId,
-        exerciseId: card.exerciseId,
-        weightKg: row.weightKg,
-        reps: row.reps,
-        durationSec: row.durationSec,
-        isWarmup: row.isWarmup,
-        targetReps: row.isWarmup ? null : row.targetReps,
-        round: card.round,
-        // 맨몸·어시스트 종목은 그때 몸무게를 함께(결정 기록 D-26). 모르면 비운다
-        bodyWeightKg,
-      })
-      const saved: SetValues & { id: number; recordedAt: string } = await edits.track(request).catch(async (err: unknown) => {
-        // 응답만 잃었을 수 있다. 서버에 있으면 저장된 것이다
-        const found = isUnsure(err) ? await readSet(target.id, row.clientSetId).catch(() => null) : null
-        if (found === null) throw err
-        return found
-      })
-      // 저장을 기다리는 사이 고친 값이 있으면 이어서 보낸다. 전에 저장되고 응답만 잃은 세트를 고쳐서 다시 체크해도 그렇다 —
-      // 서버는 처음 저장한 값을 그대로 돌려준다
-      const current = boardRef.current.cards.flatMap((c) => c.rows).find((r) => r.clientSetId === row.clientSetId) ?? row
-      const wanted: SetValues = {
-        ...valuesOf(current),
-        targetReps: current.isWarmup ? null : current.targetReps,
-        bodyWeightKg: current.bodyWeightKg !== row.bodyWeightKg ? current.bodyWeightKg : bodyWeightKg,
-      }
-      const change: Partial<SetValues> = Object.fromEntries(
-        [...fieldsOf(card.measureType), 'isWarmup' as const, 'targetReps' as const, 'bodyWeightKg' as const]
-          .filter((key) => wanted[key] !== saved[key] && (wanted[key] !== null || key === 'targetReps'))
-          .map((key) => [key, wanted[key]]),
-      )
-      updateRowById(row.clientSetId, () => ({
-        savedId: saved.id,
-        recordedAt: saved.recordedAt,
-        wasSaved: false,
-        bodyWeightKg: saved.bodyWeightKg,
-        ...change,
-      }))
-      if (Object.keys(change).length > 0) sendPatch(target.id, { ...row, ...valuesOf(saved), savedId: saved.id }, change, true)
+      await saver.complete({ sessionId: target.id, card, row, userId }, bodyWeightKg, setView)
       bumpStats()
+      setLastDone((last) => afterDone(last, { recordId: target.id, clientSetId: row.clientSetId, order }))
       setFlashId(row.clientSetId)
       setExpandedId(null)
+      setRirOpenId(null)
 
       // 본세트를 하나 끝냈으면 쉴 차례다. 워밍업은 쉬지 않고 이어가고, 오늘 할 세트가 더 없으면 쉬지 않는다.
       // GTG는 하루 중 틈틈이 하는 세트라 쉬는 시간을 재지 않는다
@@ -869,29 +839,42 @@ export function SessionScreen() {
    * 줄의 값을 고친다. 이미 저장된 세트면 서버 값까지 맞춘다 — 여러 값을 같이 고칠 때(일괄 수정, 종류 바꾸기)도
    * 요청은 한 번이다.
    */
-  const patchRow = (cardIndex: number, rowIndex: number, change: RowChange) => {
-    const row = cards[cardIndex].rows[rowIndex]
+  const patchRow = (cardIndex: number, rowIndex: number, wanted: RowChange) => {
+    const card = cards[cardIndex]
+    const row = card.rows[rowIndex]
+    // RIR을 두지 않는 카드(시간 종목·GTG)의 줄에는 실패로 표시해도 RIR 0을 적용하지 않는다
+    const change = changeFor(card, wanted)
     updateRow(cardIndex, rowIndex, change)
-    if (session) sendPatch(session.id, row, change, true)
+    sendPatch(card, row, change)
   }
 
   const patchValues = (cardIndex: number, rowIndex: number, values: Partial<Record<Field, number>>) =>
     patchRow(cardIndex, rowIndex, values)
 
-  /**
-   * 세트 종류를 바꾼다(숫자 칸 메뉴). 실패로 바꾸면 지금 횟수를 목표로 두고 해낸 횟수는 하나 적게 미리 채운다 —
-   * 고쳐 쓰면 된다. 메인으로 돌리면 해낸 횟수는 그대로 둔다.
-   */
+  /** 세트 종류를 바꾼다(숫자 칸 메뉴) */
   const changeKind = (cardIndex: number, rowIndex: number, kind: SetKind) => {
-    const row = cards[cardIndex].rows[rowIndex]
+    const change = kindChange(cards[cardIndex].rows[rowIndex], kind)
     setKindMenuId(null)
-    if (kind === kindOf(row)) return
-    if (kind === 'MAIN') patchRow(cardIndex, rowIndex, { isWarmup: false, targetReps: null })
-    else if (kind === 'WARMUP') patchRow(cardIndex, rowIndex, { isWarmup: true, targetReps: null })
-    else {
-      const target = Math.max(2, row.reps ?? 0)
-      patchRow(cardIndex, rowIndex, { isWarmup: false, targetReps: target, reps: target - 1 })
-    }
+    if (change === null) return
+    setRirOpenId(null)
+    patchRow(cardIndex, rowIndex, change)
+  }
+
+  /** 줄 아래에서 고르던 자리만 접는다. 상세는 다른 값도 고치는 자리라 그대로 둔다 */
+  const closeRir = ({ clientSetId }: SetRow) => {
+    if (rirOpenId === clientSetId) setRirPicked({ clientSetId })
+  }
+
+  /** 한 줄의 RIR을 적거나 지운다(null). 통계에 들어가지 않아 다시 읽지 않고, 완료·시각·휴식은 그대로다 */
+  const changeRir = (card: ExerciseCard, row: SetRow, value: number | null) => {
+    closeRir(row)
+    void saver.changeRir({ sessionId: session?.id ?? null, card, row, userId }, value, setView)
+  }
+
+  /** 저장하지 못한 RIR을 그만둔다. 서버에 쓰지 않는다({@link SetSaver.giveUpRir}) */
+  const giveUpRir = (card: ExerciseCard, row: SetRow) => {
+    closeRir(row)
+    if (session) void saver.giveUpRir({ sessionId: session.id, card, row, userId }, setView)
   }
 
   /** 실패 세트의 목표. 해낸 횟수보다 커야 해서 그 아래로는 내리지 않는다 */
@@ -916,7 +899,7 @@ export function SessionScreen() {
       setSendingWeight(value)
       // 잇달아 적으면 적은 순서대로 보낸다. 겹치면 앞의 값이 나중에 닿아 남을 수 있다
       profileLine.current = profileLine.current
-        .then(() => edits.track(authApi.updateMe({ bodyWeightKg: value })))
+        .then(() => saver.edits.track(authApi.updateMe({ bodyWeightKg: value })))
         .then(applyUser)
         .catch(async (err: unknown) => {
           notify(err)
@@ -936,7 +919,7 @@ export function SessionScreen() {
     const field = bodyWeightFieldOf(card)
     for (const row of card.rows.filter((row) => takesTyped(row, field))) {
       updateRowById(row.clientSetId, () => ({ bodyWeightKg: value, edited: true }))
-      if (session && row.bodyWeightKg !== value) sendPatch(session.id, row, { bodyWeightKg: value }, false)
+      if (row.bodyWeightKg !== value) sendPatch(card, row, { bodyWeightKg: value })
     }
   }
 
@@ -949,35 +932,20 @@ export function SessionScreen() {
 
   const addRow = (cardIndex: number) => {
     setCards((prev) =>
-      prev.map((card, ci) => {
-        if (ci !== cardIndex) return card
-        // 직전 세트를 복사해 채운다. 보통 같은 무게로 이어간다.
-        const last = card.rows[card.rows.length - 1]
-        const next = last
-          ? {
-              ...last,
-              clientSetId: crypto.randomUUID(),
-              savedId: null,
-              recordedAt: null,
-              wasSaved: false,
-              edited: true,
-              // 저장된 세트의 체중은 베끼지 않는다. 칸에 보이는 값이 들어간다
-              bodyWeightKg: isRecorded(last) ? null : last.bodyWeightKg,
-            }
-          : { ...emptyRow(), edited: true }
-        return { ...card, rows: [...card.rows, next] }
-      }),
+      prev.map((card, ci) => (ci === cardIndex ? { ...card, rows: [...card.rows, addedRow(card.rows.at(-1))] } : card)),
     )
   }
 
   const removeRow = async (cardIndex: number, rowIndex: number) => {
-    const row = cards[cardIndex].rows[rowIndex]
+    const card = cards[cardIndex]
+    const row = card.rows[rowIndex]
     if (removing.current.has(row.clientSetId)) return
     if (row.savedId !== null && session) {
       removing.current.add(row.clientSetId)
-      const removed = await deleteSaved(session.id, { ...row, savedId: row.savedId })
+      const removed = await deleteSaved(session.id, card, { ...row, savedId: row.savedId })
       removing.current.delete(row.clientSetId)
       if (!removed) return
+      forgetSets(session.id, [row.clientSetId])
       bumpStats()
     }
     // 지우는 동안 다른 줄이 먼저 사라졌을 수 있다. 줄 번호가 아니라 그 줄을 찾아 지운다
@@ -1055,13 +1023,13 @@ export function SessionScreen() {
   })
 
   /** 확인 창에서 빼기. 창이 가리키던 그 기록의 그 종목·회차만 지운다 */
-  const removeCard = async (recordId: number, { exerciseId, round }: ExerciseCard) => {
+  const removeCard = async (recordId: number, { exerciseId, round, rows }: ExerciseCard) => {
     const key = cardKey({ exerciseId, round })
     const sending = `${recordId}/${key}`
     if (removing.current.has(sending)) return
     removing.current.add(sending)
     // 세트를 하나씩 지우면 중간에 끊겼을 때 일부만 남는다.
-    const removed = await edits.track(workoutApi.deleteExercise(recordId, exerciseId, round)).then(
+    const removed = await saver.edits.track(workoutApi.deleteExercise(recordId, exerciseId, round)).then(
       () => true,
       async (err: unknown) => {
         // 지워졌는데 답만 잃었거나, 다른 기기에서 먼저 지웠을 수 있다(404). 서버에 남은 세트가 없으면 지운 것이다
@@ -1075,6 +1043,7 @@ export function SessionScreen() {
     )
     removing.current.delete(sending)
     if (!removed) return
+    forgetSets(recordId, rows.map((row) => row.clientSetId))
     bumpStats()
     setSheet((now) => (now?.kind === 'removeCard' && now.recordId === recordId && now.card === key ? null : now))
     // 지우는 동안 다른 날로 옮겼을 수 있다
@@ -1119,7 +1088,7 @@ export function SessionScreen() {
     if (!outdated || !handsFree || place.current !== outdated.place) return
     let alive = true
     // 답이 오면 그 카드가 바뀐다. 그러면 여기는 그만두고 다시 돈다
-    void edits.idle().then(() => {
+    void saver.edits.idle().then(() => {
       // 맞춘 것을 그리기 전에 여기가 한 번 더 돌 수 있다. 바뀐 만큼 더하는 규칙이라 두 번 맞추면 줄이 더 붙는다
       if (!alive || fittedTo.current === outdated) return
       fittedTo.current = outdated
@@ -1443,7 +1412,13 @@ export function SessionScreen() {
                 )}
               </div>
             )}
-            <div className={styles.setList}>
+            <div
+              className={styles.setList}
+              // RIR을 고른 자리가 막 접혔다. 그 자리로 올라온 줄이 잇단 탭을 받지 않게 한다
+              onClickCapture={(e) => {
+                if (performance.now() < quietUntil.current) e.stopPropagation()
+              }}
+            >
               {opened.rows.map((row, rowIndex) => {
                 const done = row.savedId !== null
                 const expanded = expandedId === row.clientSetId
@@ -1453,6 +1428,24 @@ export function SessionScreen() {
                   usesBodyWeight(opened.measureType) &&
                   (bodyWeight.mixed || (bodyWeight.missing > 0 && bodyWeight.value != null))
                 const rowWeight = showWeight ? bodyWeightOf(row, bodyWeight) : null
+                const canRir = canWriteRir(opened, row)
+                const autoZero = isAutoZero(opened, row)
+                const rirOpen = canRir && rirOpenId === row.clientSetId && !expanded
+                // 적은 값은 늘 보이고, 적지 않은 세트는 방금 완료한 하나에만 버튼을 둔다. 나머지는 ⌄에서 적는다
+                const showsRir =
+                  autoZero ||
+                  (canRir &&
+                    (row.manualRir !== null || row.unsavedRir !== undefined || rirOpen || (done && row.clientSetId === justDoneId && !expanded)))
+                const rirPicker = (
+                  <RirPicker
+                    value={row.manualRir}
+                    unsaved={row.unsavedRir}
+                    isInPanel={expanded}
+                    onChange={(value) => changeRir(opened, row, value)}
+                    onGiveUp={() => giveUpRir(opened, row)}
+                  />
+                )
+                const shownClass = restShowing ? rirStyles.shownAboveRest : rirStyles.shown
                 return (
                   <div
                     key={row.clientSetId}
@@ -1586,7 +1579,12 @@ export function SessionScreen() {
                           세트 삭제 ✕는 횟수 바로 오른쪽 — 펼치기(⌄)와 떨어뜨린다. 바로 옆에 있을 때 펼치려다 지우는 일이 있었다
                           (사용자 의견, 2026-11-28). 줄을 누르는 것(완료 체크)과 다른 일이라 위로 올리지 않는다. 체크한 세트는 한 번 묻는다
                         */}
-                        <span className={styles.removeWrap} role="presentation" onClick={(e) => e.stopPropagation()}>
+                        <span
+                          className={styles.removeWrap}
+                          role="presentation"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
                           <button
                             type="button"
                             className={styles.iconBtn}
@@ -1601,11 +1599,15 @@ export function SessionScreen() {
                           className={styles.rowActions}
                           role="presentation"
                           onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
                         >
                           <button
                             type="button"
                             className={`${styles.chevron} ${expanded ? styles.chevronOpen : ''}`}
-                            onClick={() => setExpandedId(expanded ? null : row.clientSetId)}
+                            onClick={() => {
+                              setRirOpenId(null)
+                              setExpandedId(expanded ? null : row.clientSetId)
+                            }}
                             aria-label={expanded ? '값 접기' : '값 고치기'}
                           >
                             <svg width="17" height="10" viewBox="0 0 18 11">
@@ -1623,18 +1625,51 @@ export function SessionScreen() {
                       </div>
 
                       <div className={styles.subLine}>
-                        {/* GTG는 쉬는 시간을 재지 않아 적지 않는다 */}
-                        {!isGtgCard && <span>휴식 {formatRest(row.restSec)}</span>}
-                        {row.isWarmup && <span className={styles.subWarmup}>워밍업 · 분석 제외</span>}
-                        {/* 어시스트는 몸무게 − 보조 무게가 받은 부하다. 문구는 사용자가 의견을 묻는 중("실제"·"든 무게"·계산식을 거쳐 2026-12-02 "부하") */}
-                        {rowWeight != null && <span>체중 {trimNumber(rowWeight)}kg</span>}
-                        {showWeight && rowWeight == null && isRecorded(row) && <span>체중 미입력</span>}
-                        {isAssisted && rowLoad(row) != null && <span>부하 {trimNumber(rowLoad(row) as number)}kg</span>}
+                        <span className={showsRir && fields.length > 1 ? rirStyles.infoLead : rirStyles.info}>
+                          {/* GTG는 쉬는 시간을 재지 않아 적지 않는다 */}
+                          {!isGtgCard && <span>휴식 {formatRest(row.restSec)}</span>}
+                          {row.isWarmup && <span className={styles.subWarmup}>워밍업 · 분석 제외</span>}
+                          {/* 어시스트는 몸무게 − 보조 무게가 받은 부하다. 문구는 사용자가 의견을 묻는 중("실제"·"든 무게"·계산식을 거쳐 2026-12-02 "부하") */}
+                          {rowWeight != null && <span>체중 {trimNumber(rowWeight)}kg</span>}
+                          {showWeight && rowWeight == null && isRecorded(row) && <span>체중 미입력</span>}
+                          {isAssisted && rowLoad(row) != null && <span>부하 {trimNumber(rowLoad(row) as number)}kg</span>}
+                        </span>
+                        {showsRir && (
+                          <RirTag
+                            id={rirTagId(row.clientSetId)}
+                            setNumber={badges[rowIndex]}
+                            value={row.manualRir}
+                            unsaved={row.unsavedRir}
+                            isAuto={autoZero}
+                            isOpen={rirOpen}
+                            onToggle={() => {
+                              setRirPicked(null)
+                              setExpandedId(null)
+                              setRirOpenId(rirOpen ? null : row.clientSetId)
+                            }}
+                          />
+                        )}
                       </div>
                     </div>
 
+                    {rirOpen && (
+                      <div
+                        ref={showWhole}
+                        data-rir-strip
+                        className={`${rirStyles.strip} ${shownClass}`}
+                        role="presentation"
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Escape') return
+                          document.getElementById(rirTagId(row.clientSetId))?.focus()
+                          setRirOpenId(null)
+                        }}
+                      >
+                        {rirPicker}
+                      </div>
+                    )}
+
                     {expanded && (
-                      <div className={styles.panel}>
+                      <div ref={showWhole} className={`${styles.panel} ${shownClass}`}>
                         <div className={styles.fieldRow}>
                           <span className={styles.fieldLabel}>{labelOf(primaryField)}</span>
                           {/* 누르면 휴대폰의 기본 키보드가 뜬다. 중량은 소수점 있는 숫자 키보드 */}
@@ -1743,6 +1778,9 @@ export function SessionScreen() {
                             </button>
                           </div>
                         )}
+
+                        {canRir && rirPicker}
+                        {autoZero && <RirAutoZero />}
 
                         {!isGtgCard && (
                         <div className={styles.fieldRow}>
@@ -1903,7 +1941,7 @@ export function SessionScreen() {
                 const reps = hasReps ? batchReps : primaryField === 'reps' ? batchPrimary : null
                 // 실패 세트에 목표 이상 횟수를 넣으면 실패가 아니다 — 메인 세트로
                 const clearsFail = row.targetReps != null && reps !== null && reps >= row.targetReps
-                patchRow(openedIndex, rowIndex, clearsFail ? { ...values, targetReps: null } : values)
+                patchRow(openedIndex, rowIndex, clearsFail ? { ...values, targetReps: null, toFailure: false } : values)
               })
               closeSheet()
             }}

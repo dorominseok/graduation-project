@@ -181,6 +181,12 @@ export interface SetInGroup {
   targetReps: number | null
   /** 그때의 몸무게(맨몸·중량 맨몸·어시스트 종목, 결정 기록 D-26). 적지 않았으면 null */
   bodyWeightKg: number | null
+  /** 직접 적은 RIR(V27, 결정 기록 D-44). 0~4이고 4는 4회 이상. 적지 않았으면 null. RIR 세 칸은 이전 서버의 응답에 없다 */
+  manualRir?: number | null
+  /** 실패로 표시해 RIR 0이 적용되는 세트인지 */
+  toFailure?: boolean
+  /** 실제로 적용되는 RIR. 서버가 계산한다. 모르면 null이고 0과 다르다 */
+  effectiveRir?: number | null
   recordedAt: string
 }
 
@@ -255,6 +261,12 @@ export interface WorkoutSet {
   targetReps: number | null
   /** 그때의 몸무게(맨몸·중량 맨몸·어시스트 종목, 결정 기록 D-26). 적지 않았으면 null */
   bodyWeightKg: number | null
+  /** 직접 적은 RIR(V27, 결정 기록 D-44). 0~4이고 4는 4회 이상. 적지 않았으면 null. RIR 세 칸은 이전 서버의 응답에 없다 */
+  manualRir?: number | null
+  /** 실패로 표시해 RIR 0이 적용되는 세트인지 */
+  toFailure?: boolean
+  /** 실제로 적용되는 RIR. 서버가 계산한다. 모르면 null이고 0과 다르다 */
+  effectiveRir?: number | null
   recordedAt: string
 }
 
@@ -282,6 +294,10 @@ export interface CreateSetRequest {
   round?: number
   /** 그때의 몸무게. 맨몸·중량 맨몸·어시스트 종목만 담긴다(다른 종목은 서버가 버린다) */
   bodyWeightKg?: number | null
+  /** 직접 적은 RIR(0~4). 실패·워밍업 세트로 보내도 담아 두고, 일반 세트로 되돌리면 적용한다 */
+  manualRir?: number
+  /** 사용자가 실패로 표시한 세트. 실패 세트(targetReps)에만 보낸다 — 아니면 400 */
+  toFailure?: true
   setNo?: number | null
 }
 
@@ -295,6 +311,10 @@ export interface UpdateSetRequest {
   targetReps?: number
   /** 그때의 몸무게(맨몸·어시스트 종목) — 카드의 체중 칸을 고치면 그 카드의 세트를 함께 고친다 */
   bodyWeightKg?: number
+  /** 직접 적은 RIR(0~4). null이면 지운다 — 보내지 않은 것과 다르다 */
+  manualRir?: number | null
+  /** 실패로 새로 표시할 때만. 푸는 것은 종류를 바꿀 때 서버가 한다 */
+  toFailure?: true
 }
 
 /**
