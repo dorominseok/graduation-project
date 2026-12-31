@@ -46,6 +46,11 @@ export function rirLabel(value: number): string {
   return value >= 4 ? '4+' : String(value)
 }
 
+/** 직전 운동에 적은 값. 이번 값과 헷갈리지 않게 숫자만 적지 않는다 */
+export function previousLabel(value: number): string {
+  return `지난번 ${rirLabel(value)}`
+}
+
 /** 화면 읽기 프로그램이 읽는 뜻 */
 export function rirSpoken(value: number): string {
   return value === 0 ? '더 못 함' : value >= 4 ? '4회 이상 더 가능' : `${value}회 더 가능`

@@ -18,6 +18,19 @@
   color: var(--text-secondary);
 }
 
+/* 직전 운동에 적은 값. 고른 값(채운 버튼)과 섞이지 않게 버튼에는 아무 표시도 하지 않고 여기에 글자로만 */
+.previous {
+  margin-left: auto;
+  font-size: var(--font-3xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.previous + .clear {
+  margin-left: var(--space-10);
+}
+
 /* 눈에 띄지 않게, 누르는 자리는 넉넉하게 */
 .clear {
   position: relative;

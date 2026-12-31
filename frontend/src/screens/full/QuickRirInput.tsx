@@ -1,5 +1,5 @@
 import { RirChoices, RirClear, UnsavedNote } from './RirPicker'
-import { canClearRir } from './rir'
+import { canClearRir, previousLabel } from './rir'
 import type { QuickSet } from './quickRir'
 import { roundLabel } from './rounds'
 import styles from './quickRir.module.css'
@@ -7,6 +7,8 @@ import styles from './quickRir.module.css'
 interface QuickRirInputProps {
   /** 그 휴식을 부른 세트 */
   quick: QuickSet
+  /** 직전 운동의 같은 순서 세트에 적은 값. 끄거나 없으면 null */
+  previous: number | null
   /** 지금 펼친 카드의 세트가 아니다. 어느 종목의 세트인지 한 줄로 밝힌다 */
   isElsewhere: boolean
   /** 회차가 둘 이상인 날이다. 같은 종목을 두 회차에 했을 수 있어 몇 회차인지도 적는다 */
@@ -23,7 +25,7 @@ interface QuickRirInputProps {
  *
  * <p>{@code data-press}에 세트의 번호를 둔다. 누르는 사이 다른 세트로 바뀌면 그 탭을 받지 않는다({@link PressGuard}).
  */
-export function QuickRirInput({ quick, isElsewhere, hasRounds, isLocked, onChange, onGiveUp }: QuickRirInputProps) {
+export function QuickRirInput({ quick, previous, isElsewhere, hasRounds, isLocked, onChange, onGiveUp }: QuickRirInputProps) {
   const { card, row, setNumber } = quick
   const { manualRir: value, unsavedRir: unsaved } = row
   const round = hasRounds ? ` ${roundLabel(card.round)}` : ''
@@ -52,7 +54,11 @@ export function QuickRirInput({ quick, isElsewhere, hasRounds, isLocked, onChang
       <div className={styles.line}>
         <span className={styles.label}>
           <span>{isElsewhere ? 'RIR' : `${setNumber}세트 RIR`}</span>
-          {canClearRir(value, unsaved) ? <RirClear onClear={() => onChange(null)} /> : <span className={styles.hint}>몇 회 더?</span>}
+          {canClearRir(value, unsaved) ? (
+            <RirClear onClear={() => onChange(null)} />
+          ) : (
+            <span className={styles.hint}>{previous === null ? '몇 회 더?' : previousLabel(previous)}</span>
+          )}
         </span>
         <RirChoices value={value} unsaved={unsaved} onChange={onChange} />
       </div>

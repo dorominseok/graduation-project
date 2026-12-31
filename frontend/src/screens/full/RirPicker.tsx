@@ -1,4 +1,4 @@
-import { canClearRir, giveUpLabel, RIR_CHOICES, rirLabel, rirSpoken, unsavedLabel, unsavedMessage } from './rir'
+import { canClearRir, giveUpLabel, previousLabel, RIR_CHOICES, rirLabel, rirSpoken, unsavedLabel, unsavedMessage } from './rir'
 import type { UnsavedRir } from './rir'
 import styles from './rir.module.css'
 
@@ -9,6 +9,8 @@ interface RirPickerProps {
   value: number | null
   /** 저장하지 못한 값. {@code value}는 서버가 마지막으로 확인해 준 값 그대로다 */
   unsaved?: UnsavedRir
+  /** 직전 운동의 같은 순서 세트에 적은 값. 참고로 적어 두기만 한다. 끄거나 없으면 null */
+  previous: number | null
   /** 상세 영역 안이면 무엇을 묻는 자리인지 이름을 앞에 붙인다 */
   isInPanel?: boolean
   /** 고른 값. null이면 지우기다. 이미 켜진 값을 다시 눌러도 온다 */
@@ -18,11 +20,12 @@ interface RirPickerProps {
 }
 
 /** 한 세트의 RIR 고르기. 숫자 키보드를 열지 않는다. 어디에 놓고 언제 닫을지는 부르는 쪽이 정한다 */
-export function RirPicker({ value, unsaved, isInPanel = false, onChange, onGiveUp }: RirPickerProps) {
+export function RirPicker({ value, unsaved, previous, isInPanel = false, onChange, onGiveUp }: RirPickerProps) {
   return (
     <div className={styles.picker} role="group" aria-label={`RIR, ${QUESTION}`}>
       <div className={styles.head}>
         <span className={styles.question}>{isInPanel ? `RIR · ${QUESTION}` : QUESTION}</span>
+        {previous !== null && <span className={styles.previous}>{previousLabel(previous)}</span>}
         {canClearRir(value, unsaved) && <RirClear onClear={() => onChange(null)} />}
       </div>
       {unsaved && <UnsavedNote unsaved={unsaved} saved={value} onRetry={onChange} onGiveUp={onGiveUp} />}

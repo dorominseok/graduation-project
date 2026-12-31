@@ -371,6 +371,8 @@ export interface LastPerformance {
     targetReps: number | null
     /** 그때의 몸무게(맨몸·어시스트 종목). 없으면 null */
     bodyWeightKg: number | null
+    /** 세트에 적용되는 RIR. 모르면 null이고 0과 다르다. 이전 서버의 응답에는 없다 */
+    effectiveRir?: number | null
   }[]
 }
 

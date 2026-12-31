@@ -37,10 +37,11 @@ import type { LastDone } from './justDone'
 import { lastPerformanceOf } from './lastPerformance'
 import { NumberField } from './NumberField'
 import { PickQueue } from './pickQueue'
+import { previousRirOf } from './previousRir'
 import { quickSetOf } from './quickRir'
 import { QuickRirInput } from './QuickRirInput'
 import { RestField } from './RestField'
-import { canWriteRir, isAutoZero, rirFailure } from './rir'
+import { acceptsRir, canWriteRir, isAutoZero, rirFailure } from './rir'
 import { RirAutoZero, RirPicker, RirTag } from './RirPicker'
 import rirStyles from './rir.module.css'
 import { rirSettingsOf } from './rirSettings'
@@ -99,6 +100,8 @@ interface OpenedRecord extends Board {
   complete: boolean
   /** 루틴을 읽지 못했고 여기 남은 계획도 없다 */
   routineError: unknown
+  /** 계획을 채우며 읽은 직전 기록 */
+  lasts: Lasts
 }
 
 /** 고치기 전의 루틴으로 연 기록과, 그 뒤에 저장된 루틴 */
@@ -247,6 +250,10 @@ export function SessionScreen() {
   const quietUntil = useRef(0)
   /** 휴식 타이머 위의 빠른 입력이 보이고 있는 세트 */
   const quickShown = useRef<string | null>(null)
+  // 이 기록을 연 뒤 읽은 직전 기록(GTG 말고). 계획을 채우며 읽은 것을 직전 RIR 참고에도 쓴다 — 같은 것을 두 번 묻지 않는다
+  const [lasts, setLasts] = useState<Lasts>(() => new Map())
+  const addLasts = useCallback((more: Lasts) => setLasts((now) => new Map([...now, ...more])), [])
+  const lastsAsked = useRef(new Set<number>())
   // 방금 완료한 세트. 그 세트에만 "+ RIR"을 보인다
   const [lastDone, setLastDone] = useState<LastDone | null>(null)
 
@@ -335,7 +342,8 @@ export function SessionScreen() {
       : await workoutApi.openDay(day ? { performedOn: day } : {})
     const { performedOn, routineId } = opened
     const savedOnly: Board = { cards: savedCards(opened), parked: [] }
-    if (userId === null) return { session: opened, ...savedOnly, slot: null, complete: false, routineError: null }
+    const lasts: Lasts = new Map()
+    if (userId === null) return { session: opened, ...savedOnly, slot: null, complete: false, routineError: null, lasts }
 
     const plan = readDraft(userId, performedOn, 'plan')
     const source = planSourceOf(opened, plan.draft, now)
@@ -350,7 +358,12 @@ export function SessionScreen() {
     }
     // 루틴을 읽지 않았으면 여기 남은 그 루틴의 계획을 그대로 쓴다
     const leftKey = left.draft?.routineKey?.startsWith(`${routineId}/`) ? left.draft.routineKey : null
-    const built = await buildCards(opened, routine, left.draft, lastPerformanceOf, {
+    const lastOf = async (exerciseId: number) => {
+      const last = await lastPerformanceOf(exerciseId)
+      lasts.set(exerciseId, last)
+      return last
+    }
+    const built = await buildCards(opened, routine, left.draft, lastOf, {
       // 카드째 깨진 것이 있으면 여기 없는 루틴 종목을 뺀 것으로 보지 않는다
       restoreRoutine: (restoreRoutine.current && performedOn === routineDay) || left.cardLost,
     }).catch((err: unknown) => {
@@ -367,6 +380,7 @@ export function SessionScreen() {
       complete:
         built !== null && source !== null && !left.damaged && (routineId === null || routine !== null || leftKey !== null),
       routineError: leftKey === null ? routineError : null,
+      lasts,
     }
   }, [sessionIdParam, dateParam, routineDay, userId])
 
@@ -392,6 +406,8 @@ export function SessionScreen() {
       setDraft(next.slot && { slot: next.slot, loaded: next.cards, untouched: !next.complete })
       const opened: Board = { cards: next.cards, parked: next.parked }
       setBoard((mine) => (keepAdded ? mergeAdded(opened, mine.cards) : opened))
+      setLasts(next.lasts)
+      lastsAsked.current.clear()
       setOutdated(null)
       if (isMoved) {
         setExtraRounds([])
@@ -430,8 +446,10 @@ export function SessionScreen() {
     const routine = isHere() ? await routineApi.get(record.session.routineId).catch(() => null) : null
     if (!routine || routineKeyOf(routine) === record.slot.routineKey) return
     const lasts = await lastsFor(routine, boardRef.current, lastPerformanceOf)
-    if (isHere()) setOutdated({ record, slot: record.slot, routine, lasts, place: here })
-  }, [])
+    if (!isHere()) return
+    addLasts(lasts)
+    setOutdated({ record, slot: record.slot, routine, lasts, place: here })
+  }, [addLasts])
 
   useEffect(() => {
     const here = {}
@@ -574,6 +592,7 @@ export function SessionScreen() {
       if (!shown.current) await ensureSession().catch(() => undefined)
       if (sameDayRows && sameDayRows.length > 0) return rowsFromSameDay(sameDayRows)
       const last = await lastPerformanceOf(exercise.id, round === GTG_ROUND)
+      if (round !== GTG_ROUND) addLasts(new Map([[exercise.id, last]]))
       return last !== null && last.sets.length > 0 ? rowsFromLast(last.sets) : [emptyRow()]
     }
     void picks.add(screen, load, (rows) =>
@@ -1121,12 +1140,34 @@ export function SessionScreen() {
       quickShown.current = null
     }
   }, [quickId])
+  // 직전 RIR 참고를 켰을 때만. 지금 보이는 종목의 직전 기록을 아직 읽지 않았으면 — 오늘 한 세트가 있어 채울 것이 없던 종목이다 — 한 번
+  // 읽는다. 읽지 못하면 보이지 않을 뿐이고, 기록을 다시 열 때 다시 읽는다
+  const usesLast = rirSettings.rirLastReference && session !== null
+  const unreadLast = [opened, quick?.card].find((card) => card && acceptsRir(card) && !lasts.has(card.exerciseId))?.exerciseId
+  useEffect(() => {
+    const recordId = shown.current?.session.id
+    if (!usesLast || unreadLast === undefined || lastsAsked.current.has(unreadLast)) return
+    lastsAsked.current.add(unreadLast)
+    void lastPerformanceOf(unreadLast)
+      .catch((err: unknown) => {
+        console.error('직전 기록을 읽지 못했다', err)
+        return null
+      })
+      .then((last) => {
+        if (shown.current?.session.id === recordId) addLasts(new Map([[unreadLast, last]]))
+      })
+  }, [usesLast, unreadLast, addLasts])
+  /** 직전 운동의 같은 순서 세트에 적은 RIR. 끄거나 없으면 null */
+  const previousOf = (card: ExerciseCard, row: SetRow) =>
+    usesLast ? previousRirOf(lasts.get(card.exerciseId), session, card, row) : null
+
   const restBar = (
     <RestBar ref={dock}>
       {quick && (
         <QuickRirInput
           key={quick.row.savedId}
           quick={quick}
+          previous={previousOf(quick.card, quick.row)}
           isElsewhere={quick.card !== opened}
           hasRounds={showRoundTabs}
           isLocked={busy}
@@ -1497,6 +1538,7 @@ export function SessionScreen() {
                   <RirPicker
                     value={row.manualRir}
                     unsaved={row.unsavedRir}
+                    previous={previousOf(opened, row)}
                     isInPanel={expanded}
                     onChange={(value) => changeRir(opened, row, value)}
                     onGiveUp={() => giveUpRir(opened, row)}
