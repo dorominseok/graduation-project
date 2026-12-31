@@ -168,6 +168,7 @@ describe('답은 왔지만 고치려던 대로가 아닐 때', () => {
         isUnsure: () => true,
         isMissed: (saved) => 'rir' in change && saved.rir !== change.rir,
         lost: (values, isUnknown) => log.push(`lost ${JSON.stringify(values)} ${isUnknown}`),
+        moved: (values) => log.push(`moved ${JSON.stringify(values)}`),
         known: (values) => log.push(`known ${JSON.stringify(values)}`),
       })
     }
@@ -178,7 +179,7 @@ describe('답은 왔지만 고치려던 대로가 아닐 때', () => {
   test('화면을 서버 값으로 맞추고, 저장되지 않은 값을 알려 준다', async () => {
     const { screen, log } = await run([{ rir: 1 }, { reps: 8, rir: 3 }])
     assert.deepEqual(screen, { reps: 8, rir: 3 })
-    assert.deepEqual(log, ['lost {"rir":1} false', 'known {"reps":8,"rir":3}'])
+    assert.deepEqual(log, ['lost {"rir":1} false', 'moved {"reps":8}', 'known {"reps":8,"rir":3}'])
   })
 
   test('답에 그 칸이 없으면 마지막으로 확인한 값으로 돌린다. 비우지 않는다', async () => {
@@ -198,10 +199,74 @@ describe('답은 왔지만 고치려던 대로가 아닐 때', () => {
     assert.deepEqual(log, ['lost {"rir":1} true', 'known {"reps":10,"rir":2}'])
   })
 
-  test('고친 대로 저장됐으면 화면을 건드리지 않는다', async () => {
+  test('고친 대로 저장됐어도, 고치지 않은 칸이 달라져 있으면 그것까지 맞춘다', async () => {
     const { screen, log } = await run([{ rir: 1 }, { reps: 99, rir: 1 }])
-    assert.deepEqual(screen, { reps: 10, rir: 1 })
-    assert.deepEqual(log, ['known {"reps":99,"rir":1}'])
+    assert.deepEqual(screen, { reps: 99, rir: 1 })
+    assert.deepEqual(log, ['moved {"reps":99}', 'known {"reps":99,"rir":1}'])
+  })
+
+  test('답에 없는 칸은 달라진 것이 아니다. 비우지 않는다', async () => {
+    const { screen, log } = await run([{ reps: 9 }, { reps: 9 }])
+    assert.deepEqual(screen, { reps: 9, rir: 2 })
+    assert.deepEqual(log, ['known {"reps":9}'])
+  })
+
+  test('뒤에 고친 칸은 앞 답이 달라졌다고 해도 그대로 둔다', async () => {
+    const { screen, log } = await run([{ reps: 9 }, { reps: 9, rir: 0 }], [{ rir: null }, { reps: 9, rir: null }])
+    assert.deepEqual(screen, { reps: 9, rir: null })
+    assert.deepEqual(log, ['known {"reps":9}', 'known {"reps":9,"rir":null}'])
+  })
+})
+
+describe('고치지 않고 읽기만 할 때', () => {
+  const open = (server: Values | null) => {
+    const queue = new EditQueue<Values>()
+    const screen = { ...START }
+    const log: string[] = []
+    const base = {
+      before: { ...START },
+      reload: async () => {
+        log.push('reload')
+        const values = server && { ...server }
+        await later(5)
+        return values
+      },
+      show: (values: Partial<Values>) => void Object.assign(screen, values),
+      fail: (err: unknown) => void log.push((err as Error).message),
+      moved: (values: Partial<Values>) => void log.push(`moved ${JSON.stringify(values)}`),
+      known: (values: Partial<Values>) => void log.push(`known ${JSON.stringify(values)}`),
+    }
+    const edit = (change: Partial<Values>) => {
+      Object.assign(screen, change)
+      const save = async () => {
+        log.push('save')
+        return { ...server!, ...change }
+      }
+      return queue.push('set', { ...base, change, save, isUnsure: () => true })
+    }
+    return { queue, screen, log, base, edit }
+  }
+
+  test('서버 값으로 맞춘다. 모르던 칸은 달라졌다고 하지 않는다', async () => {
+    const { queue, screen, log, base } = open({ weightKg: 25, reps: 8, bodyWeightKg: 70 })
+    await queue.refresh('set', { ...base, unsure: ['reps'] })
+    assert.deepEqual(screen, { weightKg: 25, reps: 8, bodyWeightKg: 70 })
+    assert.deepEqual(log, ['reload', 'moved {"weightKg":25}', 'known {"weightKg":25,"reps":8,"bodyWeightKg":70}'])
+  })
+
+  test('읽는 사이 고친 칸은 그대로 두고, 고친 것은 읽은 뒤에 보낸다', async () => {
+    const { queue, screen, log, base, edit } = open({ weightKg: 25, reps: 8, bodyWeightKg: 70 })
+    void queue.refresh('set', { ...base, unsure: ['reps'] })
+    void edit({ reps: 12 })
+    await queue.settled('set')
+    assert.deepEqual(screen, { weightKg: 25, reps: 12, bodyWeightKg: 70 })
+    assert.deepEqual(log.filter((it) => !it.startsWith('known')), ['reload', 'moved {"weightKg":25}', 'save'])
+  })
+
+  test('읽지 못하면 알리고 화면은 그대로다', async () => {
+    const { queue, screen, log, base } = open(null)
+    await queue.refresh('set', { ...base, reload: () => Promise.reject(new Error('offline')) })
+    assert.deepEqual([screen, log], [START, ['offline']])
   })
 })
 
