@@ -9,7 +9,7 @@ export interface Edit<Values extends object> {
   /** 고치기 전 화면 값. 밀린 수정이 없으면 곧 서버 값이다 */
   before: Values
   change: Partial<Values>
-  /** 보내고, 서버에 저장된 값을 돌려받는다 */
+  /** 보내고, 서버에 저장된 값을 돌려받는다. 답에 없는 칸은 모르는 것이라 {@code undefined}로도 넣지 않는다 */
   save: () => Promise<Values>
   /** 서버 값을 다시 읽는다. 지워졌으면 null */
   reload: () => Promise<Values | null>
@@ -18,6 +18,12 @@ export interface Edit<Values extends object> {
   fail: (err: unknown) => void
   /** 서버가 받았는지 알 수 없는 실패인지(응답을 못 받았거나 서버 오류) */
   isUnsure: (err: unknown) => boolean
+  /** 답은 왔지만 고치려던 대로 저장되지 않았는지. 그러면 화면을 서버 값으로 맞춘다 */
+  isMissed?: (saved: Values) => boolean
+  /** 고친 것이 저장되지 않았거나, 저장됐는지 모른다. 뒤에 다시 고친 칸은 빠져 있다 */
+  lost?: (change: Partial<Values>, isUnknown: boolean) => void
+  /** 서버 값을 알게 됐다 — 저장한 답이나 다시 읽은 것. 뒤에 다시 고친 칸은 빠져 있다 */
+  known?: (values: Partial<Values>) => void
 }
 
 interface Line<Values extends object> {
@@ -101,15 +107,20 @@ export class EditQueue<Values extends object> {
       ) as Partial<Values>
 
     try {
-      line.saved = await edit.save()
+      const answer = await edit.save()
+      line.saved = { ...line.saved, ...answer }
+      const isMissed = edit.isMissed?.(answer) ?? false
       // 앞에 저장됐는지 모르던 수정이 있었으면, 되돌려 놓은 칸이 실은 저장돼 있을 수 있다
-      if (line.unsure) edit.show(untouched(line.saved))
+      if (line.unsure || isMissed) edit.show(untouched(line.saved))
       line.unsure = false
+      if (isMissed) edit.lost?.(untouched(edit.change), false)
+      edit.known?.(untouched(answer))
       return
     } catch (err) {
       const back = fieldsIn(edit.change).map((field) => [field, line.saved[field]])
       edit.show(untouched(Object.fromEntries(back) as Partial<Values>))
       line.unsure ||= edit.isUnsure(err)
+      edit.lost?.(untouched(edit.change), edit.isUnsure(err))
       edit.fail(err)
     }
     // 뒤에 수정이 더 있으면 그 답이 서버 값을 알려 준다. 마지막이면 직접 읽어 맞춘다
@@ -117,9 +128,10 @@ export class EditQueue<Values extends object> {
     try {
       const server = await edit.reload()
       if (server === null) return
-      line.saved = server
+      line.saved = { ...line.saved, ...server }
       line.unsure = false
       edit.show(untouched(server))
+      edit.known?.(untouched(server))
     } catch {
       // 다시 읽지도 못했다. 마지막으로 확인한 값을 보이고, 다음에 열 때 서버 값을 읽는다
     }
