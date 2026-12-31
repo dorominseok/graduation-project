@@ -1,5 +1,7 @@
 package com.fitness.backend.workout.web;
 
+import static io.swagger.v3.oas.annotations.media.Schema.RequiredMode.REQUIRED;
+
 import com.fitness.backend.exercise.domain.MeasureType;
 import com.fitness.backend.workout.domain.WorkoutSession;
 import com.fitness.backend.workout.domain.WorkoutSet;
@@ -60,7 +62,8 @@ public final class WorkoutDtos {
         }
     }
 
-    // RIR(V27, 결정 기록 D-44)의 API 문서. 실패 세트인지는 targetReps가, 어떤 RIR이 적용되는지는 effectiveRir이 말한다
+    // RIR(V27, 결정 기록 D-44)의 API 문서. 실패 세트인지는 targetReps가, 어떤 RIR이 적용되는지는 effectiveRir이 말한다. 응답의 세 값은
+    // 값이 null이어도 늘 온다(REQUIRED) — 값이 비었다는 것과 칸이 없다는 것은 다르다. 화면은 칸이 없으면 RIR을 모르는 서버로 읽는다
 
     private static final String MANUAL_RIR_INPUT =
             "직접 적은 RIR(몇 번 더 할 수 있었는지). 0~4의 정수이고 4는 4회 이상이다. 0도 적은 값이다. 시간 종목과 GTG는 저장하지 않는다.";
@@ -106,7 +109,7 @@ public final class WorkoutDtos {
             @Schema(description = MANUAL_RIR_INPUT + " 실패·워밍업 세트로 보내도 저장해 두고, 일반 세트로 되돌리면 적용한다.",
                     implementation = Integer.class, types = {"integer", "null"}, minimum = "0", maximum = "4", example = "2")
             RirInput manualRir,
-            @Schema(description = TO_FAILURE_INPUT)
+            @Schema(description = TO_FAILURE_INPUT, types = {"boolean", "null"})
             @JsonDeserialize(using = StrictBoolean.class) Boolean toFailure) {
 
         public boolean warmupOrDefault() {
@@ -135,9 +138,9 @@ public final class WorkoutDtos {
                               boolean isWarmup,
                               Short targetReps,
                               BigDecimal bodyWeightKg,
-                              @Schema(description = MANUAL_RIR, types = {"integer", "null"}) Short manualRir,
-                              @Schema(description = TO_FAILURE) boolean toFailure,
-                              @Schema(description = EFFECTIVE_RIR, types = {"integer", "null"}) Short effectiveRir,
+                              @Schema(description = MANUAL_RIR, types = {"integer", "null"}, requiredMode = REQUIRED) Short manualRir,
+                              @Schema(description = TO_FAILURE, requiredMode = REQUIRED) boolean toFailure,
+                              @Schema(description = EFFECTIVE_RIR, types = {"integer", "null"}, requiredMode = REQUIRED) Short effectiveRir,
                               OffsetDateTime recordedAt) {
 
         public static SetResponse of(WorkoutSet s, String exerciseName, MeasureType measureType) {
@@ -172,9 +175,9 @@ public final class WorkoutDtos {
                              boolean isWarmup,
                              Short targetReps,
                              BigDecimal bodyWeightKg,
-                             @Schema(description = MANUAL_RIR, types = {"integer", "null"}) Short manualRir,
-                             @Schema(description = TO_FAILURE) boolean toFailure,
-                             @Schema(description = EFFECTIVE_RIR, types = {"integer", "null"}) Short effectiveRir,
+                             @Schema(description = MANUAL_RIR, types = {"integer", "null"}, requiredMode = REQUIRED) Short manualRir,
+                             @Schema(description = TO_FAILURE, requiredMode = REQUIRED) boolean toFailure,
+                             @Schema(description = EFFECTIVE_RIR, types = {"integer", "null"}, requiredMode = REQUIRED) Short effectiveRir,
                              OffsetDateTime recordedAt) {
 
         public static SetInGroup of(WorkoutSet s, MeasureType measureType) {
@@ -407,7 +410,7 @@ public final class WorkoutDtos {
                     + "세트일 때만 바꾼다 — 그 밖에는 오류 없이 남겨 둔 값을 그대로 둔다.",
                     implementation = Integer.class, types = {"integer", "null"}, minimum = "0", maximum = "4", example = "2")
             RirInput manualRir,
-            @Schema(description = TO_FAILURE_INPUT)
+            @Schema(description = TO_FAILURE_INPUT, types = {"boolean", "null"})
             @JsonDeserialize(using = StrictBoolean.class) Boolean toFailure) {
     }
 

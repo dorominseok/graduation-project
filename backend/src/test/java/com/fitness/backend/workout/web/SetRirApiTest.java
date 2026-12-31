@@ -357,17 +357,18 @@ class SetRirApiTest {
             assertThat(manual.get("type").toString()).isEqualTo("[\"integer\",\"null\"]");
             assertThat(manual.get("minimum").asInt()).isZero();
             assertThat(manual.get("maximum").asInt()).isEqualTo(4);
-            assertThat(properties.get("toFailure").get("type").asString()).isEqualTo("boolean");
+            // null도 받는다. 보내지 않은 것과 같다
+            assertThat(properties.get("toFailure").get("type").toString()).isEqualTo("[\"boolean\",\"null\"]");
             assertThat(properties.has("effectiveRir")).isFalse();
-            for (JsonNode required : schemas.get(request).path("required")) {
-                assertThat(required.asString()).isNotIn("manualRir", "toFailure");
-            }
+            assertThat(requiredOf(schemas, request)).doesNotContain("manualRir", "toFailure");
         }
         for (String response : List.of("SetResponse", "SetInGroup")) {
             JsonNode properties = schemas.get(response).get("properties");
             assertThat(properties.get("manualRir").get("type").toString()).isEqualTo("[\"integer\",\"null\"]");
             assertThat(properties.get("effectiveRir").get("type").toString()).isEqualTo("[\"integer\",\"null\"]");
-            assertThat(properties.get("toFailure").get("type").asString()).isEqualTo("boolean");
+            assertThat(properties.get("toFailure").get("type").toString()).isEqualTo("\"boolean\"");
+            // null일 수 있다는 것과 칸이 없을 수 있다는 것은 다르다. 응답에는 세 칸이 늘 있다
+            assertThat(requiredOf(schemas, response)).containsExactlyInAnyOrder("manualRir", "toFailure", "effectiveRir");
         }
     }
 
@@ -451,6 +452,12 @@ class SetRirApiTest {
             out.add(mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, me)).andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
         }
+        return out;
+    }
+
+    private static List<String> requiredOf(JsonNode schemas, String name) {
+        List<String> out = new ArrayList<>();
+        schemas.get(name).path("required").forEach(field -> out.add(field.asString()));
         return out;
     }
 
