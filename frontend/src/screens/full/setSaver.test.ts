@@ -789,7 +789,7 @@ describe('저장하지 못한 RIR을 그만둘 때', () => {
 })
 
 describe('고르는 자리의 버튼', () => {
-  type Element = ReactElement<{ children?: ReactNode; onClick?: () => void; 'aria-pressed'?: boolean }>
+  type Element = ReactElement<{ children?: ReactNode; onClick?: (e: { detail: number }) => void; 'aria-pressed'?: boolean }>
   let vite: ViteDevServer
   let RirPicker: (props: object) => ReactNode
   // JSX와 CSS 모듈은 Node가 바로 읽지 못해 Vite로 읽는다
@@ -800,14 +800,14 @@ describe('고르는 자리의 버튼', () => {
   })
   after(() => vite.close())
 
-  /** 그려진 버튼들 — 적힌 말과 누르면 하는 일 */
+  /** 그려진 버튼들 — 적힌 말과 손가락으로 누르면 하는 일 */
   const buttonsOf = (node: ReactNode): { text: string; press: () => void; isOn: boolean | undefined }[] => {
     if (Array.isArray(node)) return node.flatMap(buttonsOf)
     if (typeof node !== 'object' || node === null || !('props' in node)) return []
     const { type, props } = node as Element
     if (typeof type === 'function') return buttonsOf((type as (props: object) => ReactNode)(props))
     if (type !== 'button') return buttonsOf(props.children)
-    return [{ text: String(props.children), press: props.onClick!, isOn: props['aria-pressed'] }]
+    return [{ text: String(props.children), press: () => props.onClick!({ detail: 1 }), isOn: props['aria-pressed'] }]
   }
   const drawn = (app: ReturnType<typeof open>) => {
     const { manualRir: value, unsavedRir } = app.screen.row

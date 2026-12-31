@@ -61,7 +61,16 @@ export function RirChoices({ value, unsaved, onChange }: Pick<RirPickerProps, 'v
 
 export function RirClear({ onClear }: { onClear: () => void }) {
   return (
-    <button type="button" className={styles.clear} onClick={onClear} aria-label="RIR 지우기">
+    <button
+      type="button"
+      className={styles.clear}
+      aria-label="RIR 지우기"
+      onClick={(e) => {
+        // 지우면 이 버튼이 없어진다. 키보드로 눌렀으면 초점을 잃지 않게 고르는 버튼으로 옮긴다
+        if (e.detail === 0) e.currentTarget.closest('[role="group"]')?.querySelector<HTMLElement>('[aria-pressed]')?.focus()
+        onClear()
+      }}
+    >
       지우기
     </button>
   )

@@ -27,7 +27,7 @@ public final class UserDtos {
     private static final String UNCHANGED = " 보내지 않거나 null이면 그대로 둔다. 적어 둔 RIR은 바뀌지 않는다.";
 
     /**
-     * 프로필 응답. 계정 정보와 로그인 방법, 마지막으로 적은 몸무게(없으면 null, 결정 기록 D-26), 기록 화면의 RIR 설정 둘(D-46).
+     * 프로필 응답. 계정 정보와 로그인 방법, 마지막으로 적은 몸무게(없으면 null, 결정 기록 D-26), 기록 화면의 RIR 설정 둘(D-48).
      * 본인에게만 준다 — 그룹 응답에는 없다
      */
     public record MeResponse(Long userId, String email, String nickname,
@@ -51,7 +51,7 @@ public final class UserDtos {
 
     /**
      * 부분 수정. 닉네임·몸무게·RIR 설정을 바꾼다. 보내지 않으면 그대로 둔다. 닉네임은 가입처럼 공백만은 안 되고, 몸무게는
-     * 20~300kg(기록 화면 맨몸 종목 카드의 체중 칸이 보낸다, 결정 기록 D-26). RIR 설정은 하나씩 따로 바꿀 수 있다(D-46).
+     * 20~300kg(기록 화면 맨몸 종목 카드의 체중 칸이 보낸다, 결정 기록 D-26). RIR 설정은 하나씩 따로 바꿀 수 있다(D-48).
      */
     public record UpdateMeRequest(
             @Pattern(regexp = "(?s).*\\S.*", message = "공백만으로는 지을 수 없습니다.")

@@ -156,7 +156,7 @@ class GroupActivityTest {
     }
 
     @Test
-    @DisplayName("멤버에게는 RIR이 보이지 않는다 — 적은 값도, 실패로 표시했는지도, 적용되는 값도, RIR 설정도(결정 기록 D-44·D-46)")
+    @DisplayName("멤버에게는 RIR이 보이지 않는다 — 적은 값도, 실패로 표시했는지도, 적용되는 값도, RIR 설정도(결정 기록 D-49)")
     void memberDayHidesRir() throws Exception {
         long session = liveSession(younghee, 0);
         for (String fields : new String[] {"\"manualRir\":2", "\"manualRir\":1,\"targetReps\":12,\"toFailure\":true"}) {
@@ -174,7 +174,7 @@ class GroupActivityTest {
         assertThat(sets).hasSize(2).allSatisfy(set -> assertThat(set.propertyNames()).containsExactlyInAnyOrder(
                 "setNo", "weightKg", "reps", "durationSec", "isWarmup", "targetReps"));
         assertThat(sets.get(1).get("targetReps").asInt()).isEqualTo(12);
-        // RIR 설정(D-46)도 본인에게만 준다
+        // RIR 설정(D-48)도 본인에게만 준다
         mvc.perform(patch("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, younghee.bearer())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"rirLastReference\":true}")).andExpect(status().isOk());
         for (ResultActions seen : new ResultActions[] {memberDay(owner, younghee, today), detail(owner),

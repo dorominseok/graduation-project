@@ -55,7 +55,7 @@ public class User extends BaseTimeEntity {
     @Column(name = "body_weight_kg", precision = 5, scale = 2)
     private BigDecimal bodyWeightKg;
 
-    /** 쉬는 동안 휴식 타이머 위에서 방금 한 세트의 RIR을 적는지(V28, 결정 기록 D-46) */
+    /** 쉬는 동안 휴식 타이머 위에서 방금 한 세트의 RIR을 적는지(V28, 결정 기록 D-48) */
     @Column(name = "rir_quick_input", nullable = false)
     private boolean rirQuickInput = true;
 

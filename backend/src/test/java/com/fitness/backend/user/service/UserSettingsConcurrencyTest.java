@@ -26,7 +26,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 한 계정을 두 기기에서 겹쳐 고칠 때(결정 기록 D-46). 하이버네이트는 바꾸지 않은 칸까지 모두 쓰는 것이 기본이라, 그대로면 나중에
+ * 한 계정을 두 기기에서 겹쳐 고칠 때(결정 기록 D-48). 하이버네이트는 바꾸지 않은 칸까지 모두 쓰는 것이 기본이라, 그대로면 나중에
  * 저장하는 요청이 자기가 읽은 옛값으로 먼저 바꾼 설정이나 비밀번호를 되돌린다.
  *
  * <p>테스트가 사용자 행을 쥐고 있다가, 두 요청이 모두 옛값을 읽고 쓰려고 줄을 선 것을 보고 놓는다. 커밋이 갈려야 하므로 테스트에

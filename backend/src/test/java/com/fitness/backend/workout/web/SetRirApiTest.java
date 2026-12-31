@@ -391,7 +391,7 @@ class SetRirApiTest {
             assertThat(properties.has("manualRir") || properties.has("toFailure")).isFalse();
             assertThat(requiredOf(schemas, response)).containsExactly("effectiveRir");
         }
-        // 설정 둘은 응답에 늘 있고, 요청에서는 보내지 않아도 된다(결정 기록 D-46)
+        // 설정 둘은 응답에 늘 있고, 요청에서는 보내지 않아도 된다(결정 기록 D-48)
         for (String setting : List.of("rirQuickInput", "rirLastReference")) {
             assertThat(schemas.at("/MeResponse/properties/" + setting + "/type").toString()).isEqualTo("\"boolean\"");
             assertThat(schemas.at("/UpdateMeRequest/properties/" + setting + "/type").toString())

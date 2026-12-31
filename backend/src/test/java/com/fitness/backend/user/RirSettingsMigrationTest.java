@@ -20,7 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /**
- * V28 — 사용자에 RIR 설정 두 칸을 더한다(결정 기록 D-46).
+ * V28 — 사용자에 RIR 설정 두 칸을 더한다(결정 기록 D-48).
  *
  * <p>있던 계정에 기본값이 들어가고 나머지는 그대로인지, 행을 고쳐 쓰지 않는지, 이 칸을 모르는 서버의 가입·수정도 되는지 본다. 따로
  * 만든 스키마에 V27까지 올리고 계정을 넣은 뒤 V28을 적용한다.

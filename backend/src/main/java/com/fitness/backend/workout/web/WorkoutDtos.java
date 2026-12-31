@@ -454,7 +454,7 @@ public final class WorkoutDtos {
     /**
      * 직전 수행 기록의 세트. 워밍업도 담고 {@code isWarmup}으로 구분한다.
      *
-     * <p>RIR은 적용되는 값만 담는다(결정 기록 D-46) — 고르는 자리에 참고로 보일 뿐 새 세트에 옮기지 않아서, 직접 적은 값인지
+     * <p>RIR은 적용되는 값만 담는다(결정 기록 D-47) — 고르는 자리에 참고로 보일 뿐 새 세트에 옮기지 않아서, 직접 적은 값인지
      * 실패로 표시했는지는 필요 없다.
      */
     public record LastPerformanceSet(Short setNo,

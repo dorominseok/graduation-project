@@ -81,7 +81,7 @@ class UserProfileTest {
                 .andExpect(jsonPath("$.nickname").value("민석2"));
     }
 
-    // ── 기록 화면의 RIR 설정(V28, 결정 기록 D-46)
+    // ── 기록 화면의 RIR 설정(V28, 결정 기록 D-48)
 
     @Test
     @DisplayName("RIR 설정은 처음에 빠른 입력이 켜져 있고 직전 RIR 참고는 꺼져 있다")
