@@ -54,8 +54,10 @@ describe('방금 뜻이 바뀐 자리', () => {
   test('잠깐은 새로 누르는 것을 받지 않는다. 그 자리만이다', () => {
     const guard = new PressGuard()
     guard.changed([CHIPS], [], 10_000)
+    // 위 · 아래 · 옆
     assert.equal(tap(guard, null, null, ON_LIST, 10_200), true)
     assert.equal(tap(guard, 'rest', 'rest', { x: 200, y: 680 }, 10_200), true)
+    for (const x of [6, 384]) assert.equal(tap(guard, null, null, { x, y: 620 }, 10_200), true, String(x))
     assert.equal(tap(guard, 'rir-11', 'rir-11', ON_CHIP, 10_350), true)
     guard.changed([CHIPS], [], 20_000)
     assert.equal(tap(guard, 'rir-11', 'rir-11', ON_CHIP, 20_349), false)
