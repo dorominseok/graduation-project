@@ -526,7 +526,7 @@ public class WorkoutService {
     @Transactional
     public SetResponse updateSet(Long userId, Long sessionId, Long setId, UpdateSetRequest request) {
         mustFindSession(userId, sessionId);
-        WorkoutSet set = mustFindSet(sessionId, setId);
+        WorkoutSet set = setRepository.findForUpdate(setId, sessionId).orElseThrow(WorkoutService::setNotFound);
         Exercise exercise = exerciseRepository.findById(set.getExerciseId())
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "종목을 찾을 수 없습니다."));
         MeasureType measureType = exercise.getMeasureType();
@@ -602,7 +602,7 @@ public class WorkoutService {
 
     private WorkoutSet mustFindSet(Long sessionId, Long setId) {
         return setRepository.findByIdAndSessionId(setId, sessionId)
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "세트를 찾을 수 없습니다."));
+                .orElseThrow(WorkoutService::setNotFound);
     }
 
     private SessionSummary toSummary(WorkoutSession session, List<WorkoutSet> sets,
@@ -625,6 +625,10 @@ public class WorkoutService {
 
     private static ApiException sessionNotFound() {
         return new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "운동 기록을 찾을 수 없습니다.");
+    }
+
+    private static ApiException setNotFound() {
+        return new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "세트를 찾을 수 없습니다.");
     }
 
     private static void validateMeasureInput(MeasureType measureType, BigDecimal weightKg, Integer reps,

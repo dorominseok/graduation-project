@@ -1,12 +1,14 @@
 package com.fitness.backend.workout.repository;
 
 import com.fitness.backend.workout.domain.WorkoutSet;
+import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -68,6 +70,16 @@ public interface WorkoutSetRepository extends JpaRepository<WorkoutSet, Long> {
                      @Param("roundNo") short roundNo);
 
     Optional<WorkoutSet> findByIdAndSessionId(Long id, Long sessionId);
+
+    /**
+     * 세트를 고칠 때는 그 행을 잠그고 읽는다. 저장하면 바꾸지 않은 칸까지 모두 쓰므로, 그냥 읽으면 겹친 두 요청이 서로 다른 칸을
+     * 고쳐도 나중 것이 옛 값으로 되돌린다 — 무게를 고치는 사이에 적은 RIR이 사라진다(결정 기록 D-44).
+     *
+     * <p>같은 세트를 고치는 요청끼리만 기다린다. <b>같은 칸</b>을 두 기기에서 고치면 나중에 처리된 값이 남는데, 그것은 막지 않는다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select w from WorkoutSet w where w.id = :id and w.sessionId = :sessionId")
+    Optional<WorkoutSet> findForUpdate(@Param("id") Long id, @Param("sessionId") Long sessionId);
 
     int countBySessionId(Long sessionId);
 
