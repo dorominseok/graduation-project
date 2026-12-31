@@ -1099,7 +1099,40 @@ class ImportJournalApiTest {
         }
     }
 
+    // ── RIR (결정 기록 D-44)
+
+    @Test
+    @DisplayName("가져온 세트는 실패 세트여도 RIR이 비어 있다. 나중에 적은 RIR은 같은 일지를 다시 가져와도 그대로다")
+    void importedSetsHaveNoRir() throws Exception {
+        String text = journal(1, "1세트 60kg 10회", "실패 60kg 5/10회");
+        save(text).andExpect(counts(0, 2, 0));
+        assertThat(rirRows()).containsExactly("null:null:false:null", "10:null:false:null");
+
+        String[] edits = {"{\"manualRir\":3}", "{\"toFailure\":true}"};
+        for (int i = 0; i < edits.length; i++) {
+            Map<String, Object> set = rawRows().get(i);
+            mvc.perform(patch("/api/v1/workout-sessions/" + set.get("session_id") + "/sets/" + set.get("id"))
+                            .header(HttpHeaders.AUTHORIZATION, me).contentType(MediaType.APPLICATION_JSON).content(edits[i]))
+                    .andExpect(status().isOk());
+        }
+        List<Map<String, Object>> before = rawRows();
+
+        save(text).andExpect(counts(0, 0, 2));
+        assertThat(rirRows()).containsExactly("null:3:false:3", "10:null:true:0");
+        assertThat(rawRows()).isEqualTo(before);
+    }
+
     // ── 도우미
+
+    /** 세트마다 "실패 목표:적은 RIR:실패로 표시했는지:적용되는 RIR" */
+    private List<String> rirRows() throws Exception {
+        List<String> out = new ArrayList<>();
+        for (JsonNode set : om.readTree(day()).at("/exercises/0/sets")) {
+            out.add(set.get("targetReps") + ":" + set.get("manualRir") + ":" + set.get("toFailure") + ":"
+                    + set.get("effectiveRir"));
+        }
+        return out;
+    }
 
     /** 번호 없는 일지가 또 나오면 모두 "새 회차로 추가"를 고른 요청 */
     private ObjectNode allAdded(String text) throws Exception {

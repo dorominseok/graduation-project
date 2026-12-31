@@ -3,6 +3,7 @@ package com.fitness.backend.workout.web;
 import com.fitness.backend.exercise.domain.MeasureType;
 import com.fitness.backend.workout.domain.WorkoutSession;
 import com.fitness.backend.workout.domain.WorkoutSet;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -18,6 +19,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.IntFunction;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /** 운동 기록 API의 요청·응답. */
 public final class WorkoutDtos {
@@ -58,6 +60,22 @@ public final class WorkoutDtos {
         }
     }
 
+    // RIR(V27, 결정 기록 D-44)의 API 문서. 실패 세트인지는 targetReps가, 어떤 RIR이 적용되는지는 effectiveRir이 말한다
+
+    private static final String MANUAL_RIR_INPUT =
+            "직접 적은 RIR(몇 번 더 할 수 있었는지). 0~4의 정수이고 4는 4회 이상이다. 0도 적은 값이다. 시간 종목과 GTG는 저장하지 않는다.";
+    private static final String TO_FAILURE_INPUT =
+            "사용자가 실패로 표시했으면 true. 실패 세트(targetReps가 있는 세트)에 RIR 0을 적용한다. false와 null은 보내지 않은 것과 "
+                    + "같아서, 이미 적용한 0을 풀지 않는다. 실패 세트가 아니면 400. 시간 종목과 GTG는 저장하지 않는다.";
+    private static final String MANUAL_RIR =
+            "직접 적은 RIR. 0~4이고 4는 4회 이상이다. 적지 않았으면 null. 실패·워밍업 세트에 있으면 일반 세트로 되돌릴 때를 위해 "
+                    + "남겨 둔 값이라 지금은 적용되지 않는다.";
+    private static final String TO_FAILURE =
+            "실패 세트에 RIR 0을 적용하는지. 실패 세트인지는 targetReps로 가린다. 이 값이 생기기 전의 실패 세트와 가져온 실패 세트는 "
+                    + "false다.";
+    private static final String EFFECTIVE_RIR =
+            "이 세트에 실제로 적용되는 RIR. 서버가 계산한다. 모르거나 RIR을 두지 않는 세트면 null이고, 0과 다르다.";
+
     /**
      * 세트 저장.
      *
@@ -84,7 +102,12 @@ public final class WorkoutDtos {
             @DecimalMin(value = "20", message = "20 이상이어야 합니다.")
             @DecimalMax(value = "300", message = "300 이하여야 합니다.")
             @Digits(integer = 3, fraction = 2, message = "소수점 두 자리까지 입력할 수 있습니다.")
-            BigDecimal bodyWeightKg) {
+            BigDecimal bodyWeightKg,
+            @Schema(description = MANUAL_RIR_INPUT + " 실패·워밍업 세트로 보내도 저장해 두고, 일반 세트로 되돌리면 적용한다.",
+                    implementation = Integer.class, types = {"integer", "null"}, minimum = "0", maximum = "4", example = "2")
+            RirInput manualRir,
+            @Schema(description = TO_FAILURE_INPUT)
+            @JsonDeserialize(using = StrictBoolean.class) Boolean toFailure) {
 
         public boolean warmupOrDefault() {
             return Boolean.TRUE.equals(isWarmup);
@@ -112,13 +135,16 @@ public final class WorkoutDtos {
                               boolean isWarmup,
                               Short targetReps,
                               BigDecimal bodyWeightKg,
+                              @Schema(description = MANUAL_RIR, types = {"integer", "null"}) Short manualRir,
+                              @Schema(description = TO_FAILURE) boolean toFailure,
+                              @Schema(description = EFFECTIVE_RIR, types = {"integer", "null"}) Short effectiveRir,
                               OffsetDateTime recordedAt) {
 
-        public static SetResponse of(WorkoutSet s, String exerciseName) {
+        public static SetResponse of(WorkoutSet s, String exerciseName, MeasureType measureType) {
             return new SetResponse(s.getId(), s.getSessionId(), s.getClientSetId(),
                     s.getExerciseId(), exerciseName, s.getRoundNo(), s.getSetNo(), s.getWeightKg(),
                     s.getReps(), s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg(),
-                    s.getRecordedAt());
+                    s.getManualRir(), s.isToFailure(), s.effectiveRir(measureType), s.getRecordedAt());
         }
     }
 
@@ -146,12 +172,15 @@ public final class WorkoutDtos {
                              boolean isWarmup,
                              Short targetReps,
                              BigDecimal bodyWeightKg,
+                             @Schema(description = MANUAL_RIR, types = {"integer", "null"}) Short manualRir,
+                             @Schema(description = TO_FAILURE) boolean toFailure,
+                             @Schema(description = EFFECTIVE_RIR, types = {"integer", "null"}) Short effectiveRir,
                              OffsetDateTime recordedAt) {
 
-        public static SetInGroup of(WorkoutSet s) {
+        public static SetInGroup of(WorkoutSet s, MeasureType measureType) {
             return new SetInGroup(s.getId(), s.getClientSetId(), s.getSetNo(), s.getWeightKg(),
                     s.getReps(), s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg(),
-                    s.getRecordedAt());
+                    s.getManualRir(), s.isToFailure(), s.effectiveRir(measureType), s.getRecordedAt());
         }
     }
 
@@ -356,7 +385,8 @@ public final class WorkoutDtos {
      *
      * <p>여기는 {@link Optional}을 쓰지 않는다 — 중량·횟수·시간은 측정 유형이 요구하면
      * 반드시 있어야 하는 값이라 "지운다"는 선택지가 없다. {@code null}은 그대로
-     * "건드리지 않음"이다. 실패 세트의 목표 횟수({@code targetReps})만 지울 수 있어 {@code 0}을 "지움(메인 세트로)"으로 쓴다.
+     * "건드리지 않음"이다. 실패 세트의 목표 횟수({@code targetReps})는 지울 수 있어 {@code 0}을 "지움(메인 세트로)"으로 쓴다.
+     * RIR({@code manualRir})은 0도 적는 값이라 {@code null}이 "지움"이다 — 보내지 않은 것과 {@link RirInput}이 가른다.
      */
     public record UpdateSetRequest(
             @DecimalMin(value = "0.0", message = "0 이상이어야 합니다.")
@@ -372,7 +402,13 @@ public final class WorkoutDtos {
             @DecimalMin(value = "20", message = "20 이상이어야 합니다.")
             @DecimalMax(value = "300", message = "300 이하여야 합니다.")
             @Digits(integer = 3, fraction = 2, message = "소수점 두 자리까지 입력할 수 있습니다.")
-            BigDecimal bodyWeightKg) {
+            BigDecimal bodyWeightKg,
+            @Schema(description = MANUAL_RIR_INPUT + " 보내지 않으면 그대로 두고, null이면 지운다. 고치기 전이나 후에 일반 "
+                    + "세트일 때만 바꾼다 — 그 밖에는 오류 없이 남겨 둔 값을 그대로 둔다.",
+                    implementation = Integer.class, types = {"integer", "null"}, minimum = "0", maximum = "4", example = "2")
+            RirInput manualRir,
+            @Schema(description = TO_FAILURE_INPUT)
+            @JsonDeserialize(using = StrictBoolean.class) Boolean toFailure) {
     }
 
     /** 히스토리 목록의 종목 참조. "최근 사용" 탭과 종목 상세 이동이 {@code id}를 쓴다 */

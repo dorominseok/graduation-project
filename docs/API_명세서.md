@@ -34,6 +34,7 @@
 > 개정: 2026-12-27 코드 리뷰 — 루틴을 고치는 요청이 겹칠 때(결정 기록 D-41). 11.6·11.7 설명. **API는 그대로**
 > 개정: 2026-12-28 코드 리뷰 — 늦게 저장되는 옛 요청을 막는 것을 후속 과제로 올림(결정 기록 D-41). 9.1·11.6. **API는 그대로**
 > 개정: 2026-12-28 — 루틴을 고칠 때 보던 값을 함께 보낸다(결정 기록 D-43). 11.6 `expectedExerciseIds`·`expectedPlannedSets`, 11.7 `?expectedExerciseId`, 오류 코드 `ROUTINE_ITEM_CHANGED`(409). 모두 선택이라 보내지 않던 화면은 전처럼 된다. 엔드포인트 수와 DB는 그대로
+> 추가: 2026-12-31 — 세트별 RIR(V27, 결정 기록 D-44, 「RIR_피로도_회복_설계서」 2장). 6.4 · 6.11 `manualRir` · `toFailure`, 6.4 · 6.5 · 6.11 응답의 세트에 `manualRir` · `toFailure` · `effectiveRir`. 모두 선택이라 보내지 않던 화면은 전처럼 된다. 직전 기록 · 종목 기록 · 그룹에는 없다. 엔드포인트 수는 그대로
 > 개정: 2026-12-25 코드 리뷰 — 가져오기가 직접 고친 하루 시간을 지우지 않고, 번호 없던 기록과 일부만 같으면 묻고, 한 회차에 합쳐진 옛 일지들의 시간을 합으로 채운다(결정 기록 D-30). 6.9, 13.2
 > 개정: 2026-12-25 코드 리뷰 — 한 글에 되풀이된 일지(결정 기록 D-31). 13.1 `repeated`·`days[].conflict`·번호가 같은데 내용이 다르면 `400`·읽는 규칙, 13.2 번호 없는 같은 날짜·운동 시간이 다르거나 어느 회차인지 모르면 `409`
 > 개정: 2026-12-26 가져온 세트의 운동 시각(결정 기록 D-32) — 8.6 `trainedAt`이 정오가 아니라 그날 18시, 그날 오전에 가져왔으면 가져온 시각. `trainedAt`·`recoveredAt`은 언제 물어도 같고, 오늘 18시로 본 기록은 18시 전에 아직 오지 않은 시각일 수 있다(전에는 묻는 시각으로 잘랐다). 11장 루틴의 회복 제외도 같다. 13.2 저장 시각은 그대로. 필드·엔드포인트는 그대로
@@ -1142,7 +1143,9 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
   "durationSec": null,
   "isWarmup": false,
   "targetReps": null,
-  "round": 1
+  "round": 1,
+  "manualRir": 2,
+  "toFailure": false
 }
 ```
 
@@ -1157,7 +1160,31 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
 | `targetReps` | 선택. **실패 세트의 목표 횟수**(2026-11-28, V21) — `reps`는 해낸 횟수다(10회 목표에 9회 → `reps 9`, `targetReps 10`). 횟수로 재는 종목만(`TIME`이면 `400`), 워밍업이 아니고(`400`), `reps`보다 커야 한다(`400 INVALID_MEASURE_INPUT`). 2 이상. 분석은 해낸 횟수의 본세트로 센다(볼륨·세트 수·1RM). 응답의 세트 객체에는 늘 실린다 — 메인·워밍업은 `null` |
 | `bodyWeightKg` | 선택, 20\~300. 그 세트를 할 때의 몸무게(2026-12-02, V25, D-26). **맨몸·중량 맨몸·어시스트 종목만 담고** 다른 종목에 오면 버린다. 실제로 든 무게는 몸무게(맨몸), 몸무게 + `weightKg`(중량 맨몸), 몸무게 − `weightKg`(어시스트)다. 응답의 세트 객체(6.5 `exercises[].sets[]`, 5.5 포함)에도 실린다 — 그룹 멤버의 하루 기록(10장)에는 싣지 않는다 |
 | `round` | 선택, 0~20(벗어나면 `400`). **`0`은 그날의 GTG**(V24, D-23) — 운동 시간·분석에 넣지 않는다(6.5, 8.2). **하루 기록 안의 회차**(2026-11-28, V23, 결정 기록 D-22) — 오전·오후처럼 같은 날 다시 운동하면 화면이 2회차로 보낸다. 생략하면 1회차. 같은 종목도 회차가 다르면 카드가 따로다(6.5). 응답의 세트 객체에도 실린다 |
+| `manualRir` | 선택. **직접 적은 RIR** — 몇 번 더 할 수 있었는지(2026-12-31, V27, D-44). 정수 `0`\~`4`와 `null`만. **4는 4회 이상**이다. 없거나 `null`이면 적지 않은 것이고 0과 다르다. 실패 · 워밍업 세트로 와도 저장해 두었다가 일반 세트로 되돌리면 적용한다. 시간 종목과 GTG는 버린다. 아래 "RIR" |
+| `toFailure` | 선택. **사용자가 실패로 표시했으면 `true`** — 실패 세트에 RIR 0을 적용한다. `true` · `false` · `null`만. 없음 · `null` · `false`는 표시하지 않은 것이다. 실패 세트(`targetReps`가 있는 세트)가 아닌데 `true`면 `400 INVALID_MEASURE_INPUT`. 시간 종목과 GTG는 버린다 |
 | ~~`setNo`~~ | **요청에서 받지 않는다**(LOG-26). 서버가 `해당 세션 내 같은 (exerciseId, round)의 가장 큰 번호 + 1`로 부여한다(2026-12-25 — 세트 수로 세면 지운 뒤 번호가 겹쳤다). 그날 기록 행을 잠그고 매겨 동시에 와도 겹치지 않는다. 클라이언트가 정하게 두면 같은 번호를 두 번 보내 1세트가 두 줄이 되고, 화면이 세트를 셀 근거가 없어진다 |
+
+**RIR** (결정 기록 D-44, 「RIR_피로도_회복_설계서」 2장)
+
+세트를 돌려주는 응답(여기, 6.5의 `exercises[].sets[]`, 6.11)에는 세 칸이 **늘** 있다. 값이 `null`이어도 칸은 있다. 칸이 없으면 이 기능이 없는 서버다.
+
+| 응답 필드 | 뜻 |
+|---|---|
+| `manualRir` | 직접 적은 값. 실패 · 워밍업 세트에 있으면 되돌릴 때를 위해 남겨 둔 값이라 **지금 적용되지 않는다** |
+| `toFailure` | 실패 세트에 RIR 0을 적용하는지. **실패 세트인지는 `targetReps`로 가린다** — 예전 실패 세트와 가져온 실패 세트는 `false`다 |
+| `effectiveRir` | 지금 이 세트에 적용되는 값. 서버가 계산하고, 요청에 와도 쓰지 않는다. 보이거나 계산할 때는 이것을 쓴다 |
+
+| 세트 | `manualRir` | `toFailure` | `effectiveRir` |
+|---|---|---|---|
+| 일반, 적지 않음 | `null` | `false` | `null` |
+| 일반, 0\~4를 적음 | 적은 값 | `false` | 적은 값 |
+| 실패로 표시함 | 적어 둔 값이나 `null` | `true` | `0` |
+| 예전 실패 · 가져온 실패 | `null` | `false` | `null` |
+| 워밍업 | 적어 둔 값이나 `null` | `false` | `null` |
+| 시간 종목 · GTG | `null` | `false` | `null` |
+
+- `2.0` · `"2"` · `true` · `[]` · `5`처럼 형식이나 범위가 틀리면 `400 VALIDATION_ERROR`이고 세트를 저장하지 않는다. RIR을 버리는 세트(시간 종목 · GTG)여도 같다.
+- 적은 값과 실패 표시는 본인의 기록에만 싣는다. 그룹(10장)에는 없다. 직전 기록(5.5)과 종목 기록(5.8)에는 아직 없다.
 
 **멱등 처리**
 
@@ -1233,8 +1260,8 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
       "exerciseNameEn": "Barbell Bench Press - Medium Grip",
       "measureType": "WEIGHT_REPS",
       "sets": [
-        { "id": 901, "clientSetId": "9f1c2a44-7b30-4d6e-9a11-8e2f5c0b7d31", "setNo": 1, "weightKg": 70.0, "reps": 10, "durationSec": null, "isWarmup": false, "recordedAt": "2026-09-01T19:32:11+09:00" },
-        { "id": 902, "clientSetId": "3d7e6b18-0c52-4f9a-b6d4-1a8c93e5f207", "setNo": 2, "weightKg": 70.0, "reps": 9,  "durationSec": null, "isWarmup": false, "recordedAt": "2026-09-01T19:36:02+09:00" }
+        { "id": 901, "clientSetId": "9f1c2a44-7b30-4d6e-9a11-8e2f5c0b7d31", "setNo": 1, "weightKg": 70.0, "reps": 10, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null, "manualRir": 2, "toFailure": false, "effectiveRir": 2, "recordedAt": "2026-09-01T19:32:11+09:00" },
+        { "id": 902, "clientSetId": "3d7e6b18-0c52-4f9a-b6d4-1a8c93e5f207", "setNo": 2, "weightKg": 70.0, "reps": 9,  "durationSec": null, "isWarmup": false, "targetReps": 10, "bodyWeightKg": null, "manualRir": null, "toFailure": true, "effectiveRir": 0, "recordedAt": "2026-09-01T19:36:02+09:00" }
       ]
     }
   ]
@@ -1370,6 +1397,18 @@ workout_session (사용자의 하루 기록. (user_id, performed_on) 유니크)
 - `measureType` 검증은 6.4와 동일.
 - `bodyWeightKg`(2026-12-02, D-26): 맨몸·중량 맨몸·어시스트 종목만 고친다. 기록 화면은 카드의 체중 칸을 고치면 그 카드의 체크한 세트를 하나씩 이것으로 맞춘다. `null`은 "그대로 두기"라 적은 체중을 비울 수는 없다. 응답은 저장된 세트 전체이고, 화면은 이 값을 실패했을 때 되돌릴 값으로 쓴다(D-33).
 - `targetReps`(실패 세트의 목표, 2026-11-28): 숫자면 실패 세트로, **`0`이면 실패를 지운다**(메인 세트로). 보내지 않으면 그대로. `isWarmup: true`가 되면 서버가 목표를 저절로 지운다(워밍업과 실패를 같이 주면 `400`). 고친 뒤 해낸 횟수(`reps`)가 목표 이상이면 `400 INVALID_MEASURE_INPUT` — 바꾸기 전 값은 그대로 남는다.
+- `manualRir`(직접 적은 RIR, 2026-12-31, V27, D-44): **보내지 않으면 그대로 두고, `null`이면 지우고, `0`은 0을 적는다.** 다른 칸과 달리 `null`이 "그대로 두기"가 아니다 — 0도 적는 값이라 지우는 표시로 쓸 수 없다. 값의 형식은 6.4와 같다.
+  - **고치기 전이나 고친 뒤에 일반 세트일 때만 바꾼다.** 실패 · 워밍업 세트인 채로 오면 남겨 둔 값을 그대로 두고 함께 온 다른 값만 저장한다. 이때도 `200`이므로, 적용됐는지는 응답의 `manualRir`로 본다.
+- `toFailure`(실패로 표시했는지, 〃): `true`면 실패 세트에 RIR 0을 적용한다. **`false` · `null`은 보내지 않은 것과 같다** — 이미 적용한 0을 풀지 않는다. 무게 · 횟수 · 목표를 고쳐도 풀리지 않는다. 실패를 지우거나(`targetReps: 0`) 워밍업이 되면 서버가 `false`로 돌리고, 적어 둔 `manualRir`이 다시 적용된다. 고친 뒤 실패 세트가 아닌데 `true`면 `400 INVALID_MEASURE_INPUT`이다.
+- 같은 세트를 고치는 요청이 겹치면 차례로 처리한다. 서로 다른 칸을 고쳤으면 둘 다 남고, 같은 칸을 고쳤으면 나중에 처리된 값이 남는다. 그사이 지워진 세트면 `404`다.
+
+| 지금 | 요청 | 뒤의 `manualRir` / `toFailure` / `effectiveRir` |
+|---|---|---|
+| 일반, RIR 2 | `{"weightKg": 85}` | 2 / `false` / 2 |
+| 일반, RIR 2 | `{"manualRir": null}` | `null` / `false` / `null` |
+| 일반, RIR 2 | `{"targetReps": 12, "toFailure": true}` | 2 / `true` / 0 |
+| 실패로 표시, 2를 적어 둠 | `{"manualRir": 3, "weightKg": 85}` | 2 / `true` / 0 (무게는 85) |
+| 실패로 표시, 2를 적어 둠 | `{"targetReps": 0}` | 2 / `false` / 2 |
 
 **응답 `200 OK`** — 6.4의 세트 객체.
 

@@ -184,7 +184,8 @@ class RoutineEditConcurrencyTest {
     void doneSetsUntouched() throws Exception {
         Long sessionId = workoutService.openDay(userId, new OpenDayRequest(null)).session().id();
         workoutService.addSet(userId, sessionId, new CreateSetRequest(
-                UUID.randomUUID(), bench.exerciseId(), new BigDecimal("70.0"), 8, null, false, null, null, null));
+                UUID.randomUUID(), bench.exerciseId(), new BigDecimal("70.0"), 8, null, false, null, null, null,
+                null, null));
         List<Map<String, Object>> before = doneSets(sessionId);
         assertFalse(before.isEmpty());
 

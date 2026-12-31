@@ -1,12 +1,14 @@
 package com.fitness.backend.workout.repository;
 
 import com.fitness.backend.workout.domain.WorkoutSet;
+import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -31,10 +33,12 @@ public interface WorkoutSetRepository extends JpaRepository<WorkoutSet, Long> {
     @Modifying
     @Query(value = """
             insert into workout_sets (session_id, exercise_id, round_no, set_no, weight_kg, reps, duration_sec,
-                                      is_warmup, target_reps, body_weight_kg, recorded_at, client_set_id)
+                                      is_warmup, target_reps, body_weight_kg, manual_rir, to_failure, recorded_at,
+                                      client_set_id)
             values (:sessionId, :exerciseId, :roundNo, :setNo, cast(:weightKg as numeric), cast(:reps as smallint),
                     cast(:durationSec as integer), :isWarmup, cast(:targetReps as smallint),
-                    cast(:bodyWeightKg as numeric), :recordedAt, :clientSetId)
+                    cast(:bodyWeightKg as numeric), cast(:manualRir as smallint), :toFailure, :recordedAt,
+                    :clientSetId)
             on conflict (session_id, client_set_id) do nothing
             """, nativeQuery = true)
     int insertIfAbsent(@Param("sessionId") Long sessionId,
@@ -47,6 +51,8 @@ public interface WorkoutSetRepository extends JpaRepository<WorkoutSet, Long> {
                        @Param("isWarmup") boolean isWarmup,
                        @Param("targetReps") Short targetReps,
                        @Param("bodyWeightKg") BigDecimal bodyWeightKg,
+                       @Param("manualRir") Short manualRir,
+                       @Param("toFailure") boolean toFailure,
                        @Param("recordedAt") OffsetDateTime recordedAt,
                        @Param("clientSetId") UUID clientSetId);
 
@@ -64,6 +70,16 @@ public interface WorkoutSetRepository extends JpaRepository<WorkoutSet, Long> {
                      @Param("roundNo") short roundNo);
 
     Optional<WorkoutSet> findByIdAndSessionId(Long id, Long sessionId);
+
+    /**
+     * 세트를 고칠 때는 그 행을 잠그고 읽는다. 저장하면 바꾸지 않은 칸까지 모두 쓰므로, 그냥 읽으면 겹친 두 요청이 서로 다른 칸을
+     * 고쳐도 나중 것이 옛 값으로 되돌린다 — 무게를 고치는 사이에 적은 RIR이 사라진다(결정 기록 D-44).
+     *
+     * <p>같은 세트를 고치는 요청끼리만 기다린다. <b>같은 칸</b>을 두 기기에서 고치면 나중에 처리된 값이 남는데, 그것은 막지 않는다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select w from WorkoutSet w where w.id = :id and w.sessionId = :sessionId")
+    Optional<WorkoutSet> findForUpdate(@Param("id") Long id, @Param("sessionId") Long sessionId);
 
     int countBySessionId(Long sessionId);
 

@@ -1,5 +1,6 @@
 package com.fitness.backend.workout.domain;
 
+import com.fitness.backend.exercise.domain.MeasureType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -84,6 +85,24 @@ public class WorkoutSet {
     @Column(name = "body_weight_kg", precision = 5, scale = 2)
     private BigDecimal bodyWeightKg;
 
+    /**
+     * 직접 적은 RIR(V27, 결정 기록 D-44). 0~4이고 4는 "4회 이상"이다. 적지 않았으면 {@code null}이고 0과 다르다.
+     *
+     * <p>실패·워밍업 세트로 바꿔도 지우지 않는다. 일반 세트로 되돌리면 적어 둔 값이 돌아와야 해서다. 그래서 값이 있어도 이 세트에
+     * 적용되는 RIR은 아닐 수 있다 — 보이거나 계산할 때는 {@link #effectiveRir}을 쓴다.
+     */
+    @Column(name = "manual_rir")
+    private Short manualRir;
+
+    /**
+     * 실패 세트에 RIR 0을 저절로 적용하는지(V27, 결정 기록 D-44). 사용자가 실패로 표시한 세트만 true다.
+     *
+     * <p>실패 세트인지는 {@code targetReps}가 정한다. 이 칸이 생기기 전의 실패 세트와 가져온 실패 세트는 정말 한계까지 했는지 알 수
+     * 없어 false로 두고 RIR을 비운다 — false라고 일반 세트인 것은 아니다.
+     */
+    @Column(name = "to_failure", nullable = false)
+    private boolean toFailure;
+
     @Column(name = "recorded_at", nullable = false)
     private OffsetDateTime recordedAt;
 
@@ -124,9 +143,12 @@ public class WorkoutSet {
      * 사후 수정. {@code null}로 온 항목은 건드리지 않는다 — 부분 수정이라
      * 보내지 않은 필드는 그대로 두어야 한다.
      *
+     * <p>실패 세트가 아니게 되면 RIR 0을 적용하던 것도 끝난다. 적어 둔 RIR은 남긴다({@link #manualRir}).
+     *
      * @param targetReps 실패 세트의 목표 횟수. {@code 0}이면 실패를 지운다(메인 세트로). 워밍업이 되면 저절로 지운다
      */
     public void modify(BigDecimal weightKg, Short reps, Integer durationSec, Boolean isWarmup, Integer targetReps) {
+        boolean wasFailure = this.targetReps != null;
         if (weightKg != null) {
             this.weightKg = weightKg;
         }
@@ -145,6 +167,36 @@ public class WorkoutSet {
         if (this.isWarmup) {
             this.targetReps = null;
         }
+        // 일반 세트였는데 true면 이 칸을 모르는 서버가 실패를 지우며 남긴 것이다. 다시 실패가 되어도 이어받지 않는다
+        this.toFailure = this.toFailure && wasFailure && this.targetReps != null;
+    }
+
+    /** 사용자가 실패로 표시했다. 실패 세트여야 한다. 되돌리는 것은 {@link #modify}가 실패를 지울 때뿐이다 */
+    public void markToFailure() {
+        if (targetReps == null) {
+            throw new IllegalStateException("실패 세트가 아니다");
+        }
+        this.toFailure = true;
+    }
+
+    /** 실패 세트가 아니면 저장된 값과 관계없이 false다 — 이 칸을 모르는 서버가 실패를 지우면 true가 남는다 */
+    public boolean isToFailure() {
+        return targetReps != null && toFailure;
+    }
+
+    /** 이 세트에 적용되는 RIR. 모르면 null */
+    public Short effectiveRir(MeasureType measureType) {
+        return Rir.effective(measureType, roundNo, isWarmup, targetReps, toFailure, manualRir);
+    }
+
+    /** 적은 RIR이 그대로 적용되는 세트인지. 실패·워밍업 세트에 있는 값은 되돌릴 때를 위해 둔 것이다 */
+    public boolean usesManualRir(MeasureType measureType) {
+        return Rir.accepts(measureType, roundNo) && !isWarmup && targetReps == null;
+    }
+
+    /** 적은 RIR을 바꾼다. 다른 값과 달리 {@code null}이 "지움"이다 — 0도 적은 값이라 지우는 표시로 쓸 수 없다 */
+    public void changeManualRir(Short manualRir) {
+        this.manualRir = manualRir;
     }
 
     /**
