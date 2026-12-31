@@ -37,7 +37,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [dismissToast],
   )
 
-  const value = useMemo(() => ({ showToast, dismissToast }), [showToast, dismissToast])
+  const clearToasts = useCallback(() => {
+    timers.current.forEach((timer) => clearTimeout(timer))
+    timers.current.clear()
+    setToasts([])
+  }, [])
+
+  const value = useMemo(() => ({ showToast, dismissToast, clearToasts }), [showToast, dismissToast, clearToasts])
 
   return (
     <ToastContext value={value}>

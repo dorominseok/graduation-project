@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   authApi,
@@ -10,6 +10,7 @@ import {
 import type { MeResponse } from '../api'
 import * as push from '../app/push'
 import { routineSaving } from '../app/routineSaving'
+import { useToast } from '../components'
 import { AuthContext } from './auth-context'
 import type { AuthStatus } from './auth-context'
 import { withChange } from './userChange'
@@ -18,6 +19,25 @@ import type { UserChange } from './userChange'
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading')
   const [user, setUser] = useState<MeResponse | null>(null)
+  const userId = user?.userId
+  const { clearToasts } = useToast()
+
+  const signedInId = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    signedInId.current = userId ?? null
+  }, [userId])
+  const isSignedIn = useCallback((id: number | null) => id !== null && id === signedInId.current, [])
+
+  /**
+   * 로그인한 사람이 없어진다. 떠 있던 알림도 내린다 — 두면 앞 사람이 적던 RIR과 저장 실패가 로그인 화면과 다음 사람에게 보인다.
+   * 나간 뒤의 안내("다시 로그인해 주세요")는 이 다음에 뜨므로 그대로 보인다. 함께 보낸 요청이 만료를 저마다 알리므로, 이미 나갔으면
+   * 내리지 않는다 — 그 안내가 지워진다.
+   */
+  const leave = useCallback(() => {
+    if (signedInId.current !== null) clearToasts()
+    setUser(null)
+    setStatus('anonymous')
+  }, [clearToasts])
 
   /**
    * 앱이 뜰 때 세션을 복구한다. 리프레시 쿠키가 살아 있으면 재발급으로 되살아나고,
@@ -56,17 +76,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setAuthExpiredListener(() => {
       clearAccessToken()
-      setUser(null)
-      setStatus('anonymous')
+      leave()
     })
     return () => setAuthExpiredListener(null)
-  }, [])
+  }, [leave])
 
   /**
    * 같은 브라우저에서 다른 계정이 켜 둔 알림 구독이 남아 있으면 버린다 — 앞 계정의 알림이 이 기기로
    * 오지 않게. 로그아웃 없이 로그인이 만료된 뒤 다른 계정이 들어온 경우다(`app/push.ts`).
    */
-  const userId = user?.userId
   useEffect(() => {
     if (userId !== undefined) void push.releaseIfOtherUser(userId).catch(() => undefined)
   }, [userId])
@@ -126,10 +144,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ])
       await authApi.logout()
     } finally {
-      setUser(null)
-      setStatus('anonymous')
+      leave()
     }
-  }, [])
+  }, [leave])
 
   const applyUser = useCallback((change: UserChange) => setUser((now) => withChange(now, change)), [])
 
@@ -137,13 +154,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const resetSession = useCallback(() => {
     void push.disable({ tellServer: false }).catch(() => undefined)
     clearAccessToken()
-    setUser(null)
-    setStatus('anonymous')
-  }, [])
+    leave()
+  }, [leave])
 
   const value = useMemo(
-    () => ({ status, user, login, loginWithGoogle, signUp, logout, applyUser, resetSession }),
-    [status, user, login, loginWithGoogle, signUp, logout, applyUser, resetSession],
+    () => ({ status, user, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession }),
+    [status, user, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession],
   )
 
   return <AuthContext value={value}>{children}</AuthContext>

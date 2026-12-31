@@ -2,6 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { TouchEvent as ReactTouchEvent } from 'react'
 import { BottomSheet, RestBar, SegmentedTabs, useRestTimer, useToast } from '../../components'
+import type { ToastOptions } from '../../components'
 import { authApi, isApiError, isUnsure, routineApi, statsApi, workoutApi } from '../../api'
 import type {
   Exercise,
@@ -204,10 +205,18 @@ export function SessionScreen() {
   const [daySlide, setDaySlide] = useState<{ day: string; direction: 'next' | 'prev' } | null>(null)
   // 경로에 id가 있으면 지난 기록을 여는 것이고, 없으면 오늘 운동이다.
   const { sessionId: sessionIdParam } = useParams()
-  const { showToast } = useToast()
-  const { user, applyUser } = useAuth()
+  const { user, applyUser, isSignedIn } = useAuth()
   const userId = user?.userId ?? null
   const rirSettings = rirSettingsOf(user)
+  const { showToast: showToAnyone } = useToast()
+  // 저장의 답은 이 화면을 떠난 뒤에도 온다. 그 사이 로그아웃했으면 알리지 않는다 — 앞 사람이 적던 RIR과 저장 실패가 로그인 화면이나 다음
+  // 사람에게 뜬다. 저장하지 못한 것은 남아 있어서, 돌아와 기록을 열면 그 줄에 보인다
+  const showToast = useCallback(
+    (toast: ToastOptions) => {
+      if (isSignedIn(userId)) showToAnyone(toast)
+    },
+    [isSignedIn, userId, showToAnyone],
+  )
 
   // 어느 종목을 펼쳐 보고 있는지. 화면을 갈아끼우지 않고 URL만 바꾸므로
   // 입력 중이던 미저장 행이 그대로 남는다.
