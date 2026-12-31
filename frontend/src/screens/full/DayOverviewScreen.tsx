@@ -9,6 +9,7 @@ import { formatDayLabel } from '../../app/dates'
 import { DaySessionView } from '../group/DaySessionView'
 import type { DayView } from '../group/DaySessionView'
 import { renderJournalImage, saveImage } from './journalImage'
+import { sheetExercises } from './journalSheet'
 import { roundLabel } from './rounds'
 import styles from '../group/group.module.css'
 import full from './fullScreen.module.css'
@@ -20,7 +21,8 @@ import full from './fullScreen.module.css'
  * 보인다(계획 줄은 없다). 뒤로 가면 그날 기록 화면이다.
  *
  * <p>회차가 나뉜 날은 탭으로 회차 하나만 볼 수 있고, 기록 화면에서 보던 회차로 열린다({@code ?round=2}). 머리줄 오른쪽 버튼으로
- * 보고 있는 그대로를 이미지로 저장한다(결정 기록 D-24 — 바디캘린더처럼, 캡처해 자르지 않게).
+ * 보고 있는 그대로를 이미지로 저장한다(결정 기록 D-24 — 바디캘린더처럼, 캡처해 자르지 않게). 나만 보는 RIR은 화면에만 있고 이미지에는
+ * 없다(결정 기록 D-49).
  */
 export function DayOverviewScreen() {
   const sessionId = Number(useParams().sessionId)
@@ -174,6 +176,7 @@ function DayOverview({ sessionId }: { sessionId: number }) {
               rounds={session.rounds}
               view={view}
               onViewChange={setView}
+              showRir
             />
           )}
         </div>
@@ -186,7 +189,7 @@ function DayOverview({ sessionId }: { sessionId: number }) {
           <DaySessionView
             startedAt={session.startedAt}
             durationSec={session.effectiveDurationSec}
-            exercises={session.exercises}
+            exercises={sheetExercises(session.exercises)}
             rounds={session.rounds}
             view={view}
             hideTabs

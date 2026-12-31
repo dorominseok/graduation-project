@@ -60,6 +60,7 @@ export function DaySessionView({
   view,
   onViewChange,
   hideTabs = false,
+  showRir = false,
 }: {
   startedAt: string | null
   /** 보정값 우선. 시간 없는 사후 입력은 null */
@@ -73,6 +74,8 @@ export function DaySessionView({
   onViewChange?: (view: DayView) => void
   /** 탭을 숨긴다 — 저장할 이미지에는 탭이 없다 */
   hideTabs?: boolean
+  /** 세트의 RIR을 적는다. 내 운동 일지에서만 켠다 — 그룹과 저장할 이미지에는 넣지 않는다(결정 기록 D-49) */
+  showRir?: boolean
 }) {
   const roundOf = (exercise: DayExercise) => exercise.round ?? 1
   // 서버가 회차 순(GTG는 맨 뒤)으로 준다
@@ -123,14 +126,14 @@ export function DaySessionView({
           {/* 전체에서만 회차 머리 — 회차 하나를 고르면 머리 줄에 회차 이름이 있다 */}
           {split && current === 'all' && (index === 0 || roundOf(shown[index - 1]) !== roundOf(exercise)) &&
             roundHead(roundOf(exercise))}
-          <ExerciseCard exercise={exercise} />
+          <ExerciseCard exercise={exercise} showRir={showRir} />
         </Fragment>
       ))}
     </section>
   )
 }
 
-function ExerciseCard({ exercise }: { exercise: DayExercise }) {
+function ExerciseCard({ exercise, showRir }: { exercise: DayExercise; showRir: boolean }) {
   const shots = ([1, 2] as const)
     .map((shot) => exerciseImage(exercise.exerciseNameEn, shot))
     .filter((src): src is string => src != null)
@@ -147,7 +150,7 @@ function ExerciseCard({ exercise }: { exercise: DayExercise }) {
           </span>
         )}
       </div>
-      <SetGrid measureType={exercise.measureType} sets={exercise.sets} />
+      <SetGrid measureType={exercise.measureType} sets={exercise.sets} showRir={showRir} />
     </div>
   )
 }
