@@ -84,7 +84,8 @@ export function leftRirs(session: WorkoutSession, draft: Draft | null): Map<stri
 }
 
 /**
- * 연 카드에 저장하지 못한 RIR을 얹는다. 서버가 그 값을 확인해 주는 세트는 저장된 것이라 얹지 않고 {@code saved}로 돌려준다
+ * 연 카드에 저장하지 못한 RIR을 얹는다. 서버가 그 값을 확인해 주는 세트는 저장된 것이라 얹지 않고 {@code saved}로 돌려준다. RIR을
+ * 모르는 이전 서버에서는 지우려던 것을 얹지 않는다 — 거기에는 지울 것이 없다. 새 서버가 되면 다시 보게 남겨는 둔다
  */
 export function withUnsaved(board: Board, session: WorkoutSession, kept: Map<string, number | null>): { board: Board; saved: string[] } {
   if (kept.size === 0) return { board, saved: [] }
@@ -97,13 +98,12 @@ export function withUnsaved(board: Board, session: WorkoutSession, kept: Map<str
     const rir = answers.get(id)
     return rir?.state === 'known' && rir.manualRir === kept.get(id)
   }
-  const mark = (row: SetRow): SetRow =>
-    row.savedId === null || !kept.has(row.clientSetId) || isSaved(row.clientSetId)
-      ? row
-      : {
-          ...row,
-          unsavedRir: { value: kept.get(row.clientSetId)!, isUnknown: answers.get(row.clientSetId)?.state === 'unreadable' },
-        }
+  const mark = (row: SetRow): SetRow => {
+    const value = kept.get(row.clientSetId)
+    if (row.savedId === null || value === undefined || isSaved(row.clientSetId)) return row
+    const state = answers.get(row.clientSetId)?.state
+    return state === 'absent' && value === null ? row : { ...row, unsavedRir: { value, isUnknown: state === 'unreadable' } }
+  }
   return {
     board: { ...board, cards: board.cards.map((card) => ({ ...card, rows: card.rows.map(mark) })) },
     saved: [...kept.keys()].filter(isSaved),

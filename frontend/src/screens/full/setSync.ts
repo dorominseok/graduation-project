@@ -149,7 +149,7 @@ export function uncheckedRow({ manualRir, unsavedRir }: SetRow): Partial<SetRow>
     recordedAt: null,
     wasSaved: true,
     // 저장하지 못한 RIR이 있으면 그것이 마지막으로 적은 값이다. 다시 체크할 때 세트와 함께 저장된다
-    manualRir: unsavedRir ? unsavedRir.value : manualRir,
+    manualRir: unsavedRir?.value !== undefined ? unsavedRir.value : manualRir,
     unsavedRir: undefined,
   }
 }
@@ -163,6 +163,8 @@ interface Created {
   /** 답이 온 지금 화면의 값 */
   now: SetValues & RirValues
   answer: SetAnswer
+  /** 완료 체크를 보낸 뒤 RIR을 지운 것이 따로 남아 있다. 지운 줄은 적은 적 없는 줄과 같아 보인다 */
+  isCleared?: boolean
 }
 
 /** 완료 체크 뒤의 줄 */
@@ -187,24 +189,31 @@ export interface AfterCreate {
  *   <li>전에 보내고 답을 잃은 뒤에 고쳤고, 서버에는 그때 보낸 값이 그대로 있다.</li>
  * </ul>
  *
- * 나머지는 서버 값으로 맞춘다. 적은 RIR이 그렇게 밀려나면 버리지 않고 저장하지 못한 값으로 남긴다.
+ * RIR은 거기에 더해 서버에 있는 것이 내가 보낸 값일 때만 보낸다. 나머지는 서버 값으로 맞춘다. 적거나 지운 RIR이 그렇게 밀려나면 버리지
+ * 않고 저장하지 못한 것으로 남긴다 — 서버의 RIR을 읽을 수 없을 때도 그렇다. 지운 것(null)과 모르는 것은 다르다.
  */
-export function afterCreate(card: SetCard, { first, sent, now, answer }: Created): AfterCreate {
+export function afterCreate(card: SetCard, { first, sent, now, answer, isCleared = false }: Created): AfterCreate {
   const saved = answer.values
   const hasRir = acceptsRir(card)
+  const isRirKnown = hasRir && answer.rir === 'known'
   const baseKeys = [...fieldsOf(card.measureType), 'isWarmup', 'targetReps', 'bodyWeightKg'] as const
-  const keys: (keyof SetValues)[] = [...baseKeys, ...(hasRir && answer.rir === 'known' ? (['manualRir', 'toFailure'] as const) : [])]
+  const keys: (keyof SetValues)[] = [...baseKeys, ...(isRirKnown ? (['manualRir', 'toFailure'] as const) : [])]
   const differs = keys.filter((key) => now[key] !== saved[key])
   const canClear = (key: keyof SetValues) => key === 'targetReps' || key === 'manualRir'
+  const isEdited = (key: keyof SetValues) => now[key] !== sent[key] || (sent[key] !== first[key] && saved[key] === first[key])
+  const isMine = (key: keyof SetValues) => key !== 'manualRir' || saved[key] === sent[key] || saved[key] === first[key]
   const change = Object.fromEntries(
     differs
-      .filter((key) => now[key] !== sent[key] || (sent[key] !== first[key] && saved[key] === first[key]))
+      .filter((key) => isEdited(key) && isMine(key))
       .filter((key) => now[key] !== null || canClear(key))
       .map((key) => [key, now[key]]),
   ) as Partial<SetValues>
+  // 실패로 표시한 것은 목표와 한 번에 고친 것이다. 서버의 RIR을 몰라도 떼어 놓지 않는다
+  if (hasRir && !isRirKnown && change.targetReps != null && now.toFailure) change.toFailure = true
 
-  const isTyped = hasRir && (now.manualRir !== null || (first.manualRir ?? null) !== null)
-  const isRirLost = isTyped && change.manualRir === undefined && now.manualRir !== (saved.manualRir ?? null)
+  const isTyped = hasRir && (isCleared || [now, sent, first].some((it) => (it.manualRir ?? null) !== null))
+  const isSame = answer.rir !== 'unreadable' && now.manualRir === (saved.manualRir ?? null)
+  const isRirLost = isTyped && change.manualRir === undefined && !isSame
   const isMarkLost = hasRir && now.toFailure && now.targetReps !== null && !now.isWarmup && saved.toFailure !== true && change.toFailure === undefined
   const isReplaced = differs.some((key) => change[key] === undefined)
   return {

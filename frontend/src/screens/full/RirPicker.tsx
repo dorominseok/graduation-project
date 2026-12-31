@@ -1,4 +1,4 @@
-import { RIR_CHOICES, rirLabel, rirSpoken, unsavedLabel, unsavedMessage } from './rir'
+import { giveUpLabel, RIR_CHOICES, rirLabel, rirSpoken, unsavedLabel, unsavedMessage } from './rir'
 import type { UnsavedRir } from './rir'
 import styles from './rir.module.css'
 
@@ -7,45 +7,40 @@ const QUESTION = '몇 회 더 할 수 있었나요?'
 interface RirPickerProps {
   /** 지금 값. 적지 않았으면 null이고, 그때는 켜진 버튼이 없다 */
   value: number | null
-  /** 저장하지 못한 값. {@code value}는 서버가 확인해 준 값 그대로다 */
+  /** 저장하지 못한 값. {@code value}는 서버가 마지막으로 확인해 준 값 그대로다 */
   unsaved?: UnsavedRir
   /** 상세 영역 안이면 무엇을 묻는 자리인지 이름을 앞에 붙인다 */
   isInPanel?: boolean
-  /** null이면 지우기. 이미 켜진 값을 다시 눌러도 온다 */
+  /** 고른 값. null이면 지우기다. 이미 켜진 값을 다시 눌러도 온다 */
   onChange: (value: number | null) => void
+  /** 저장하지 못한 값을 그만둔다. 무엇을 고른 것이 아니라서 {@code onChange}와 다르다 — 서버에 쓰지 않는다 */
+  onGiveUp: () => void
 }
 
 /** 한 세트의 RIR 고르기. 숫자 키보드를 열지 않는다. 어디에 놓고 언제 닫을지는 부르는 쪽이 정한다 */
-export function RirPicker({ value, unsaved, isInPanel = false, onChange }: RirPickerProps) {
+export function RirPicker({ value, unsaved, isInPanel = false, onChange, onGiveUp }: RirPickerProps) {
+  // 서버에 무엇이 있는지 모르면 어느 것도 고른 것으로 보이지 않는다. 지우기는 남긴다 — 저장돼 있을 수 있다
+  const isUnknown = unsaved?.isUnknown === true
+  const chosen = isUnknown ? null : value
   return (
     <div className={styles.picker} role="group" aria-label={`RIR, ${QUESTION}`}>
       <div className={styles.head}>
         <span className={styles.question}>{isInPanel ? `RIR · ${QUESTION}` : QUESTION}</span>
-        {value !== null && (
+        {(value !== null || isUnknown) && (
           <button type="button" className={styles.clear} onClick={() => onChange(null)} aria-label="RIR 지우기">
             지우기
           </button>
         )}
       </div>
-      {unsaved && (
-        <div className={styles.unsaved}>
-          <span className={styles.unsavedText}>{unsavedMessage(unsaved)}</span>
-          <button type="button" className={styles.unsavedButton} onClick={() => onChange(unsaved.value)}>
-            다시 시도
-          </button>
-          <button type="button" className={styles.unsavedButton} onClick={() => onChange(value)}>
-            그만두기
-          </button>
-        </div>
-      )}
+      {unsaved && <UnsavedNote unsaved={unsaved} saved={value} onRetry={onChange} onGiveUp={onGiveUp} />}
       <div className={styles.choices}>
         {RIR_CHOICES.map((choice) => (
           <button
             key={choice}
             type="button"
-            aria-pressed={value === choice}
+            aria-pressed={chosen === choice}
             aria-label={`RIR ${rirLabel(choice)}, ${rirSpoken(choice)}`}
-            className={`${styles.choice} ${value === choice ? styles.choiceOn : ''} ${unsaved?.value === choice ? styles.choiceUnsaved : ''}`}
+            className={`${styles.choice} ${chosen === choice ? styles.choiceOn : ''} ${unsaved?.value === choice ? styles.choiceUnsaved : ''}`}
             onClick={() => onChange(choice)}
           >
             {rirLabel(choice)}
@@ -56,6 +51,48 @@ export function RirPicker({ value, unsaved, isInPanel = false, onChange }: RirPi
         <span>더 못 함</span>
         <span>4회 이상</span>
       </div>
+    </div>
+  )
+}
+
+interface UnsavedNoteProps {
+  unsaved: UnsavedRir
+  saved: number | null
+  onRetry: (value: number | null) => void
+  onGiveUp: () => void
+}
+
+/** 저장하지 못한 RIR의 안내와 두 갈래 — 적으려던 값을 다시 보내거나, 보내지 않고 저장된 값으로 둔다 */
+function UnsavedNote({ unsaved, saved, onRetry, onGiveUp }: UnsavedNoteProps) {
+  const { value, isUnknown, isReading } = unsaved
+  const { text, detail } = unsavedMessage(unsaved, saved)
+  return (
+    <div className={styles.unsaved}>
+      <span className={styles.unsavedText}>
+        {text}
+        {detail && <span className={styles.unsavedDetail}>{detail}</span>}
+      </span>
+      {value !== undefined && (
+        <>
+          <button type="button" className={styles.unsavedButton} onClick={() => onRetry(value)}>
+            다시 시도
+          </button>
+          <button
+            type="button"
+            className={styles.unsavedButton}
+            onClick={onGiveUp}
+            aria-label={isUnknown ? `${giveUpLabel(unsaved, saved)}, 다시 보내지 않고 저장된 값을 확인해요` : undefined}
+          >
+            {giveUpLabel(unsaved, saved)}
+          </button>
+        </>
+      )}
+      {/* 이미 그만뒀는데 저장된 값을 읽지 못했다. 다시 읽기만 한다 */}
+      {value === undefined && !isReading && (
+        <button type="button" className={styles.unsavedButton} onClick={onGiveUp}>
+          다시 확인
+        </button>
+      )}
     </div>
   )
 }

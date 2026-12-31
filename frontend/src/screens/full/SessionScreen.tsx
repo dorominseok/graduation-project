@@ -37,7 +37,7 @@ import { lastPerformanceOf } from './lastPerformance'
 import { NumberField } from './NumberField'
 import { PickQueue } from './pickQueue'
 import { RestField } from './RestField'
-import { canWriteRir, isAutoZero } from './rir'
+import { canWriteRir, isAutoZero, rirFailure } from './rir'
 import { RirAutoZero, RirPicker, RirTag } from './RirPicker'
 import rirStyles from './rir.module.css'
 import { GTG_ROUND, roundLabel, roundRank } from './rounds'
@@ -673,8 +673,8 @@ export function SessionScreen() {
     showToast({ message: isApiError(err) ? err.message : '저장했는지 확인하지 못했어요', tone: 'danger' })
   }
 
-  /** RIR이 보낸 대로 저장되지 않았으면 알린다. 어느 세트인지는 줄에 적혀 있다 */
-  const tellRir = (result: RirResult) => {
+  /** 세트가 화면과 다르게 됐으면 알린다. 어느 세트인지는 줄에 적혀 있다. {@code value}는 적으려던 RIR이다 */
+  const tellRir = (result: RirResult, value?: number | null) => {
     if (result === null) return
     if (result === 'saved') {
       rirSupported()
@@ -685,10 +685,12 @@ export function SessionScreen() {
     const message = {
       unsupported: '지금은 RIR을 저장할 수 없어요. 세트는 저장됐어요.',
       replaced: '다른 곳에서 바뀐 세트예요. 저장된 값으로 맞췄어요',
-      failed: 'RIR을 저장하지 못했어요. 세트는 그대로예요',
-      unknown: 'RIR이 저장됐는지 확인하지 못했어요. 세트는 그대로예요',
+      failed: value === undefined ? 'RIR을 저장하지 못했어요' : rirFailure('failed', value),
+      unknown: value === undefined ? 'RIR이 저장됐는지 확인하지 못했어요' : rirFailure('unknown', value),
+      unread: '저장된 RIR을 확인하지 못했어요',
     }[result]
-    showToast(result === 'replaced' ? { message } : { message, tone: 'danger' })
+    if (result === 'replaced') showToast({ message })
+    else showToast({ message: result === 'unsupported' ? message : `${message}. 세트는 그대로예요`, tone: 'danger' })
   }
 
   /** 세트를 저장하고 고친 결과를 이 화면에 보인다. 부르는 때의 줄은 누를 때의 것이 아니라 지금 것이다 */
@@ -858,22 +860,21 @@ export function SessionScreen() {
     patchRow(cardIndex, rowIndex, change)
   }
 
-  /**
-   * 한 줄의 RIR을 적거나 지운다(null). 이미 그 값이면 보내지 않는다. 통계에 들어가지 않아 다시 읽지 않고, 완료·시각·휴식은 그대로다.
-   * 저장하지 못한 값이 있을 때 저장된 값을 고르면 그만두는 것이다 — 저장됐는지 모르는 값이었으면 서버도 그 값이 되게 보낸다
-   */
-  const changeRir = (card: ExerciseCard, row: SetRow, value: number | null) => {
-    const { clientSetId, manualRir, unsavedRir } = row
-    // 줄 아래에서 고르던 자리만 접는다. 상세는 다른 값도 고치는 자리라 그대로 둔다
+  /** 줄 아래에서 고르던 자리만 접는다. 상세는 다른 값도 고치는 자리라 그대로 둔다 */
+  const closeRir = ({ clientSetId }: SetRow) => {
     if (rirOpenId === clientSetId) setRirPicked({ clientSetId })
-    if (value === manualRir && !unsavedRir?.isUnknown) {
-      if (!unsavedRir) return
-      updateRowById(clientSetId, () => ({ unsavedRir: undefined }))
-      if (userId !== null) dropRirs(userId, [clientSetId])
-      return
-    }
-    updateRowById(clientSetId, () => ({ manualRir: value, unsavedRir: undefined, edited: true }))
-    sendPatch(card, row, { manualRir: value })
+  }
+
+  /** 한 줄의 RIR을 적거나 지운다(null). 통계에 들어가지 않아 다시 읽지 않고, 완료·시각·휴식은 그대로다 */
+  const changeRir = (card: ExerciseCard, row: SetRow, value: number | null) => {
+    closeRir(row)
+    void saver.changeRir({ sessionId: session?.id ?? null, card, row, userId }, value, setView)
+  }
+
+  /** 저장하지 못한 RIR을 그만둔다. 서버에 쓰지 않는다({@link SetSaver.giveUpRir}) */
+  const giveUpRir = (card: ExerciseCard, row: SetRow) => {
+    closeRir(row)
+    if (session) void saver.giveUpRir({ sessionId: session.id, card, row, userId }, setView)
   }
 
   /** 실패 세트의 목표. 해낸 횟수보다 커야 해서 그 아래로는 내리지 않는다 */
@@ -1441,6 +1442,7 @@ export function SessionScreen() {
                     unsaved={row.unsavedRir}
                     isInPanel={expanded}
                     onChange={(value) => changeRir(opened, row, value)}
+                    onGiveUp={() => giveUpRir(opened, row)}
                   />
                 )
                 const shownClass = restShowing ? rirStyles.shownAboveRest : rirStyles.shown

@@ -56,26 +56,63 @@ export function isRir(value: unknown): value is number {
   return Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 4
 }
 
-/** 저장하지 못했거나 저장됐는지 모르는 RIR. 화면의 `manualRir`은 서버가 확인해 준 값 그대로 두고, 적으려던 값을 따로 든다 */
+/**
+ * 저장된 세트의 RIR이 화면과 서버에서 같다고 할 수 없는 까닭. 줄의 `manualRir`은 서버가 마지막으로 확인해 준 값 그대로 두고 여기에
+ * 따로 든다.
+ */
 export interface UnsavedRir {
-  /** 적으려던 값. null이면 지우려던 것이다 */
-  value: number | null
-  /** 저장됐는지 확인하지 못했다. 아니면 저장되지 않은 것을 안다 */
+  /** 적으려던 값. null이면 지우려던 것이다. 그만뒀으면 없다 */
+  value?: number | null
+  /** 지금 서버에 무엇이 있는지 모른다. 그때 `manualRir`은 전에 확인한 값일 뿐이라 저장된 값으로 보이지 않는다 */
   isUnknown: boolean
+  /** 그만두고 서버의 값을 읽는 중이다 */
+  isReading?: boolean
+}
+
+/**
+ * 서버의 RIR을 알게 된 뒤에도 남는 것. 적으려던 값이 저장돼 있거나 그만둔 것이면 남지 않는다.
+ *
+ * @param saved 서버에 있는 값
+ */
+export function leftUnsaved({ value }: UnsavedRir, saved: number | null): UnsavedRir | undefined {
+  return value === undefined || value === saved ? undefined : { value, isUnknown: false }
 }
 
 /** 줄에 적는 말. 저장된 값과 헷갈리지 않게 숫자만 적지 않는다 */
-export function unsavedLabel({ value, isUnknown }: UnsavedRir, saved: number | null): string {
-  const shown = value ?? saved
-  const name = shown === null ? 'RIR' : `RIR ${rirLabel(shown)}`
-  if (isUnknown) return `${name} 확인 안 됨`
-  return value === null ? `${name} 못 지움` : `${name} 저장 안 됨`
+export function unsavedLabel({ value, isUnknown, isReading }: UnsavedRir, saved: number | null): string {
+  if (isReading) return 'RIR 확인 중'
+  if (isUnknown) return value == null ? 'RIR 확인 안 됨' : `RIR ${rirLabel(value)} 확인 안 됨`
+  return value == null ? `RIR ${saved === null ? '' : `${rirLabel(saved)} `}못 지움` : `RIR ${rirLabel(value)} 저장 안 됨`
 }
 
-/** 고르는 자리에 적는 말 */
-export function unsavedMessage({ value, isUnknown }: UnsavedRir): string {
-  if (value === null) return isUnknown ? 'RIR을 지웠는지 확인하지 못했어요' : 'RIR을 지우지 못했어요'
-  return `RIR ${rirLabel(value)} · ${isUnknown ? '저장됐는지 확인하지 못했어요' : '저장하지 못했어요'}`
+/** 숫자를 소리 내어 읽으면 받침으로 끝나는지 — 영 · 일 · 삼. "4+"는 "사 플러스"다 */
+const endsInFinal = (value: number) => value === 0 || value === 1 || value === 3
+
+/**
+ * 고르는 자리에 적는 말. 저장하지 못한 것이 확실할 때만 지금 저장된 값을 함께 적는다({@code detail}) — 저장됐는지 모르면 그 값도
+ * 모른다.
+ */
+export function unsavedMessage({ value, isUnknown, isReading }: UnsavedRir, saved: number | null): { text: string; detail?: string } {
+  if (value === undefined) return { text: isReading ? '저장된 RIR을 확인하고 있어요' : '저장된 RIR을 확인하지 못했어요' }
+  if (isUnknown) return { text: rirFailure('unknown', value) }
+  return {
+    text: rirFailure('failed', value),
+    detail: saved === null ? '현재 저장된 RIR은 없어요' : `현재 저장된 값은 RIR ${rirLabel(saved)}${endsInFinal(saved) ? '이에요' : '예요'}`,
+  }
+}
+
+/** 그만두는 버튼에 적는 말. 저장된 값을 알면 누른 뒤 무엇이 남는지 적는다 */
+export function giveUpLabel({ isUnknown }: UnsavedRir, saved: number | null): string {
+  if (isUnknown) return '그만두기'
+  return saved === null ? '입력 취소' : '저장된 값 유지'
+}
+
+/** 저장하지 못했거나 저장됐는지 모를 때의 말. 알림과 고르는 자리가 같은 말을 쓴다. null이면 지우려던 것이다 */
+export function rirFailure(result: 'failed' | 'unknown', value: number | null): string {
+  if (value === null) return result === 'failed' ? 'RIR을 지우지 못했어요' : 'RIR이 지워졌는지 확인하지 못했어요'
+  const name = `RIR ${rirLabel(value)}`
+  if (result === 'failed') return `${name}${endsInFinal(value) ? '을' : '를'} 저장하지 못했어요`
+  return `${name}${endsInFinal(value) ? '이' : '가'} 저장됐는지 확인하지 못했어요`
 }
 
 /**

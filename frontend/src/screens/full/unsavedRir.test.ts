@@ -109,7 +109,17 @@ describe('기록을 열 때', () => {
       saved: ['a', 'b', 'c'],
     })
     const none = { manualRir: undefined, toFailure: undefined, effectiveRir: undefined }
-    assert.deepEqual(marks(session(['c', null, none]), [['c', null]]), { rows: [[null, { value: null, isUnknown: false }]], saved: [] })
+    assert.deepEqual(marks(session(['b', null, none]), [['b', 0]]), { rows: [[null, { value: 0, isUnknown: false }]], saved: [] })
+  })
+
+  test('이전 서버에서 지우려던 것은 지울 것이 없어 얹지 않지만, 저장된 것으로 보지도 않는다', () => {
+    const none = { manualRir: undefined, toFailure: undefined, effectiveRir: undefined }
+    assert.deepEqual(marks(session(['c', null, none]), [['c', null]]), { rows: [[null, null]], saved: [] })
+  })
+
+  test('서버의 RIR을 읽을 수 없으면 지우려던 것도 저장됐는지 모르는 것이다', () => {
+    const broken = { manualRir: null, toFailure: undefined, effectiveRir: null }
+    assert.deepEqual(marks(session(['c', null, broken]), [['c', null]]), { rows: [[null, { value: null, isUnknown: true }]], saved: [] })
   })
 
   test('다른 세트에는 붙지 않는다. 체크하지 않은 줄에도', () => {

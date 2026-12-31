@@ -68,10 +68,16 @@
   box-shadow: none;
 }
 
-/* 적으려던 값. 저장된 값(채운 버튼)과 다르게 테두리만 */
+/* 적으려던 값. 저장된 값(채운 버튼)과 다르게 테두리만. 방금 눌러 초점이 남아 있어도 유리 테마의 초록 초점 테두리에 덮이지 않게 한다 */
+:global(:root[data-theme='glass']) .choice.choiceUnsaved:focus,
 .choiceUnsaved {
   outline: 2px dashed var(--warn);
   outline-offset: -2px;
+}
+
+:global(:root[data-theme='glass']) .choice.choiceUnsaved:focus:not(:focus-visible) {
+  border-color: transparent;
+  box-shadow: none;
 }
 
 /* 양 끝 버튼의 바로 아래 */
@@ -100,6 +106,14 @@
   font-size: var(--font-2xs);
   font-weight: var(--weight-bold);
   color: var(--warn);
+}
+
+/* 지금 저장된 값. 저장하지 못했다는 말과 가른다 */
+.unsavedDetail {
+  display: block;
+  margin-top: 2px;
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
 }
 
 .unsavedButton {

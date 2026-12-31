@@ -123,13 +123,21 @@ describe('완료 체크의 답이 온 뒤', () => {
   const BASE = valuesOf(row())
   type Rir = number | null
   /** 무게는 [처음 보낸, 이번에 보낸, 지금, 서버] */
-  const after = (first: Partial<SetValues>, sent: Partial<SetValues>, now: Partial<SetValues>, saved: Partial<SetValues> | null, rir: 'known' | 'absent' | 'unreadable' = 'known') => {
+  const after = (
+    first: Partial<SetValues>,
+    sent: Partial<SetValues>,
+    now: Partial<SetValues>,
+    saved: Partial<SetValues> | null,
+    rir: 'known' | 'absent' | 'unreadable' = 'known',
+    isCleared = false,
+  ) => {
     const { manualRir, toFailure, ...base } = { ...BASE, ...saved }
     return afterCreate(BENCH, {
       first: { ...BASE, ...first },
       sent: { ...BASE, ...sent },
       now: { ...BASE, ...now },
       answer: { id: 100, recordedAt: RAW.recordedAt, rir, values: { ...base, ...(rir === 'known' ? { manualRir, toFailure } : {}) } },
+      isCleared,
     })
   }
   const rir = (first: Rir, sent: Rir, now: Rir, saved: Rir) => {
@@ -187,6 +195,42 @@ describe('완료 체크의 답이 온 뒤', () => {
     assert.deepEqual([change, values.manualRir, unsavedRir, notice], [{}, null, { value: 0, isUnknown: true }, 'unknown'])
   })
 
+  test('보낸 뒤에 지웠는데 서버의 RIR을 읽을 수 없으면 지우려던 것이 남는다. 지워진 것으로 보지도, 저절로 보내지도 않는다', () => {
+    for (const sent of [3, 0]) {
+      const { change, unsavedRir, notice } = after({ manualRir: sent }, { manualRir: sent }, { manualRir: null }, {}, 'unreadable')
+      assert.deepEqual([change, unsavedRir, notice], [{}, { value: null, isUnknown: true }, 'unknown'])
+    }
+    // 기다리는 사이 다른 숫자를 적었어도 같다
+    const { change, unsavedRir } = after({ manualRir: 3 }, { manualRir: 3 }, { manualRir: 0 }, {}, 'unreadable')
+    assert.deepEqual([change, unsavedRir], [{}, { value: 0, isUnknown: true }])
+  })
+
+  test('지운 것과 처음부터 적지 않은 것을 가른다', () => {
+    const clear = (rir: 'known' | 'absent' | 'unreadable', isCleared: boolean, saved: Rir = null) => {
+      const { unsavedRir, notice } = after({}, {}, {}, { manualRir: saved }, rir, isCleared)
+      return [unsavedRir?.value, unsavedRir?.isUnknown, notice]
+    }
+    // 적은 적이 없으면 서버의 RIR을 몰라도 남길 것이 없다
+    assert.deepEqual(clear('unreadable', false), [undefined, undefined, null])
+    assert.deepEqual(clear('unreadable', true), [null, true, 'unknown'])
+    // 서버가 null이라고 하면 지워진 것이고, 이전 서버에는 지울 것이 없다
+    assert.deepEqual(clear('known', true), [undefined, undefined, null])
+    assert.deepEqual(clear('absent', true), [undefined, undefined, null])
+    // 다른 값이 남아 있으면 저장하지 못한 것이다. 내가 보낸 값이 아니라 저절로 지우지 않는다
+    assert.deepEqual(clear('known', true, 3), [null, false, 'replaced'])
+  })
+
+  test('보낸 뒤에 고쳤어도 서버의 RIR이 내가 보낸 값이 아니면 저절로 덮지 않는다', () => {
+    assert.deepEqual(rir(3, 3, null, 1), [undefined, 1, null, 'replaced'])
+    assert.deepEqual(rir(3, 3, 2, 0), [undefined, 0, 2, 'replaced'])
+  })
+
+  test('서버의 RIR을 몰라도 기다리는 사이 실패로 표시한 것은 목표와 함께 보낸다', () => {
+    const mark = { targetReps: 10, reps: 9, toFailure: true }
+    const { change, unsavedRir } = after({ manualRir: 2 }, { manualRir: 2 }, { manualRir: 2, ...mark }, {}, 'unreadable')
+    assert.deepEqual([change, unsavedRir], [mark, { value: 2, isUnknown: true }])
+  })
+
   test('기다리는 사이 실패로 표시하면 실패 표시까지 보내고, 숨은 RIR은 그대로다', () => {
     const mark = { targetReps: 10, reps: 9, toFailure: true }
     const { change, values } = after({ manualRir: 2 }, { manualRir: 2 }, { manualRir: 2, ...mark }, { manualRir: 2 })
@@ -203,6 +247,10 @@ describe('체크를 풀 때', () => {
       assert.deepEqual(createBody(BENCH, left, null), createBody(BENCH, saved, null))
       assert.deepEqual([left.savedId, left.recordedAt, left.wasSaved], [null, null, true])
     }
+  })
+
+  test('그만둔 뒤 저장된 값을 모르는 것이면 마지막으로 확인한 값이 남는다', () => {
+    assert.equal(uncheckedRow(row({ manualRir: 3, unsavedRir: { isUnknown: true } })).manualRir, 3)
   })
 
   test('저장하지 못한 값이 있으면 마지막으로 적은 그것이 남는다. 지우려던 것도', () => {

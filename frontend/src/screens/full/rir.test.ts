@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { MeasureType } from '../../api/types.ts'
-import { acceptsRir, canWriteRir, isAutoZero, isRir, readRir, RIR_CHOICES, rirLabel, rirOf, unsavedLabel, unsavedMessage } from './rir.ts'
-import type { RirRow } from './rir.ts'
+import { acceptsRir, canWriteRir, giveUpLabel, isAutoZero, isRir, leftUnsaved, readRir, RIR_CHOICES, rirLabel, rirOf, unsavedLabel, unsavedMessage } from './rir.ts'
+import type { RirRow, UnsavedRir } from './rir.ts'
 import { emptyRow } from './sessionPlan.ts'
 import type { SetRow } from './sessionPlan.ts'
 import { kindChange, kindOf } from './setKind.ts'
@@ -136,6 +136,39 @@ test('저장하지 못한 값은 저장된 것처럼 적지 않는다', () => {
   assert.equal(unsavedLabel({ value: 1, isUnknown: false }, 2), 'RIR 1 저장 안 됨')
   assert.equal(unsavedLabel({ value: 0, isUnknown: true }, null), 'RIR 0 확인 안 됨')
   assert.equal(unsavedLabel({ value: null, isUnknown: false }, 4), 'RIR 4+ 못 지움')
-  assert.equal(unsavedMessage({ value: 4, isUnknown: false }), 'RIR 4+ · 저장하지 못했어요')
-  assert.equal(unsavedMessage({ value: null, isUnknown: true }), 'RIR을 지웠는지 확인하지 못했어요')
+  assert.equal(unsavedLabel({ value: null, isUnknown: true }, 3), 'RIR 확인 안 됨')
+  assert.equal(unsavedLabel({ isUnknown: true, isReading: true }, 3), 'RIR 확인 중')
+  assert.equal(unsavedLabel({ isUnknown: true }, 3), 'RIR 확인 안 됨')
+})
+
+describe('고르는 자리의 말', () => {
+  /** 두 줄과 그만두는 버튼 */
+  const said = (unsaved: UnsavedRir, saved: number | null) => {
+    const { text, detail } = unsavedMessage(unsaved, saved)
+    return [text, detail, giveUpLabel(unsaved, saved)]
+  }
+
+  test('저장하지 못한 것이 확실하면 지금 저장된 값을 함께 적는다. 0과 없는 것을 가른다', () => {
+    assert.deepEqual(said({ value: 1, isUnknown: false }, 3), ['RIR 1을 저장하지 못했어요', '현재 저장된 값은 RIR 3이에요', '저장된 값 유지'])
+    assert.deepEqual(said({ value: 2, isUnknown: false }, null), ['RIR 2를 저장하지 못했어요', '현재 저장된 RIR은 없어요', '입력 취소'])
+    assert.deepEqual(said({ value: 4, isUnknown: false }, 0), ['RIR 4+를 저장하지 못했어요', '현재 저장된 값은 RIR 0이에요', '저장된 값 유지'])
+    assert.deepEqual(said({ value: null, isUnknown: false }, 4), ['RIR을 지우지 못했어요', '현재 저장된 값은 RIR 4+예요', '저장된 값 유지'])
+  })
+
+  test('저장됐는지 모르면 전에 확인한 값을 지금 값이라고 하지 않는다', () => {
+    for (const saved of [null, 0, 3]) {
+      assert.deepEqual(said({ value: 1, isUnknown: true }, saved), ['RIR 1이 저장됐는지 확인하지 못했어요', undefined, '그만두기'])
+      assert.deepEqual(said({ value: null, isUnknown: true }, saved), ['RIR이 지워졌는지 확인하지 못했어요', undefined, '그만두기'])
+      assert.equal(unsavedMessage({ isUnknown: true, isReading: true }, saved).text, '저장된 RIR을 확인하고 있어요')
+      assert.deepEqual(unsavedMessage({ isUnknown: true }, saved), { text: '저장된 RIR을 확인하지 못했어요' })
+    }
+  })
+
+  test('서버의 값을 알게 되면 적으려던 값과 다를 때만 남는다. 그만둔 것은 남지 않는다', () => {
+    assert.equal(leftUnsaved({ value: 1, isUnknown: true }, 1), undefined)
+    assert.equal(leftUnsaved({ value: null, isUnknown: true }, null), undefined)
+    assert.deepEqual(leftUnsaved({ value: null, isUnknown: true }, 0), { value: null, isUnknown: false })
+    assert.deepEqual(leftUnsaved({ value: 0, isUnknown: true }, null), { value: 0, isUnknown: false })
+    assert.equal(leftUnsaved({ isUnknown: true, isReading: true }, 3), undefined)
+  })
 })
