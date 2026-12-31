@@ -8,6 +8,7 @@ import com.fitness.backend.exercise.domain.MeasureType;
 import com.fitness.backend.exercise.repository.ExerciseRepository;
 import com.fitness.backend.workout.domain.ExerciseOrder;
 import com.fitness.backend.workout.domain.ImportedSetTimes;
+import com.fitness.backend.workout.domain.Rir;
 import com.fitness.backend.workout.domain.SessionDuration;
 import com.fitness.backend.workout.domain.WorkoutSession;
 import com.fitness.backend.workout.domain.WorkoutSet;
@@ -158,10 +159,12 @@ public class WorkoutService {
         MeasureType measureType = exercise.getMeasureType();
         validateMeasureInput(measureType, request.weightKg(), request.reps(), request.durationSec());
         validateFailTarget(measureType, request.warmupOrDefault(), request.reps(), request.targetReps());
+        short round = request.roundOrDefault();
+        boolean acceptsRir = Rir.accepts(measureType, round);
+        validateToFailure(acceptsRir, request.targetReps(), request.toFailure());
 
         // 순번은 서버가 매긴다. 클라이언트가 정하게 두면 같은 번호를 두 번 보내
         // 1세트가 두 줄이 된다 — 화면이 세트를 셀 근거가 없어진다. 카드(종목, 회차)마다 센다
-        short round = request.roundOrDefault();
         short setNo = (short) (setRepository.findMaxSetNo(sessionId, request.exerciseId(), round) + 1);
 
         // 측정 유형이 쓰지 않는 값은 담지 않는다. 맨몸 운동에 중량이 들어가면
@@ -174,11 +177,13 @@ public class WorkoutService {
                 measureType.requiresReps() ? toShort(request.reps()) : null,
                 measureType.requiresDuration() ? request.durationSec() : null,
                 request.warmupOrDefault(), toShort(request.targetReps()),
-                measureType.usesBodyWeight() ? request.bodyWeightKg() : null, OffsetDateTime.now(clock),
+                measureType.usesBodyWeight() ? request.bodyWeightKg() : null,
+                acceptsRir && request.manualRir() != null ? request.manualRir().value() : null,
+                acceptsRir && Boolean.TRUE.equals(request.toFailure()), OffsetDateTime.now(clock),
                 request.clientSetId()) == 1;
         WorkoutSet saved = setRepository.findBySessionIdAndClientSetId(sessionId, request.clientSetId())
                 .orElseThrow(() -> new IllegalStateException("방금 저장한 세트가 없다"));
-        return new SetSaveResult(SetResponse.of(saved, exercise.getNameKo()), created);
+        return new SetSaveResult(SetResponse.of(saved, exercise.getNameKo(), measureType), created);
     }
 
     /**
@@ -270,9 +275,10 @@ public class WorkoutService {
                 }
                 short setNo = (short) (setRepository.findMaxSetNo(session.getId(), exercise.getId(),
                         round.shortValue()) + 1);
+                // 일지의 실패가 정말 한계까지 한 것인지 알 수 없어 RIR은 비워 둔다(결정 기록 D-44)
                 added += setRepository.insertIfAbsent(session.getId(), exercise.getId(), round.shortValue(), setNo,
                         set.weightFor(measureType), set.repsFor(measureType), set.durationFor(measureType),
-                        set.warmup(), set.targetFor(measureType), null, recordedAt,
+                        set.warmup(), set.targetFor(measureType), null, null, false, recordedAt,
                         set.idToSave(placement.addedCopy()));
             }
             // 전에 가져온 일지라 넣은 세트가 없어도 시간이 비어 있으면 채운다 — 회차마다 시간을 두기 전(V26)에 가져온 기록이다
@@ -541,6 +547,10 @@ public class WorkoutService {
         if (!warmup && target != null && (reps == null || reps >= target)) {
             throw new ApiException(ErrorCode.INVALID_MEASURE_INPUT, "실패 세트는 해낸 횟수가 목표보다 적어야 합니다.");
         }
+        boolean acceptsRir = Rir.accepts(measureType, set.getRoundNo());
+        validateToFailure(acceptsRir, warmup ? null : target, request.toFailure());
+
+        boolean usedManualRir = set.usesManualRir(measureType);
         set.modify(measureType.acceptsWeight() ? request.weightKg() : null,
                 measureType.requiresReps() ? toShort(request.reps()) : null,
                 measureType.requiresDuration() ? request.durationSec() : null,
@@ -548,7 +558,14 @@ public class WorkoutService {
         if (measureType.usesBodyWeight()) {
             set.changeBodyWeight(request.bodyWeightKg());
         }
-        return SetResponse.of(set, exercise.getNameKo());
+        if (acceptsRir && Boolean.TRUE.equals(request.toFailure())) {
+            set.markToFailure();
+        }
+        // 실패·워밍업인 채로는 바꾸지 않는다. 화면에 보이지 않는 값이라, 바뀐 줄 모르다가 일반 세트로 되돌릴 때 드러난다
+        if (request.manualRir() != null && (usedManualRir || set.usesManualRir(measureType))) {
+            set.changeManualRir(request.manualRir().value());
+        }
+        return SetResponse.of(set, exercise.getNameKo(), measureType);
     }
 
     /**
@@ -641,6 +658,13 @@ public class WorkoutService {
         }
     }
 
+    /** 실패로 표시할 수 있는지. RIR을 두지 않는 세트(시간 종목·GTG)는 표시를 쓰지 않으므로 묻지 않는다 */
+    private static void validateToFailure(boolean acceptsRir, Integer targetReps, Boolean toFailure) {
+        if (acceptsRir && targetReps == null && Boolean.TRUE.equals(toFailure)) {
+            throw new ApiException(ErrorCode.INVALID_MEASURE_INPUT, "실패 세트가 아니면 실패로 표시할 수 없습니다.");
+        }
+    }
+
     /** 회차마다 첫 세트 시각과 운동 시간. 세트가 있는 회차만, 회차 순서대로(GTG는 맨 뒤, 시각·시간 없음) */
     private List<RoundTimes> roundTimes(WorkoutSession session, List<WorkoutSet> sets) {
         Map<Integer, List<WorkoutSet>> byRound = new TreeMap<>(Comparator.comparingInt(ExerciseOrder::roundRank));
@@ -688,10 +712,9 @@ public class WorkoutService {
     }
 
     private SetResponse toSetResponse(WorkoutSet set) {
-        String name = exerciseRepository.findById(set.getExerciseId())
-                .map(Exercise::getNameKo)
-                .orElse(null);
-        return SetResponse.of(set, name);
+        Exercise exercise = exerciseRepository.findById(set.getExerciseId()).orElse(null);
+        return SetResponse.of(set, exercise == null ? null : exercise.getNameKo(),
+                exercise == null ? null : exercise.getMeasureType());
     }
 
     /**
@@ -717,11 +740,12 @@ public class WorkoutService {
                 .map(cardSets -> {
                     WorkoutSet first = cardSets.get(0);
                     Exercise exercise = exercises.get(first.getExerciseId());
+                    MeasureType measureType = exercise == null ? null : exercise.getMeasureType();
                     return new ExerciseGroup(first.getExerciseId(), first.getRoundNo(),
                             exercise == null ? null : exercise.getNameKo(),
                             exercise == null ? null : exercise.getNameEn(),
-                            exercise == null ? null : exercise.getMeasureType(),
-                            cardSets.stream().map(SetInGroup::of).toList());
+                            measureType,
+                            cardSets.stream().map(set -> SetInGroup.of(set, measureType)).toList());
                 })
                 .toList(), group -> ExerciseOrder.key(group.exerciseId(), group.round()), session.getCardOrder());
         // 안정 정렬 — 회차 안의 순서는 그대로. GTG는 맨 뒤

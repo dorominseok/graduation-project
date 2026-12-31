@@ -31,10 +31,12 @@ public interface WorkoutSetRepository extends JpaRepository<WorkoutSet, Long> {
     @Modifying
     @Query(value = """
             insert into workout_sets (session_id, exercise_id, round_no, set_no, weight_kg, reps, duration_sec,
-                                      is_warmup, target_reps, body_weight_kg, recorded_at, client_set_id)
+                                      is_warmup, target_reps, body_weight_kg, manual_rir, to_failure, recorded_at,
+                                      client_set_id)
             values (:sessionId, :exerciseId, :roundNo, :setNo, cast(:weightKg as numeric), cast(:reps as smallint),
                     cast(:durationSec as integer), :isWarmup, cast(:targetReps as smallint),
-                    cast(:bodyWeightKg as numeric), :recordedAt, :clientSetId)
+                    cast(:bodyWeightKg as numeric), cast(:manualRir as smallint), :toFailure, :recordedAt,
+                    :clientSetId)
             on conflict (session_id, client_set_id) do nothing
             """, nativeQuery = true)
     int insertIfAbsent(@Param("sessionId") Long sessionId,
@@ -47,6 +49,8 @@ public interface WorkoutSetRepository extends JpaRepository<WorkoutSet, Long> {
                        @Param("isWarmup") boolean isWarmup,
                        @Param("targetReps") Short targetReps,
                        @Param("bodyWeightKg") BigDecimal bodyWeightKg,
+                       @Param("manualRir") Short manualRir,
+                       @Param("toFailure") boolean toFailure,
                        @Param("recordedAt") OffsetDateTime recordedAt,
                        @Param("clientSetId") UUID clientSetId);
 

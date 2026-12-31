@@ -471,7 +471,7 @@ class ImportedTrainingTimeTest {
         long session = workoutService.openDay(user, new OpenDayRequest(D.plusDays(day))).session().id();
         for (int i = 0; i < count; i++) {
             workoutService.addSet(user, session, new CreateSetRequest(UUID.randomUUID(), exerciseId(name),
-                    new BigDecimal("60"), 10, null, false, null, round, null));
+                    new BigDecimal("60"), 10, null, false, null, round, null, null, null));
         }
     }
 

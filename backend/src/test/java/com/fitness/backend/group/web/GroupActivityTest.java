@@ -1,5 +1,6 @@
 package com.fitness.backend.group.web;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -152,6 +153,31 @@ class GroupActivityTest {
         memberDay(owner, younghee, today.minusDays(3))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.session").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("멤버에게는 RIR이 보이지 않는다 — 적은 값도, 실패로 표시했는지도, 적용되는 값도(결정 기록 D-44)")
+    void memberDayHidesRir() throws Exception {
+        long session = liveSession(younghee, 0);
+        for (String fields : new String[] {"\"manualRir\":2", "\"manualRir\":1,\"targetReps\":12,\"toFailure\":true"}) {
+            mvc.perform(post("/api/v1/workout-sessions/" + session + "/sets")
+                            .header(HttpHeaders.AUTHORIZATION, younghee.bearer())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"clientSetId\":\"" + UUID.randomUUID() + "\",\"exerciseId\":" + benchPress
+                                    + ",\"weightKg\":40.0,\"reps\":10," + fields + "}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.effectiveRir").exists());
+        }
+
+        // 전부터 보이던 실패 세트의 목표는 그대로다
+        memberDay(owner, younghee, today).andExpect(status().isOk())
+                .andExpect(jsonPath("$.session.exercises[0].sets.length()").value(2))
+                .andExpect(jsonPath("$.session.exercises[0].sets[1].targetReps").value(12));
+        for (ResultActions seen : new ResultActions[] {memberDay(owner, younghee, today), detail(owner),
+                mvc.perform(get("/api/v1/groups").header(HttpHeaders.AUTHORIZATION, owner.bearer()))}) {
+            assertThat(seen.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8))
+                    .doesNotContainIgnoringCase("rir").doesNotContain("toFailure");
+        }
     }
 
     @Test

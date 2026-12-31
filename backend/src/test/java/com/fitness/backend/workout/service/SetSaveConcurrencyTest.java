@@ -58,7 +58,7 @@ class SetSaveConcurrencyTest {
                 .filter(e -> e.getMeasureType().supportsOneRm())
                 .findFirst().orElseThrow().getId();
         CreateSetRequest request = new CreateSetRequest(
-                UUID.randomUUID(), exerciseId, new BigDecimal("60.0"), 10, null, false, null, null, null);
+                UUID.randomUUID(), exerciseId, new BigDecimal("60.0"), 10, null, false, null, null, null, null, null);
 
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(REQUESTS);
@@ -107,7 +107,8 @@ class SetSaveConcurrencyTest {
             List<Future<SetSaveResult>> futures = new ArrayList<>();
             for (int i = 0; i < 5; i++) {
                 CreateSetRequest request = new CreateSetRequest(
-                        UUID.randomUUID(), exerciseId, new BigDecimal("60.0"), 10, null, false, null, null, null);
+                        UUID.randomUUID(), exerciseId, new BigDecimal("60.0"), 10, null, false, null, null, null,
+                        null, null);
                 futures.add(pool.submit(() -> {
                     start.await();
                     return workoutService.addSet(userId, sessionId, request);

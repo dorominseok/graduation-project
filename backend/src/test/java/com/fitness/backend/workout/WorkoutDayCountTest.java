@@ -269,7 +269,8 @@ class WorkoutDayCountTest {
         BigDecimal weight = exerciseId == pullUp ? null : BigDecimal.valueOf(60);
         for (int i = 0; i < count; i++) {
             workouts.addSet(me, session,
-                    new CreateSetRequest(UUID.randomUUID(), exerciseId, weight, 5, null, warmup, null, round, null));
+                    new CreateSetRequest(UUID.randomUUID(), exerciseId, weight, 5, null, warmup, null, round, null,
+                            null, null));
         }
     }
 

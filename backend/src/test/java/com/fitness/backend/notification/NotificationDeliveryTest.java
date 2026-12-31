@@ -261,7 +261,7 @@ class NotificationDeliveryTest {
     private void addSet(Long user, LocalDate day, int round, boolean warmup) {
         Long session = workoutService.openDay(user, new OpenDayRequest(day)).session().id();
         workoutService.addSet(user, session, new CreateSetRequest(UUID.randomUUID(), benchPress(), BigDecimal.valueOf(40), 10,
-                null, warmup, null, round, null));
+                null, warmup, null, round, null, null, null));
     }
 
     private long benchPress() {
@@ -275,7 +275,7 @@ class NotificationDeliveryTest {
         long bench = benchPress();
         for (int i = 0; i < count; i++) {
             workoutService.addSet(user, session, new CreateSetRequest(UUID.randomUUID(), bench, BigDecimal.valueOf(40), 10,
-                    null, false, null, null, null));
+                    null, false, null, null, null, null, null));
         }
         return session;
     }

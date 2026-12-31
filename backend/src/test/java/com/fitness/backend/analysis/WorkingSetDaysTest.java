@@ -150,7 +150,7 @@ class WorkingSetDaysTest {
     @DisplayName("실패 세트만 있어도, 가져온 드롭 세트만 있어도 본세트를 한 날이다")
     void failAndDropSetsAreWorkingSets() {
         workouts.addSet(me, open(0), new CreateSetRequest(
-                UUID.randomUUID(), bench, BigDecimal.valueOf(60), 7, null, false, 10, 1, null));
+                UUID.randomUUID(), bench, BigDecimal.valueOf(60), 7, null, false, 10, 1, null, null, null));
         journal(2, "1", squat, SetKind.DROP, SetKind.DROP);
 
         assertThat(volume().confidence().workoutDayCount()).isEqualTo(2);
@@ -217,11 +217,11 @@ class WorkingSetDaysTest {
         sets(0, bench, 1, false, 6);
         assertThat(volume().basisDays()).isEqualTo(14);
 
-        workouts.updateSet(me, open(13), first, new UpdateSetRequest(null, null, null, true, null, null));
+        workouts.updateSet(me, open(13), first, new UpdateSetRequest(null, null, null, true, null, null, null, null));
         assertThat(volume().basisDays()).isEqualTo(7);
         assertThat(volume().confidence().workoutDayCount()).isEqualTo(1);
 
-        workouts.updateSet(me, open(13), first, new UpdateSetRequest(null, null, null, false, null, null));
+        workouts.updateSet(me, open(13), first, new UpdateSetRequest(null, null, null, false, null, null, null, null));
         workouts.updateSession(me, open(13), new UpdateSessionRequest(null, TODAY.minusDays(9), null, null, null));
         assertThat(volume().basisDays()).isEqualTo(10);
 
@@ -278,7 +278,7 @@ class WorkingSetDaysTest {
         boolean timed = type.equals("TIME");
         BigDecimal weight = type.equals("BODYWEIGHT_REPS") || timed ? null : BigDecimal.valueOf(20);
         return workouts.addSet(me, open(ago), new CreateSetRequest(UUID.randomUUID(), exerciseId, weight,
-                timed ? null : 5, timed ? 60 : null, warmup, null, round, null)).set().id();
+                timed ? null : 5, timed ? 60 : null, warmup, null, round, null, null, null)).set().id();
     }
 
     private void journal(int ago, String number, long exerciseId, SetKind... kinds) {
