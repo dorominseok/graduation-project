@@ -35,6 +35,7 @@
 > 개정: 2026-12-28 코드 리뷰 — 늦게 저장되는 옛 요청을 막는 것을 후속 과제로 올림(결정 기록 D-41). 9.1·11.6. **API는 그대로**
 > 개정: 2026-12-28 — 루틴을 고칠 때 보던 값을 함께 보낸다(결정 기록 D-43). 11.6 `expectedExerciseIds`·`expectedPlannedSets`, 11.7 `?expectedExerciseId`, 오류 코드 `ROUTINE_ITEM_CHANGED`(409). 모두 선택이라 보내지 않던 화면은 전처럼 된다. 엔드포인트 수와 DB는 그대로
 > 추가: 2026-12-31 — 세트별 RIR(V27, 결정 기록 D-44, 「RIR_피로도_회복_설계서」 2장). 6.4 · 6.11 `manualRir` · `toFailure`, 6.4 · 6.5 · 6.11 응답의 세트에 `manualRir` · `toFailure` · `effectiveRir`. 모두 선택이라 보내지 않던 화면은 전처럼 된다. 직전 기록 · 종목 기록 · 그룹에는 없다. 엔드포인트 수는 그대로
+> 추가: 2026-12-31 — RIR 설정 둘과 지난 기록의 RIR(V28, 결정 기록 D-47\~D-49, 「RIR_피로도_회복_설계서」 4장). 4.5 · 4.6 `rirQuickInput` · `rirLastReference`, 5.5 · 5.8 세트의 `effectiveRir`. 모두 더한 칸이라 읽지 않거나 보내지 않던 화면은 전처럼 된다. 그룹에는 없다. 엔드포인트 수는 그대로
 > 개정: 2026-12-25 코드 리뷰 — 가져오기가 직접 고친 하루 시간을 지우지 않고, 번호 없던 기록과 일부만 같으면 묻고, 한 회차에 합쳐진 옛 일지들의 시간을 합으로 채운다(결정 기록 D-30). 6.9, 13.2
 > 개정: 2026-12-25 코드 리뷰 — 한 글에 되풀이된 일지(결정 기록 D-31). 13.1 `repeated`·`days[].conflict`·번호가 같은데 내용이 다르면 `400`·읽는 규칙, 13.2 번호 없는 같은 날짜·운동 시간이 다르거나 어느 회차인지 모르면 `409`
 > 개정: 2026-12-26 가져온 세트의 운동 시각(결정 기록 D-32) — 8.6 `trainedAt`이 정오가 아니라 그날 18시, 그날 오전에 가져왔으면 가져온 시각. `trainedAt`·`recoveredAt`은 언제 물어도 같고, 오늘 18시로 본 기록은 18시 전에 아직 오지 않은 시각일 수 있다(전에는 묻는 시각으로 잘랐다). 11장 루틴의 회복 제외도 같다. 13.2 저장 시각은 그대로. 필드·엔드포인트는 그대로
@@ -339,7 +340,7 @@ Authorization: Bearer {accessToken}
 | POST | `/auth/refresh` | 액세스 토큰 재발급 (리프레시 쿠키 사용) | 쿠키 |
 | POST | `/auth/logout` | 로그아웃 (리프레시 토큰 폐기) | ✔ |
 | GET | `/users/me` | 내 프로필 조회 | ✔ |
-| PATCH | `/users/me` | 닉네임 수정 | ✔ |
+| PATCH | `/users/me` | 닉네임 · 몸무게 · RIR 설정 수정 | ✔ |
 | PATCH | `/users/me/password` | 비밀번호 변경 (현재 비밀번호 확인) | ✔ |
 | DELETE | `/users/me` | **회원 탈퇴** (계정·기록 전부 삭제) | ✔ |
 
@@ -567,17 +568,20 @@ Authorization: Bearer {accessToken}
     "google": false
   },
   "createdAt": "2026-09-01T09:12:00+09:00",
-  "bodyWeightKg": 72.0
+  "bodyWeightKg": 72.0,
+  "rirQuickInput": true,
+  "rirLastReference": false
 }
 ```
 
+- `rirQuickInput`(휴식 중 RIR 빠른 입력)과 `rirLastReference`(직전 RIR 참고)는 기록 화면의 설정이다(2026-12-31, V28, 결정 기록 D-48). 늘 있고 `null`이 아니다. 정한 적이 없으면 `true` · `false`다. 칸이 없는 응답은 이 설정이 없는 서버이고, 화면은 그 두 값으로 보고 설정 묶음을 숨긴다. 본인에게만 준다 — 그룹 응답에는 없다.
 - `bodyWeightKg`는 마지막으로 적은 몸무게다(2026-12-02, V25, 결정 기록 D-26). 지금 하는 운동에서 맨몸·어시스트 종목 카드의 체중 칸을 채운다. 지난 기록의 계산이나 새 세트에는 쓰지 않는다(D-33). 적은 적이 없으면 `null`.
 - `loginMethods`는 이 계정으로 로그인하는 방법이다(LOG-37). 구글로만 가입하면 `password: false`이고, 화면은 비밀번호 변경을 숨기고 탈퇴 확인을 구글로 받는다(4.7). 이메일로 가입한 뒤 같은 이메일의 구글로 들어오면 둘 다 `true`다.
 - 훈련 목표(`profile.goal`)는 2026-11-06에 지웠다(LOG-46). 응답에 `profile` 객체가 없다.
 
 ### 4.6 PATCH /users/me
 
-부분 수정. 바꿀 수 있는 항목은 `nickname`과 `bodyWeightKg`이고, 보내지 않으면 그대로 둔다.
+부분 수정. 바꿀 수 있는 항목은 `nickname` · `bodyWeightKg` · `rirQuickInput` · `rirLastReference`이고, 보내지 않으면 그대로 둔다. **보낸 칸만 저장한다**(D-48) — 두 기기에서 서로 다른 칸을 겹쳐 고쳐도 둘 다 남는다.
 
 **요청 (예)**
 
@@ -591,6 +595,7 @@ Authorization: Bearer {accessToken}
 |---|---|
 | `nickname` | 1\~50자. 공백만으로는 안 된다(가입과 같다) |
 | `bodyWeightKg` | 20\~300(소수 둘째 자리까지). 기록 화면의 체중 칸이 지금 하는 운동일 때만 보낸다(D-26·D-33). 지우는 방법은 없다 |
+| `rirQuickInput` · `rirLastReference` | `true` · `false`. 하나만 보내도 된다. `null`은 보내지 않은 것과 같다. 적어 둔 RIR은 바뀌지 않는다 |
 
 **응답 `200 OK`** — 4.5와 동일한 전체 프로필.
 
@@ -867,9 +872,9 @@ Authorization: Bearer {accessToken}
   "sessionId": 41,
   "performedOn": "2026-08-28",
   "sets": [
-    { "setNo": 1, "weightKg": 60.0, "reps": 12, "durationSec": null, "isWarmup": true },
-    { "setNo": 2, "weightKg": 70.0, "reps": 10, "durationSec": null, "isWarmup": false },
-    { "setNo": 3, "weightKg": 70.0, "reps": 9,  "durationSec": null, "isWarmup": false }
+    { "setNo": 1, "weightKg": 60.0, "reps": 12, "durationSec": null, "isWarmup": true, "targetReps": null, "bodyWeightKg": null, "effectiveRir": null },
+    { "setNo": 2, "weightKg": 70.0, "reps": 10, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null, "effectiveRir": 2 },
+    { "setNo": 3, "weightKg": 70.0, "reps": 9,  "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null, "effectiveRir": 1 }
   ]
 }
 ```
@@ -880,6 +885,7 @@ Authorization: Bearer {accessToken}
 | `sessionId` / `performedOn` | 어느 기록에서 가져왔는지. "8/28 기록에서 채움" 같은 근거 표기에 쓸 수 있다 |
 | `sets[]` | **저장 순서**(`recordedAt`, 같으면 id) — 기록 상세(6.5)와 같다. 2026-12-25 전에는 `setNo` 오름차순이라 세트를 지운 뒤 더하면 순서가 뒤집힐 수 있었다 |
 | `sets[].setNo` | 참고용 표시값이다. 삭제로 구멍이 있을 수 있으며(6.12), 새 기록의 `setNo`는 저장 시점에 서버가 새로 부여한다 |
+| `sets[].effectiveRir` | 그 세트에 적용되는 RIR(2026-12-31, D-47). 0\~4이고 4는 4회 이상, 모르면 `null`이다. 직전 RIR 참고로 **보이기만** 하고 새 세트에 채우지 않는다. 정하는 규칙은 6.4와 같고, 직접 적은 값(`manualRir`)과 실패 표시(`toFailure`)는 싣지 않는다 |
 
 > 세트에 `id`를 담지 않는다. 새 기록에 채워 넣을 참조값이지 편집 대상 행이 아니기 때문이다. 프리필된 행은 완료 체크 시점에 `POST /workout-sessions/{id}/sets`로 새로 저장된다(LOG-05).
 
@@ -992,10 +998,10 @@ Authorization: Bearer {accessToken}
   "sessionId": 41,
   "performedOn": "2026-10-23",
   "sets": [
-    { "round": 1, "setNo": 1, "weightKg": 20.0, "reps": 15, "durationSec": null, "isWarmup": true, "targetReps": null, "bodyWeightKg": null },
-    { "round": 1, "setNo": 2, "weightKg": 35.0, "reps": 12, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null },
-    { "round": 2, "setNo": 1, "weightKg": 40.0, "reps": 8, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null },
-    { "round": 0, "setNo": 1, "weightKg": 15.0, "reps": 5, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null }
+    { "round": 1, "setNo": 1, "weightKg": 20.0, "reps": 15, "durationSec": null, "isWarmup": true, "targetReps": null, "bodyWeightKg": null, "effectiveRir": null },
+    { "round": 1, "setNo": 2, "weightKg": 35.0, "reps": 12, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null, "effectiveRir": 3 },
+    { "round": 2, "setNo": 1, "weightKg": 40.0, "reps": 8, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null, "effectiveRir": 1 },
+    { "round": 0, "setNo": 1, "weightKg": 15.0, "reps": 5, "durationSec": null, "isWarmup": false, "targetReps": null, "bodyWeightKg": null, "effectiveRir": null }
   ]
 }
 ```
@@ -1006,6 +1012,7 @@ Authorization: Bearer {accessToken}
 | `sets[]` | 5.5의 세트에 `round`를 더한 모양. 일반 회차는 번호 순이고 **GTG는 맨 뒤**(6.5와 같다), 회차 안은 저장 순서. 워밍업도 담고 `isWarmup`으로 구분한다 |
 | `sets[].round` | 하루 기록 안의 회차. **0은 GTG**(2026-12-26, D-34). 가운데 회차를 지웠으면 1·3처럼 빈 번호가 있다 |
 | `sets[].setNo` | 회차마다 따로 매긴 참고용 번호라 하루 안에서 겹친다. 화면은 이 값을 쓰지 않고 회차마다 1부터 다시 매긴다 |
+| `sets[].effectiveRir` | 5.5와 같다. 화면은 횟수 아래에 "RIR 3"으로 적고, `null`이면 비운다(2026-12-31, D-49). 워밍업과 GTG는 늘 `null`이다 |
 
 > 화면은 회차가 둘 이상인 날만 카드 안을 회차로 나눈다. 회차가 하나면 나누지 않고, 1회차가 아닐 때만 날짜 옆에 "· 2회차", "· GTG"로 적는다(D-34). `round`가 없는 응답은 1회차로 본다.
 
