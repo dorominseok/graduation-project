@@ -9,6 +9,9 @@
 /** 이미지 배율. 화면 폭 390이면 780px 너비 — 휴대폰 사진으로 선명하다 */
 const PIXEL_RATIO = 2
 
+/** 열리지 않는 그림 자리에 넣는 1×1 투명 그림 */
+const EMPTY_PICTURE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
+
 /** "U+AC00-D7A3, U+0041, U+4??" → 범위들. 없으면 전체 */
 function parseUnicodeRange(value: string): Array<[number, number]> {
   return value
@@ -46,7 +49,7 @@ async function toDataUrl(url: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result as string)
-    reader.onerror = () => reject(reader.error ?? new Error('글꼴을 읽지 못했어요'))
+    reader.onerror = () => reject(reader.error ?? new Error('파일을 읽지 못했어요'))
     reader.readAsDataURL(blob)
   })
 }
@@ -91,11 +94,34 @@ async function fontCssFor(node: HTMLElement): Promise<string> {
 }
 
 /**
+ * 종목 그림을 data URL로 바꿔 넣는다. 열리지 않는 그림은 화면에서처럼({@code hideOnError}) 자리만 비우고 나머지로 만든다.
+ *
+ * <p>그림 파일이 없는 종목이 있고, 없는 파일의 주소에는 서버가 화면 파일(index.html)을 200으로 준다. 받는 데 성공해도 그림이
+ * 아닐 수 있어 열어 본다. 라이브러리에 맡기면 하나만 열리지 않아도 전체가 실패하고, 한 번 받지 못한 그림은 앱을 다시 열 때까지
+ * 다시 받지 않는다.
+ */
+export async function embedPictures(node: HTMLElement, load = toDataUrl): Promise<void> {
+  await Promise.all(
+    Array.from(node.querySelectorAll('img'), async (image) => {
+      try {
+        image.src = await load(image.src)
+        // 화면 밖이라 그대로 두면 열지 않는다
+        image.loading = 'eager'
+        await image.decode()
+      } catch {
+        image.src = EMPTY_PICTURE
+        image.style.visibility = 'hidden'
+      }
+    }),
+  )
+}
+
+/**
  * 요소를 PNG로. 요소는 화면 밖(왼쪽 멀리)에 그려 둔 것이라, 이미지 안에서는 제자리에 놓는다.
  */
 export async function renderJournalImage(node: HTMLElement): Promise<Blob> {
   // 저장을 누를 때만 쓰는 라이브러리라 그때 불러온다 — 첫 화면 꾸러미에 넣지 않는다
-  const [{ toBlob }, fontEmbedCSS] = await Promise.all([import('html-to-image'), fontCssFor(node)])
+  const [{ toBlob }, fontEmbedCSS] = await Promise.all([import('html-to-image'), fontCssFor(node), embedPictures(node)])
   const blob = await toBlob(node, {
     pixelRatio: PIXEL_RATIO,
     fontEmbedCSS,
