@@ -3,7 +3,7 @@
   left: var(--space-16);
   right: var(--space-16);
   /* 기록 화면 아래의 카드가 이보다 높으면 그 위로 올라간다 */
-  bottom: max(calc(var(--tabbar-height) + var(--space-12)), calc(var(--dock-h, 0px) + var(--space-20)));
+  bottom: max(calc(var(--tabbar-height) + var(--space-12)), calc(var(--dock-h, 0px) + var(--space-8)));
   z-index: 90;
   display: flex;
   flex-direction: column;

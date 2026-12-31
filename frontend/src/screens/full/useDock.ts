@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'reac
 import { PressGuard } from './pressGuard'
 import type { Place } from './pressGuard'
 
-/** 카드의 위와 목록 사이, 카드의 아래와 화면 끝 사이를 더한 틈 */
-const GAP_PX = 36
+/** 카드의 위와 목록 사이의 틈 */
+const GAP_PX = 24
 /** 이보다 작게 움직인 것은 바뀐 것으로 보지 않는다 */
 const SAME_PX = 1
 /**
@@ -27,8 +27,9 @@ function changedPlaces(before: DOMRect | null, after: DOMRect | null): Place[] {
  * 기록 화면 아래에 뜬 카드. 휴식 타이머 위에 RIR 빠른 입력과 저장 실패 안내가 붙었다 떨어져서 키가 그때그때 다르다.
  *
  * <ul>
- *   <li>높이를 CSS에 알린다({@code --dock-h}). 알림이 그 위로 올라가고, 칸을 고를 때 카드에 가리지 않는다.</li>
- *   <li>목록 끝의 여백을 높이에 맞춘다({@code --dock-space}). 줄일 때 목록이 밀려 내려오지 않게, 보고 있는 만큼은 남겼다가
+ *   <li>화면 아래에서 카드의 위까지를 CSS에 알린다({@code --dock-h}). 알림이 그 위로 올라간다. 카드의 키만 알리면 휴대폰의
+ *       홈 막대(안전 영역)만큼 카드가 올라갔을 때 알림이 카드를 덮는다.</li>
+ *   <li>목록 끝의 여백을 거기에 맞춘다({@code --dock-space}). 줄일 때 목록이 밀려 내려오지 않게, 보고 있는 만큼은 남겼다가
  *       위로 올려 볼 때 거둔다.</li>
  *   <li>카드가 자라거나 키보드가 올라와 치던 칸을 덮으면 그만큼만 올린다. 그 밖에는 화면을 움직이지 않는다.</li>
  *   <li>누르는 사이 뜻이 바뀐 자리의 탭을 막는다({@link PressGuard}).</li>
@@ -38,6 +39,8 @@ class Dock {
   private node: HTMLElement | null = null
   private rect: DOMRect | null = null
   private scenes: string[] = []
+  /** 화면 아래에서 카드의 위까지. 카드가 없으면 0 */
+  private rise = 0
   private space = 0
   private readonly guard = new PressGuard()
   private readonly sizes = new ResizeObserver(() => this.measure())
@@ -84,28 +87,29 @@ class Dock {
       for (const name of ['--dock-h', '--dock-space']) document.documentElement.style.removeProperty(name)
       this.rect = null
       this.scenes = []
+      this.rise = 0
       this.space = 0
     }
   }
 
-  /** 그릴 때마다, 그리고 카드의 크기가 바뀔 때마다 */
+  /** 그릴 때마다, 그리고 카드나 화면의 크기가 바뀔 때마다 */
   measure() {
     const rect = this.node?.getBoundingClientRect() ?? null
     const scenes = [...(this.node?.querySelectorAll<HTMLElement>('[data-press]') ?? [])].map((part) => part.dataset.press ?? '')
     const isNew = (scene: string) => !this.scenes.includes(scene)
     this.guard.changed(changedPlaces(this.rect, rect), scenes.filter(isNew), performance.now())
-    const height = Math.round(rect?.height ?? 0)
-    const isSame = height === Math.round(this.rect?.height ?? 0)
+    const rise = this.node && rect && rect.height > 0 ? (this.node.offsetParent?.clientHeight ?? 0) - this.node.offsetTop : 0
+    const isSame = rise === this.rise
     this.rect = rect
     this.scenes = scenes
-    if (!isSame) document.documentElement.style.setProperty('--dock-h', `${height}px`)
+    this.rise = rise
+    if (!isSame) document.documentElement.style.setProperty('--dock-h', `${rise}px`)
     this.fitSpace()
     if (!isSame) this.showTyping()
   }
 
   private fitSpace() {
-    const height = Math.round(this.rect?.height ?? 0)
-    const wanted = height > 0 ? height + GAP_PX : 0
+    const wanted = this.rise > 0 ? this.rise + GAP_PX : 0
     if (wanted === this.space) return
     const list = document.querySelector('[data-above-dock]')
     // 지금 보고 있는 여백. 맨 위에 있으면 줄어도 움직이지 않는다
