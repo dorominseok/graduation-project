@@ -1,5 +1,8 @@
 package com.fitness.backend.workout.web;
 
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -63,6 +66,63 @@ class LastPerformanceApiTest {
                 .andExpect(jsonPath("$.sets[1].weightKg").value(70.0))
                 // 새 기록에 채워 넣을 참조값이라 세트 id는 담지 않는다.
                 .andExpect(jsonPath("$.sets[0].id").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("세트마다 적용되는 RIR을 준다 — 모르면 null이고 0과 다르다. 적은 값인지 실패로 표시했는지는 주지 않는다")
+    void effectiveRirOfLastSets() throws Exception {
+        long sessionId = openDay(LocalDate.now().minusDays(1));
+        rirSets(sessionId, benchPress, 1);
+
+        expectRir("/last-performance", "$.sets", benchPress);
+        expectRir("/history", "$.content[0].sets", benchPress);
+    }
+
+    @Test
+    @DisplayName("GTG와 시간 종목의 RIR은 없다. 여러 회차면 직전 기록은 마지막 회차의 것만 준다")
+    void effectiveRirByRoundAndMeasure() throws Exception {
+        long sessionId = openDay(LocalDate.now().minusDays(1));
+        postSet(sessionId, rirSet(benchPress, 1, "\"manualRir\":4")).andExpect(status().isCreated());
+        rirSets(sessionId, benchPress, 2);
+        postSet(sessionId, rirSet(benchPress, 0, "\"manualRir\":1")).andExpect(status().isCreated());
+        long plank = exerciseIdOf("플랭크");
+        postSet(sessionId, "{\"clientSetId\":\"" + UUID.randomUUID() + "\",\"exerciseId\":" + plank
+                + ",\"durationSec\":60,\"manualRir\":1}").andExpect(status().isCreated());
+
+        expectRir("/last-performance", "$.sets", benchPress);
+        record(benchPress, "/last-performance?gtg=true").andExpect(jsonPath("$.sets[*].effectiveRir", contains(nullValue())));
+        record(plank, "/last-performance").andExpect(jsonPath("$.sets[*].effectiveRir", contains(nullValue())));
+        record(plank, "/history").andExpect(jsonPath("$.content[0].sets[*].effectiveRir", contains(nullValue())));
+        record(benchPress, "/history").andExpect(jsonPath("$.content[0].sets[0].effectiveRir").value(4))
+                .andExpect(jsonPath("$.content[0].sets[-1].round").value(0))
+                .andExpect(jsonPath("$.content[0].sets[-1].effectiveRir").value(nullValue()));
+    }
+
+    /** 워밍업, 2, 적지 않음, 직접 0, 4, 실패로 표시(적어 둔 3은 적용되지 않음), 표시하지 않은 예전 실패 */
+    private void rirSets(long sessionId, long exerciseId, int round) throws Exception {
+        for (String fields : new String[] {"\"isWarmup\":true,\"manualRir\":3", "\"manualRir\":2", "\"manualRir\":null",
+                "\"manualRir\":0", "\"manualRir\":4", "\"targetReps\":12,\"toFailure\":true,\"manualRir\":3",
+                "\"targetReps\":12"}) {
+            postSet(sessionId, rirSet(exerciseId, round, fields)).andExpect(status().isCreated());
+        }
+    }
+
+    private void expectRir(String path, String sets, long exerciseId) throws Exception {
+        record(exerciseId, path).andExpect(status().isOk())
+                .andExpect(jsonPath(sets + "[*].effectiveRir", contains(nullValue(), is(2), nullValue(), is(0), is(4), is(0),
+                        nullValue())))
+                .andExpect(jsonPath(sets + "[*].manualRir").isEmpty())
+                .andExpect(jsonPath(sets + "[*].toFailure").isEmpty());
+    }
+
+    private String rirSet(long exerciseId, int round, String fields) {
+        return "{\"clientSetId\":\"" + UUID.randomUUID() + "\",\"exerciseId\":" + exerciseId
+                + ",\"weightKg\":60,\"reps\":10,\"round\":" + round + "," + fields + "}";
+    }
+
+    private ResultActions record(long exerciseId, String path) throws Exception {
+        return mvc.perform(get("/api/v1/exercises/" + exerciseId + path)
+                .header(HttpHeaders.AUTHORIZATION, bearer));
     }
 
     @Test

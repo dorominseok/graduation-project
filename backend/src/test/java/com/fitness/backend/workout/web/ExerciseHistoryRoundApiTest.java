@@ -163,7 +163,7 @@ class ExerciseHistoryRoundApiTest {
 
         String last = read("/api/v1/exercises/" + bench + "/last-performance");
         assertThat(((Map<String, Object>) JsonPath.read(last, "$.sets[0]")).keySet()).containsExactlyInAnyOrder(
-                "setNo", "weightKg", "reps", "durationSec", "isWarmup", "targetReps", "bodyWeightKg");
+                "setNo", "weightKg", "reps", "durationSec", "isWarmup", "targetReps", "bodyWeightKg", "effectiveRir");
         assertThat((List<Double>) JsonPath.read(last, "$.sets[*].weightKg")).containsExactly(80.0);
         assertThat((List<Double>) JsonPath.read(
                 read("/api/v1/exercises/" + bench + "/last-performance?gtg=true"), "$.sets[*].weightKg")).containsExactly(20.0);

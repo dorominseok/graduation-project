@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -47,6 +48,7 @@ import tools.jackson.databind.ObjectMapper;
 class SetRirApiTest {
 
     private static final String MARK = "\"toFailure\":true";
+    private static final String EFFECTIVE = "\"effectiveRir\":(null|\\d)";
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper om;
@@ -328,14 +330,16 @@ class SetRirApiTest {
     // ── 다른 기능
 
     @Test
-    @DisplayName("RIR을 적거나 고쳐도 분석·통계·목록·종목 기록의 응답은 그대로다")
+    @DisplayName("RIR을 적거나 고쳐도 분석·통계·목록의 응답은 그대로다. 종목 기록과 직전 기록은 적용되는 RIR만 바뀐다")
     void otherResponsesUnchanged() throws Exception {
         List<JsonNode> all = List.of(normal("null"), normal("null"), legacyFailure());
         List<String> paths = List.of("/api/v1/analysis/muscle-volume", "/api/v1/analysis/balance",
                 "/api/v1/analysis/recovery", "/api/v1/stats/one-rm-trend?exerciseId=" + bench,
-                "/api/v1/stats/session-intensity/" + session, "/api/v1/workout-sessions",
-                "/api/v1/exercises/" + bench + "/last-performance", "/api/v1/exercises/" + bench + "/history");
+                "/api/v1/stats/session-intensity/" + session, "/api/v1/workout-sessions");
+        List<String> records = List.of("/api/v1/exercises/" + bench + "/last-performance",
+                "/api/v1/exercises/" + bench + "/history");
         List<String> before = bodies(paths);
+        List<String> recordsBefore = bodies(records);
 
         edit(all.get(0), "{\"manualRir\":0}");
         edit(all.get(1), "{\"manualRir\":4}");
@@ -343,6 +347,17 @@ class SetRirApiTest {
 
         assertThat(bodies(paths)).isEqualTo(before);
         assertThat(String.join("", before)).doesNotContain("manualRir", "toFailure", "effectiveRir");
+        List<String> recordsAfter = bodies(records);
+        for (int i = 0; i < records.size(); i++) {
+            assertThat(rirs(recordsBefore.get(i))).containsExactly("null", "null", "null");
+            assertThat(rirs(recordsAfter.get(i))).containsExactly("0", "4", "0");
+            assertThat(recordsAfter.get(i).replaceAll(EFFECTIVE, "")).isEqualTo(recordsBefore.get(i).replaceAll(EFFECTIVE, ""))
+                    .doesNotContain("manualRir", "toFailure");
+        }
+    }
+
+    private static List<String> rirs(String body) {
+        return Pattern.compile(EFFECTIVE).matcher(body).results().map(found -> found.group(1)).toList();
     }
 
     @Test
@@ -369,6 +384,20 @@ class SetRirApiTest {
             assertThat(properties.get("toFailure").get("type").toString()).isEqualTo("\"boolean\"");
             // null일 수 있다는 것과 칸이 없을 수 있다는 것은 다르다. 응답에는 세 칸이 늘 있다
             assertThat(requiredOf(schemas, response)).containsExactlyInAnyOrder("manualRir", "toFailure", "effectiveRir");
+        }
+        for (String response : List.of("LastPerformanceSet", "ExerciseHistorySet")) {
+            JsonNode properties = schemas.get(response).get("properties");
+            assertThat(properties.get("effectiveRir").get("type").toString()).isEqualTo("[\"integer\",\"null\"]");
+            assertThat(properties.has("manualRir") || properties.has("toFailure")).isFalse();
+            assertThat(requiredOf(schemas, response)).containsExactly("effectiveRir");
+        }
+        // 설정 둘은 응답에 늘 있고, 요청에서는 보내지 않아도 된다(결정 기록 D-46)
+        for (String setting : List.of("rirQuickInput", "rirLastReference")) {
+            assertThat(schemas.at("/MeResponse/properties/" + setting + "/type").toString()).isEqualTo("\"boolean\"");
+            assertThat(schemas.at("/UpdateMeRequest/properties/" + setting + "/type").toString())
+                    .isEqualTo("[\"boolean\",\"null\"]");
+            assertThat(requiredOf(schemas, "MeResponse")).contains(setting);
+            assertThat(requiredOf(schemas, "UpdateMeRequest")).doesNotContain(setting);
         }
     }
 

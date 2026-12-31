@@ -1,7 +1,10 @@
 package com.fitness.backend.user.web;
 
+import static io.swagger.v3.oas.annotations.media.Schema.RequiredMode.REQUIRED;
+
 import com.fitness.backend.common.validation.MaxUtf8Bytes;
 import com.fitness.backend.user.domain.User;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -17,14 +20,25 @@ public final class UserDtos {
     private UserDtos() {
     }
 
-    /** 프로필 응답. 계정 정보와 로그인 방법, 마지막으로 적은 몸무게(없으면 null, 결정 기록 D-26) */
+    private static final String RIR_QUICK_INPUT =
+            "휴식 중 RIR 빠른 입력. 쉬는 동안 휴식 타이머 위에서 방금 한 세트의 RIR을 적는다. 처음에는 true.";
+    private static final String RIR_LAST_REFERENCE =
+            "직전 RIR 참고. RIR을 고르는 자리에 지난번 같은 순서 세트의 RIR을 함께 보인다. 처음에는 false.";
+    private static final String UNCHANGED = " 보내지 않거나 null이면 그대로 둔다. 적어 둔 RIR은 바뀌지 않는다.";
+
+    /**
+     * 프로필 응답. 계정 정보와 로그인 방법, 마지막으로 적은 몸무게(없으면 null, 결정 기록 D-26), 기록 화면의 RIR 설정 둘(D-46).
+     * 본인에게만 준다 — 그룹 응답에는 없다
+     */
     public record MeResponse(Long userId, String email, String nickname,
-                             LoginMethods loginMethods, OffsetDateTime createdAt, BigDecimal bodyWeightKg) {
+                             LoginMethods loginMethods, OffsetDateTime createdAt, BigDecimal bodyWeightKg,
+                             @Schema(description = RIR_QUICK_INPUT, requiredMode = REQUIRED) boolean rirQuickInput,
+                             @Schema(description = RIR_LAST_REFERENCE, requiredMode = REQUIRED) boolean rirLastReference) {
 
         public static MeResponse from(User user) {
             return new MeResponse(user.getId(), user.getEmail(), user.getNickname(),
                     new LoginMethods(user.hasPassword(), user.getGoogleId() != null),
-                    user.getCreatedAt(), user.getBodyWeightKg());
+                    user.getCreatedAt(), user.getBodyWeightKg(), user.isRirQuickInput(), user.isRirLastReference());
         }
     }
 
@@ -36,15 +50,17 @@ public final class UserDtos {
     }
 
     /**
-     * 부분 수정. 닉네임과 몸무게를 바꾼다. 보내지 않으면 그대로 둔다. 닉네임은 가입처럼 공백만은 안 되고, 몸무게는 20~300kg
-     * (기록 화면 맨몸 종목 카드의 체중 칸이 보낸다, 결정 기록 D-26).
+     * 부분 수정. 닉네임·몸무게·RIR 설정을 바꾼다. 보내지 않으면 그대로 둔다. 닉네임은 가입처럼 공백만은 안 되고, 몸무게는
+     * 20~300kg(기록 화면 맨몸 종목 카드의 체중 칸이 보낸다, 결정 기록 D-26). RIR 설정은 하나씩 따로 바꿀 수 있다(D-46).
      */
     public record UpdateMeRequest(
             @Pattern(regexp = "(?s).*\\S.*", message = "공백만으로는 지을 수 없습니다.")
             @Size(min = 1, max = 50, message = "1자 이상 50자 이하여야 합니다.") String nickname,
             @DecimalMin(value = "20", message = "20 이상이어야 합니다.")
             @DecimalMax(value = "300", message = "300 이하여야 합니다.")
-            @Digits(integer = 3, fraction = 2, message = "소수점 두 자리까지 입력할 수 있습니다.") BigDecimal bodyWeightKg) {
+            @Digits(integer = 3, fraction = 2, message = "소수점 두 자리까지 입력할 수 있습니다.") BigDecimal bodyWeightKg,
+            @Schema(description = RIR_QUICK_INPUT + UNCHANGED, types = {"boolean", "null"}) Boolean rirQuickInput,
+            @Schema(description = RIR_LAST_REFERENCE + UNCHANGED, types = {"boolean", "null"}) Boolean rirLastReference) {
     }
 
     /**

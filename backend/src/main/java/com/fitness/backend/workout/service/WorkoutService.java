@@ -416,7 +416,7 @@ public class WorkoutService {
         int lastRound = all.stream().mapToInt(WorkoutSet::getRoundNo).max().orElse(1);
         List<LastPerformanceSet> sets = all.stream()
                 .filter(set -> set.getRoundNo() == lastRound)
-                .map(LastPerformanceSet::of)
+                .map(set -> LastPerformanceSet.of(set, exercise.getMeasureType()))
                 .toList();
 
         return Optional.of(new LastPerformanceResponse(exerciseId, exercise.getNameKo(),
@@ -430,9 +430,8 @@ public class WorkoutService {
      * <p>세트는 페이지의 날들을 한 번에 읽는다. 날마다 읽으면 페이지 크기만큼 쿼리가 나간다.
      */
     public Page<ExerciseHistoryDay> exerciseHistory(Long userId, Long exerciseId, Pageable pageable) {
-        if (exerciseRepository.findVisible(exerciseId, userId).isEmpty()) {
-            throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "종목을 찾을 수 없습니다.");
-        }
+        Exercise exercise = exerciseRepository.findVisible(exerciseId, userId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "종목을 찾을 수 없습니다."));
         Page<WorkoutSession> page = sessionRepository.findPerformed(userId, exerciseId, pageable);
         List<Long> sessionIds = page.getContent().stream().map(WorkoutSession::getId).toList();
         Map<Long, List<ExerciseHistorySet>> setsBySession = sessionIds.isEmpty()
@@ -441,7 +440,7 @@ public class WorkoutService {
                         // 안정 정렬이라 회차 안의 순서는 그대로다
                         .sorted(Comparator.comparingInt(set -> ExerciseOrder.roundRank(set.getRoundNo())))
                         .collect(Collectors.groupingBy(WorkoutSet::getSessionId,
-                                Collectors.mapping(ExerciseHistorySet::of, Collectors.toList())));
+                                Collectors.mapping(set -> ExerciseHistorySet.of(set, exercise.getMeasureType()), Collectors.toList())));
         return page.map(session -> new ExerciseHistoryDay(session.getId(), session.getPerformedOn(),
                 setsBySession.getOrDefault(session.getId(), List.of())));
     }
