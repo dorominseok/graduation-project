@@ -1,0 +1,238 @@
+/* RIR 고르기 — 상세 영역과 줄 아래에서 펼치는 자리가 같은 모양을 쓴다(결정 기록 D-45) */
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: 24px;
+}
+
+.question {
+  font-size: var(--font-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+/* 눈에 띄지 않게, 누르는 자리는 넉넉하게 */
+.clear {
+  position: relative;
+  margin-left: auto;
+  padding: 0 var(--space-4);
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--font-2xs);
+  font-weight: var(--weight-bold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.clear::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px -8px -12px;
+}
+
+.choices {
+  display: flex;
+  gap: var(--space-6);
+}
+
+.choice {
+  composes: g-input from global;
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
+  background: var(--card-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+:global(:root[data-theme='glass']) .choiceOn,
+.choiceOn {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-fill);
+  box-shadow: none;
+}
+
+/* 적으려던 값. 저장된 값(채운 버튼)과 다르게 테두리만 */
+.choiceUnsaved {
+  outline: 2px dashed var(--warn);
+  outline-offset: -2px;
+}
+
+/* 양 끝 버튼의 바로 아래 */
+.ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.ends span {
+  width: calc((100% - 4 * var(--space-6)) / 5);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.unsaved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.unsavedText {
+  flex: 1 1 100%;
+  font-size: var(--font-2xs);
+  font-weight: var(--weight-bold);
+  color: var(--warn);
+}
+
+.unsavedButton {
+  height: 34px;
+  padding: 0 var(--space-12);
+  border: none;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--font-xs);
+  font-weight: var(--weight-heavy);
+}
+
+/* 실패로 표시해 적용된 0 — 고를 것이 없다 */
+.lockRow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+  min-height: 20px;
+}
+
+.lockLabel {
+  flex-shrink: 0;
+  font-size: var(--font-xs);
+  font-weight: var(--weight-bold);
+  color: var(--danger);
+}
+
+.lockNote {
+  font-size: var(--font-2xs);
+  color: var(--text-secondary);
+}
+
+/* 줄 아래에서 펼치는 자리 */
+.strip {
+  margin: 0 var(--space-4) var(--space-12) 44px;
+  padding: var(--space-8) var(--space-10) var(--space-10);
+  border-radius: var(--radius-lg);
+  background: var(--chip-bg);
+}
+
+/* 펼친 자리가 화면 아래에 걸리면 이만큼 띄워 보인다. 휴식 띠가 떠 있으면 그 위까지 */
+.shown {
+  scroll-margin-bottom: var(--space-12);
+}
+
+.shownAboveRest {
+  scroll-margin-bottom: 96px;
+}
+
+/*
+ * 줄의 보조 정보 옆 RIR. 위아래 여백을 접어 줄 높이가 그대로고, 누르는 자리만 넓다(세로 44px). 그 둘레(::before)를 빗나간 탭은 아무
+ * 일도 하지 않는다. 아래로는 다음 줄의 맨 위 여백까지 막는다 — 거기가 뚫려 있으면 다음 세트가 완료된다. 줄의 ✕·⌄는 이보다 위에 있다
+ */
+.tagZone {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  margin: -5px 0;
+}
+
+.tagZone::before {
+  content: '';
+  position: absolute;
+  inset: -15px -14px -14px;
+}
+
+.tag {
+  position: relative;
+  height: 22px;
+  padding: 0 9px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: var(--weight-heavy);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tag::after {
+  content: '';
+  position: absolute;
+  inset: -11px -9px;
+}
+
+.tagAdd {
+  background: transparent;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px oklch(47% 0.14 165 / 0.35);
+}
+
+.tagUnsaved {
+  background: transparent;
+  color: var(--warn);
+  box-shadow: inset 0 0 0 1px var(--warn);
+}
+
+.tagOpen {
+  background: var(--accent);
+  color: var(--on-fill);
+  box-shadow: none;
+}
+
+/* 버튼이 아니라 글자다. 직접 적은 0은 알약이고 이것은 아니다 */
+.tagAuto {
+  position: relative;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: var(--weight-heavy);
+  white-space: nowrap;
+}
+
+.tagAutoNote {
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+}
+
+/* 보조 정보가 짧으면 RIR이 횟수 바로 아래에 온다. 길면 그 뒤에 붙는다 */
+.infoLead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  min-width: 115px;
+}
+
+.info {
+  display: contents;
+}
