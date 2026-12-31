@@ -12,6 +12,8 @@ import * as push from '../app/push'
 import { routineSaving } from '../app/routineSaving'
 import { AuthContext } from './auth-context'
 import type { AuthStatus } from './auth-context'
+import { withChange } from './userChange'
+import type { UserChange } from './userChange'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading')
@@ -129,7 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const applyUser = useCallback((next: MeResponse) => setUser(next), [])
+  const applyUser = useCallback((change: UserChange) => setUser((now) => withChange(now, change)), [])
 
   /** 탈퇴 뒤처럼 서버에 부를 대상이 없을 때. 알림 구독은 서버가 계정과 함께 지웠으니 브라우저 쪽만 지운다 */
   const resetSession = useCallback(() => {

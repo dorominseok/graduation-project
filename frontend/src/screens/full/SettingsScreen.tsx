@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Chevron, ScreenHeader, useToast } from '../../components'
 import { useAuth } from '../../auth'
+import { authApi, isApiError } from '../../api'
 import { paths } from '../../app/paths'
 import { TINTS, getTint, setTint } from '../../app/theme'
 import type { Tint } from '../../app/theme'
@@ -16,6 +17,8 @@ import {
 import type { RestAlertSettings } from '../../app/restAlert'
 import { canNotifyRest, disableRestNotify, enableRestNotify, restNotifyAllowed } from '../../app/restNotification'
 import { PushPermissionError } from '../../app/push'
+import { rirSettingsOf, saveRirSetting } from './rirSettings'
+import type { RirSetting } from './rirSettings'
 import { SwitchRow } from './SwitchRow'
 import styles from './settings.module.css'
 
@@ -28,15 +31,30 @@ const TINT_LABEL: Record<Tint, string> = {
   aurora: '오로라',
 }
 
-/** 설정. 계정 관련 진입과 약관·고지, 알림, 휴식 타이머, 유리 색감, 로그아웃을 둔다. 화면 스타일은 유리 하나라 고르지 않는다 */
+/** 설정. 계정 관련 진입과 약관·고지, 알림, 운동 기록, 휴식 타이머, 유리 색감, 로그아웃을 둔다. 화면 스타일은 유리 하나라 고르지 않는다 */
 export function SettingsScreen() {
   const navigate = useNavigate()
-  const { logout } = useAuth()
+  const { user, logout, applyUser } = useAuth()
   const { showToast } = useToast()
   const [leaving, setLeaving] = useState(false)
   const [tint, setTintState] = useState<Tint>(getTint)
 
   const [restAlert, setRestAlertState] = useState<RestAlertSettings>(getRestAlert)
+
+  // 다른 기기에서도 같게 계정에 저장한다. 하나가 끝난 뒤에 다음 것을 받는다
+  const rirSettings = rirSettingsOf(user)
+  const [isSavingRir, setSavingRir] = useState(false)
+  const toggleRir = async (key: RirSetting) => {
+    setSavingRir(true)
+    try {
+      const saved = await saveRirSetting(authApi, key, !rirSettings[key])
+      applyUser({ userId: saved.userId, [key]: saved[key] })
+    } catch (err) {
+      showToast({ message: isApiError(err) ? err.message : '설정을 저장하지 못했어요', tone: 'danger' })
+    } finally {
+      setSavingRir(false)
+    }
+  }
 
   const changeTint = (next: Tint) => {
     setTint(next)
@@ -129,6 +147,32 @@ export function SettingsScreen() {
             </Link>
           </div>
         </div>
+
+        {/* 이전 서버는 이 설정을 저장하지 못한다 */}
+        {user?.rirQuickInput !== undefined && (
+          <div className={styles.section}>
+            <div className={styles.sectionTitle}>운동 기록</div>
+            <div className={styles.card}>
+              <SwitchRow
+                label="휴식 중 RIR 빠른 입력"
+                note="쉬는 동안 몇 회 더 할 수 있었는지 바로 적어요."
+                on={rirSettings.rirQuickInput}
+                disabled={isSavingRir}
+                onToggle={() => void toggleRir('rirQuickInput')}
+              />
+              <SwitchRow
+                label="직전 RIR 참고"
+                note="지난번에 적은 RIR을 함께 보여줘요. 이번 기록에 저절로 들어가지 않아요."
+                on={rirSettings.rirLastReference}
+                disabled={isSavingRir}
+                onToggle={() => void toggleRir('rirLastReference')}
+              />
+            </div>
+            <p className={styles.hint}>
+              RIR은 세트를 마쳤을 때 더 할 수 있었던 횟수예요. 꺼도 적어 둔 RIR은 그대로 있고, 세트 줄에서 언제든 적을 수 있어요.
+            </p>
+          </div>
+        )}
 
         <div className={styles.section}>
           <div className={styles.sectionTitle}>휴식 타이머</div>

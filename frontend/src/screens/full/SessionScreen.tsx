@@ -5,6 +5,7 @@ import { BottomSheet, RestBar, SegmentedTabs, useRestTimer, useToast } from '../
 import { authApi, isApiError, isUnsure, routineApi, statsApi, workoutApi } from '../../api'
 import type {
   Exercise,
+  MeResponse,
   MuscleGroupKey,
   Routine,
   SessionIntensity,
@@ -36,10 +37,13 @@ import type { LastDone } from './justDone'
 import { lastPerformanceOf } from './lastPerformance'
 import { NumberField } from './NumberField'
 import { PickQueue } from './pickQueue'
+import { quickSetOf } from './quickRir'
+import { QuickRirInput } from './QuickRirInput'
 import { RestField } from './RestField'
 import { canWriteRir, isAutoZero, rirFailure } from './rir'
 import { RirAutoZero, RirPicker, RirTag } from './RirPicker'
 import rirStyles from './rir.module.css'
+import { rirSettingsOf } from './rirSettings'
 import { GTG_ROUND, roundLabel, roundRank } from './rounds'
 import { planSourceOf, readDraft, saveDraft } from './sessionDraft'
 import type { DraftSlot } from './sessionDraft'
@@ -70,7 +74,7 @@ import type { RirResult, SetView } from './setSaver'
 import { changeFor, fieldsOf, uncheckedRow } from './setSync'
 import type { Field, SetCard, SetValues } from './setSync'
 import { dropRirs, isFirstUnsupported, keepRir, keptRirs, leftRirs, rirSupported, withUnsaved } from './unsavedRir'
-import { useDock } from './useDock'
+import { useDock, useHasRoom } from './useDock'
 import { useDragReorder } from './useDragReorder'
 import styles from './session.module.css'
 
@@ -200,6 +204,7 @@ export function SessionScreen() {
   const { showToast } = useToast()
   const { user, applyUser } = useAuth()
   const userId = user?.userId ?? null
+  const rirSettings = rirSettingsOf(user)
 
   // 어느 종목을 펼쳐 보고 있는지. 화면을 갈아끼우지 않고 URL만 바꾸므로
   // 입력 중이던 미저장 행이 그대로 남는다.
@@ -240,12 +245,15 @@ export function SessionScreen() {
   /** RIR을 방금 고른 줄. 잠깐 뒤에 접는다 */
   const [rirPicked, setRirPicked] = useState<{ clientSetId: string } | null>(null)
   const quietUntil = useRef(0)
+  /** 휴식 타이머 위의 빠른 입력이 보이고 있는 세트 */
+  const quickShown = useRef<string | null>(null)
   // 방금 완료한 세트. 그 세트에만 "+ RIR"을 보인다
   const [lastDone, setLastDone] = useState<LastDone | null>(null)
 
   // 휴식 타이머. 종목 상세를 보러 가도 이어지게 화면 밖(RestTimerProvider)에 있다
   const restTimer = useRestTimer()
   const dock = useDock()
+  const hasRoom = useHasRoom()
 
   // 종목 고르기는 화면을 옮기지 않고 시트로 띄운다. 기록 화면이 살아 있어야
   // 아직 체크하지 않은 종목들이 그대로 남는다 — 루틴을 미리 세팅해두고
@@ -871,16 +879,34 @@ export function SessionScreen() {
     if (rirOpenId === clientSetId) setRirPicked({ clientSetId })
   }
 
-  /** 한 줄의 RIR을 적거나 지운다(null). 통계에 들어가지 않아 다시 읽지 않고, 완료·시각·휴식은 그대로다 */
+  /** 세트나 그 종목을 서버에서 지우는 중인지. 없어질 세트의 RIR은 고치지 않는다 */
+  const isRemoving = (card: ExerciseCard, { clientSetId }: SetRow) =>
+    removing.current.has(clientSetId) || (session !== null && removing.current.has(`${session.id}/${cardKey(card)}`))
+
+  /** 빠른 입력이 보이고 있는 세트면 저장하지 못한 것이 거기에 적힌다. 같은 말을 알림으로 또 띄우지 않는다 */
+  const viewOf = ({ clientSetId }: SetRow): SetView => ({
+    ...setView,
+    told: (result, value) => {
+      const isInPlace = result === 'failed' || result === 'unknown' || result === 'unread'
+      if (!isInPlace || quickShown.current !== clientSetId) tellRir(result, value)
+    },
+  })
+
+  /**
+   * 한 줄의 RIR을 적거나 지운다(null). 통계에 들어가지 않아 다시 읽지 않고, 완료·시각·휴식은 그대로다. 세트 줄 · 상세 · 휴식 중 빠른
+   * 입력이 모두 이것을 부른다
+   */
   const changeRir = (card: ExerciseCard, row: SetRow, value: number | null) => {
+    if (isRemoving(card, row)) return
     closeRir(row)
-    void saver.changeRir({ sessionId: session?.id ?? null, card, row, userId }, value, setView)
+    void saver.changeRir({ sessionId: session?.id ?? null, card, row, userId }, value, viewOf(row))
   }
 
   /** 저장하지 못한 RIR을 그만둔다. 서버에 쓰지 않는다({@link SetSaver.giveUpRir}) */
   const giveUpRir = (card: ExerciseCard, row: SetRow) => {
+    if (isRemoving(card, row)) return
     closeRir(row)
-    if (session) void saver.giveUpRir({ sessionId: session.id, card, row, userId }, setView)
+    if (session) void saver.giveUpRir({ sessionId: session.id, card, row, userId }, viewOf(row))
   }
 
   /** 실패 세트의 목표. 해낸 횟수보다 커야 해서 그 아래로는 내리지 않는다 */
@@ -904,12 +930,13 @@ export function SessionScreen() {
     if (inProgressNow() && value !== (sendingWeight ?? user?.bodyWeightKg)) {
       setSendingWeight(value)
       // 잇달아 적으면 적은 순서대로 보낸다. 겹치면 앞의 값이 나중에 닿아 남을 수 있다
+      const applyWeight = ({ userId, bodyWeightKg }: MeResponse) => applyUser({ userId, bodyWeightKg })
       profileLine.current = profileLine.current
         .then(() => saver.edits.track(authApi.updateMe({ bodyWeightKg: value })))
-        .then(applyUser)
+        .then(applyWeight)
         .catch(async (err: unknown) => {
           notify(err)
-          if (isUnsure(err)) await authApi.getMe().then(applyUser).catch(() => undefined)
+          if (isUnsure(err)) await authApi.getMe().then(applyWeight).catch(() => undefined)
         })
         .then(() => setSendingWeight((sending) => (sending === value ? null : sending)))
     }
@@ -1083,6 +1110,32 @@ export function SessionScreen() {
   const sheet = askedSheet && isAnswerable(askedSheet, sheetView) ? askedSheet : null
   if (askedSheet !== sheet) setSheet(sheet)
   const removingCard = sheet?.kind === 'removeCard' ? cardToRemove(sheet, sheetView) : null
+
+  // 쉬는 동안 RIR을 적을 세트. 그 휴식을 부른 세트이고, 카드에서 찾은 줄을 그대로 쓰므로 세트 줄·상세와 값이 늘 같다. 화면이 낮으면
+  // 고치는 칸을 덮지 않게 시간만 둔다
+  const quick = !loading && rirSettings.rirQuickInput && hasRoom ? quickSetOf(cards, restTimer.doneSetId) : null
+  const quickId = quick?.row.clientSetId ?? null
+  useEffect(() => {
+    quickShown.current = quickId
+    return () => {
+      quickShown.current = null
+    }
+  }, [quickId])
+  const restBar = (
+    <RestBar ref={dock}>
+      {quick && (
+        <QuickRirInput
+          key={quick.row.savedId}
+          quick={quick}
+          isElsewhere={quick.card !== opened}
+          hasRounds={showRoundTabs}
+          isLocked={busy}
+          onChange={(value) => changeRir(quick.card, quick.row, value)}
+          onGiveUp={() => giveUpRir(quick.card, quick.row)}
+        />
+      )}
+    </RestBar>
+  )
 
   /**
    * 늦게 저장된 루틴에 맞춘다(결정 기록 D-41 · D-42). 다시 열 때와 같은 규칙({@link fitRoutine})이라 적어 둔 값이 남는다. 창을 열었거나 종목을
@@ -1847,7 +1900,7 @@ export function SessionScreen() {
 
           {/* 휴식 띠의 버튼(−30s·+30s·건너뛰기)을 누르다 미끄러져도 종목이 넘어가지 않게 */}
           <div data-no-swipe className={styles.noSwipe}>
-            <RestBar ref={dock} />
+            {restBar}
           </div>
         </div>
 
@@ -2124,7 +2177,7 @@ export function SessionScreen() {
         )}
 
         <div data-no-swipe className={styles.noSwipe}>
-          <RestBar ref={dock} />
+          {restBar}
         </div>
       </div>
 

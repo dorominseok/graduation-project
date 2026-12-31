@@ -37,7 +37,7 @@ export function PersonalInfoScreen() {
 
     try {
       const next = await authApi.updateMe({ nickname })
-      applyUser(next)
+      applyUser({ userId: next.userId, nickname: next.nickname })
       showToast({ message: '저장했어요' })
       navigate(-1)
     } catch (err) {

@@ -78,6 +78,11 @@ export function leftUnsaved({ value }: UnsavedRir, saved: number | null): Unsave
   return value === undefined || value === saved ? undefined : { value, isUnknown: false }
 }
 
+/** 지울 것이 있는지. 저장됐는지 모르면 서버에 있을 수 있어 지우기를 남긴다 */
+export function canClearRir(saved: number | null, unsaved: UnsavedRir | undefined): boolean {
+  return saved !== null || unsaved?.isUnknown === true
+}
+
 /** 줄에 적는 말. 저장된 값과 헷갈리지 않게 숫자만 적지 않는다 */
 export function unsavedLabel({ value, isUnknown, isReading }: UnsavedRir, saved: number | null): string {
   if (isReading) return 'RIR 확인 중'

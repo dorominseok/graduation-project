@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { PressGuard } from './pressGuard'
 import type { Place } from './pressGuard'
 
@@ -6,6 +6,11 @@ import type { Place } from './pressGuard'
 const GAP_PX = 36
 /** 이보다 작게 움직인 것은 바뀐 것으로 보지 않는다 */
 const SAME_PX = 1
+/**
+ * 목록 위의 머리(171px) 아래에 고치는 칸 하나와, 가장 클 때의 카드(다른 종목의 저장 실패 안내까지 207px)가 함께 보이는 높이. 작은 휴대폰에서
+ * 키보드가 올라오거나 가로로 눕히면 이보다 낮다
+ */
+const ROOMY = '(min-height: 460px)'
 
 const sceneOf = (target: EventTarget | null) =>
   (target instanceof Element ? target.closest<HTMLElement>('[data-press]')?.dataset.press : undefined) ?? null
@@ -25,7 +30,7 @@ function changedPlaces(before: DOMRect | null, after: DOMRect | null): Place[] {
  *   <li>높이를 CSS에 알린다({@code --dock-h}). 알림이 그 위로 올라가고, 칸을 고를 때 카드에 가리지 않는다.</li>
  *   <li>목록 끝의 여백을 높이에 맞춘다({@code --dock-space}). 줄일 때 목록이 밀려 내려오지 않게, 보고 있는 만큼은 남겼다가
  *       위로 올려 볼 때 거둔다.</li>
- *   <li>카드가 자라 치던 칸을 덮으면 그만큼만 올린다. 그 밖에는 화면을 움직이지 않는다.</li>
+ *   <li>카드가 자라거나 키보드가 올라와 치던 칸을 덮으면 그만큼만 올린다. 그 밖에는 화면을 움직이지 않는다.</li>
  *   <li>누르는 사이 뜻이 바뀐 자리의 탭을 막는다({@link PressGuard}).</li>
  * </ul>
  */
@@ -46,22 +51,28 @@ class Dock {
   /** 화면에 있는 동안만 듣는다. 화면의 다른 처리보다 먼저 보려고 맨 바깥에서 듣는다 */
   listen() {
     const onDown = (e: PointerEvent) => this.guard.down(sceneOf(e.target), { x: e.clientX, y: e.clientY }, e.timeStamp)
-    const onCancel = () => this.guard.cancel()
+    const onCancel = () => this.guard.cancel(false)
     const onKeyDown = (e: KeyboardEvent) => this.guard.down(sceneOf(e.target), null, e.timeStamp)
     // 스페이스는 뗄 때 클릭이 온다. 그 뒤에 지운다
-    const onKeyUp = () => setTimeout(onCancel)
+    const onKeyUp = () => setTimeout(() => this.guard.cancel(true))
     const onClick = (e: MouseEvent) => {
       if (this.guard.takes(sceneOf(e.target), e.detail === 0)) return
       e.preventDefault()
       e.stopPropagation()
     }
     const onScroll = () => this.fitSpace()
+    // 키보드가 올라오며 화면이 줄면 카드가 따라 올라온다
+    const onResize = () => {
+      this.measure()
+      this.showTyping()
+    }
     document.addEventListener('pointerdown', onDown, true)
     document.addEventListener('pointercancel', onCancel, true)
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('keyup', onKeyUp, true)
     document.addEventListener('click', onClick, true)
     document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    window.addEventListener('resize', onResize)
     return () => {
       document.removeEventListener('pointerdown', onDown, true)
       document.removeEventListener('pointercancel', onCancel, true)
@@ -69,6 +80,7 @@ class Dock {
       document.removeEventListener('keyup', onKeyUp, true)
       document.removeEventListener('click', onClick, true)
       document.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onResize)
       for (const name of ['--dock-h', '--dock-space']) document.documentElement.style.removeProperty(name)
       this.rect = null
       this.scenes = []
@@ -79,13 +91,9 @@ class Dock {
   /** 그릴 때마다, 그리고 카드의 크기가 바뀔 때마다 */
   measure() {
     const rect = this.node?.getBoundingClientRect() ?? null
-    const parts = [...(this.node?.querySelectorAll<HTMLElement>('[data-press]') ?? [])]
-    const scenes = parts.map((part) => part.dataset.press ?? '')
-    const isNew = (_: HTMLElement, index: number) => !this.scenes.includes(scenes[index])
-    this.guard.changed(
-      [...changedPlaces(this.rect, rect), ...parts.filter(isNew).map((part) => part.getBoundingClientRect())],
-      performance.now(),
-    )
+    const scenes = [...(this.node?.querySelectorAll<HTMLElement>('[data-press]') ?? [])].map((part) => part.dataset.press ?? '')
+    const isNew = (scene: string) => !this.scenes.includes(scene)
+    this.guard.changed(changedPlaces(this.rect, rect), scenes.filter(isNew), performance.now())
     const height = Math.round(rect?.height ?? 0)
     const isSame = height === Math.round(this.rect?.height ?? 0)
     this.rect = rect
@@ -112,6 +120,17 @@ class Dock {
     if (!this.rect || !(field instanceof HTMLInputElement) || !field.closest('[data-above-dock]')) return
     if (field.getBoundingClientRect().bottom > this.rect.top) field.scrollIntoView({ block: 'nearest' })
   }
+}
+
+function watchRoom(onChange: () => void) {
+  const query = window.matchMedia(ROOMY)
+  query.addEventListener('change', onChange)
+  return () => query.removeEventListener('change', onChange)
+}
+
+/** 카드에 시간 말고 다른 것도 얹을 만큼 화면이 높은지 */
+export function useHasRoom(): boolean {
+  return useSyncExternalStore(watchRoom, () => window.matchMedia(ROOMY).matches)
 }
 
 /** 카드에 붙일 ref를 돌려준다. 카드 위의 목록에는 {@code data-above-dock}을 단다 */

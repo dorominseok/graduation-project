@@ -79,7 +79,8 @@ export function RestBar({ aboveTabBar = false, ref, children }: RestBarProps) {
         <div data-press="done" className={`${styles.done} ${hasTop ? styles.doneUnder : ''}`}>
           {origin ? (
             <button type="button" className={styles.doneOpen} onClick={goNext}>
-              <span>휴식 끝 · </span>
+              {/* 위에 방금 한 세트가 있으면 이것은 다음에 할 세트라고 밝힌다 */}
+              <span>휴식 끝 · {hasTop && '다음 '}</span>
               <span className={styles.doneName}>{origin.exerciseName}</span>
               <span> {origin.setNumber}세트 ›</span>
             </button>
