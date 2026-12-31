@@ -31,7 +31,7 @@ import {
 import type { BodyWeightField } from './bodyWeight'
 import { ExercisePicker } from './ExercisePicker'
 import type { PickerStep } from './ExercisePicker'
-import { afterDone, afterRemoved, justDoneOf } from './justDone'
+import { afterDone, afterRemoved, DoneOrder, justDoneOf } from './justDone'
 import type { LastDone } from './justDone'
 import { lastPerformanceOf } from './lastPerformance'
 import { NumberField } from './NumberField'
@@ -70,6 +70,7 @@ import type { RirResult, SetView } from './setSaver'
 import { changeFor, fieldsOf, uncheckedRow } from './setSync'
 import type { Field, SetCard, SetValues } from './setSync'
 import { dropRirs, isFirstUnsupported, keepRir, keptRirs, leftRirs, rirSupported, withUnsaved } from './unsavedRir'
+import { useDock } from './useDock'
 import { useDragReorder } from './useDragReorder'
 import styles from './session.module.css'
 
@@ -78,6 +79,7 @@ type RowChange = Partial<Omit<SetValues, 'bodyWeightKg'>>
 
 /** 세트를 저장하고 고치는 곳. 화면을 떠나도 보낸 것은 이어지고, 돌아왔을 때 끝나길 기다렸다 읽어야 해서 화면 밖에 둔다 */
 const saver = new SetSaver(workoutApi)
+const doneOrder = new DoneOrder()
 /** 기록을 열 때 앞서 보낸 저장(세트·루틴)을 기다리는 시간. 넘으면 먼저 연다 */
 const SAVE_WAIT_MS = 3000
 
@@ -240,10 +242,10 @@ export function SessionScreen() {
   const quietUntil = useRef(0)
   // 방금 완료한 세트. 그 세트에만 "+ RIR"을 보인다
   const [lastDone, setLastDone] = useState<LastDone | null>(null)
-  const doneOrder = useRef(0)
 
   // 휴식 타이머. 종목 상세를 보러 가도 이어지게 화면 밖(RestTimerProvider)에 있다
   const restTimer = useRestTimer()
+  const dock = useDock()
 
   // 종목 고르기는 화면을 옮기지 않고 시트로 띄운다. 기록 화면이 살아 있어야
   // 아직 체크하지 않은 종목들이 그대로 남는다 — 루틴을 미리 세팅해두고
@@ -800,7 +802,7 @@ export function SessionScreen() {
     // 휴식은 저장이 끝난 뒤에 시작한다
     primeSound()
     setBusy(true)
-    const order = ++doneOrder.current
+    const order = doneOrder.press()
     // 저장하지 못해도 한 세트다. 채워 둔 값 그대로 체크했어도 직접 적은 줄로 남긴다
     updateRowById(row.clientSetId, () => ({ edited: true }))
     try {
@@ -808,25 +810,29 @@ export function SessionScreen() {
       const bodyWeightKg = usesBodyWeight(card.measureType)
         ? bodyWeightOf(row, bodyWeightFieldOf(card, inProgressNow(target)))
         : null
-      await saver.complete({ sessionId: target.id, card, row, userId }, bodyWeightKg, setView)
+      const doneSetId = await saver.complete({ sessionId: target.id, card, row, userId }, bodyWeightKg, setView)
       bumpStats()
       setLastDone((last) => afterDone(last, { recordId: target.id, clientSetId: row.clientSetId, order }))
       setFlashId(row.clientSetId)
       setExpandedId(null)
       setRirOpenId(null)
+      if (!doneOrder.save(order)) return
 
       // 본세트를 하나 끝냈으면 쉴 차례다. 워밍업은 쉬지 않고 이어가고, 오늘 할 세트가 더 없으면 쉬지 않는다.
       // GTG는 하루 중 틈틈이 하는 세트라 쉬는 시간을 재지 않는다
       const next =
         row.isWarmup || row.restSec <= 0 || card.round === GTG_ROUND ? null : nextSet(cardIndex, rowIndex)
       if (next) {
-        restTimer.start(row.restSec, {
+        const origin = {
           path: `${location.pathname}?${new URLSearchParams(cardParams(next.card))}`,
           exerciseName: next.card.name,
           setNumber: next.setNumber,
-        })
+        }
+        restTimer.start(row.restSec, origin, doneSetId)
       } else {
         restTimer.dismiss()
+        // 앞 세트의 휴식이 아직 돌고 있을 수 있다. 거기에 앞 세트의 RIR을 두면 방금 한 세트로 알고 적는다
+        restTimer.unlink()
       }
     } catch (err) {
       notify(err)
@@ -1190,9 +1196,6 @@ export function SessionScreen() {
       : duration !== null
         ? `${savedCount}세트 · ${formatDuration(duration)}`
         : `${savedCount}세트`
-  /** 휴식 띠가 떠 있으면 스크롤 끝이 가려진다 */
-  const restShowing = restTimer.rest !== null || restTimer.done
-
   if (loading) {
     return (
       <div className={styles.page}>
@@ -1376,7 +1379,8 @@ export function SessionScreen() {
 
           <div
             key={`sets-${opened.exerciseId}`}
-            className={`${styles.setScroll} ${restShowing ? styles.scrollWithRest : ''} ${slideClass}`}
+            data-above-dock
+            className={`${styles.setScroll} ${slideClass}`}
           >
             {usesBodyWeight(opened.measureType) && (
               <div className={styles.bodyWeightRow}>
@@ -1445,7 +1449,6 @@ export function SessionScreen() {
                     onGiveUp={() => giveUpRir(opened, row)}
                   />
                 )
-                const shownClass = restShowing ? rirStyles.shownAboveRest : rirStyles.shown
                 return (
                   <div
                     key={row.clientSetId}
@@ -1656,7 +1659,7 @@ export function SessionScreen() {
                       <div
                         ref={showWhole}
                         data-rir-strip
-                        className={`${rirStyles.strip} ${shownClass}`}
+                        className={rirStyles.strip}
                         role="presentation"
                         onKeyDown={(e) => {
                           if (e.key !== 'Escape') return
@@ -1669,7 +1672,7 @@ export function SessionScreen() {
                     )}
 
                     {expanded && (
-                      <div ref={showWhole} className={`${styles.panel} ${shownClass}`}>
+                      <div ref={showWhole} className={styles.panel}>
                         <div className={styles.fieldRow}>
                           <span className={styles.fieldLabel}>{labelOf(primaryField)}</span>
                           {/* 누르면 휴대폰의 기본 키보드가 뜬다. 중량은 소수점 있는 숫자 키보드 */}
@@ -1844,7 +1847,7 @@ export function SessionScreen() {
 
           {/* 휴식 띠의 버튼(−30s·+30s·건너뛰기)을 누르다 미끄러져도 종목이 넘어가지 않게 */}
           <div data-no-swipe className={styles.noSwipe}>
-            <RestBar />
+            <RestBar ref={dock} />
           </div>
         </div>
 
@@ -2057,7 +2060,8 @@ export function SessionScreen() {
           <div
             key={dayKey}
             ref={listRef}
-            className={`${styles.listScroll} ${restShowing ? styles.scrollWithRest : ''} ${daySlideClass}`}
+            data-above-dock
+            className={`${styles.listScroll} ${daySlideClass}`}
             onAnimationEnd={() => setDaySlide(null)}
           >
             {visibleCards.map((card, index) => {
@@ -2120,7 +2124,7 @@ export function SessionScreen() {
         )}
 
         <div data-no-swipe className={styles.noSwipe}>
-          <RestBar />
+          <RestBar ref={dock} />
         </div>
       </div>
 

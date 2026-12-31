@@ -12,6 +12,7 @@ interface Running {
   /** 시작한 사용자. 로그아웃하고 다른 계정이 들어오면 보이지 않는다 */
   userId: number | null
   origin: RestOrigin | null
+  doneSetId: number | null
 }
 
 const STORAGE_KEY = 'rest-timer'
@@ -29,8 +30,12 @@ function load(): Running | null {
     if (!raw) return null
     const saved = JSON.parse(raw) as Running
     if (saved.endsAt <= Date.now()) return null
-    // 이전 판이 남긴 저장값에는 세트 번호가 없다
-    return { ...saved, origin: saved.origin?.setNumber ? saved.origin : null }
+    // 이전 판이 남긴 저장값에는 세트 번호가 없다. 휴식을 부른 세트도 없으면 모르는 것으로 둔다
+    return {
+      ...saved,
+      origin: saved.origin?.setNumber ? saved.origin : null,
+      doneSetId: Number.isInteger(saved.doneSetId) ? saved.doneSetId : null,
+    }
   } catch {
     return null
   }
@@ -59,8 +64,8 @@ export function RestTimerProvider({ userId, children }: { userId: number | null;
   const [running, setRunning] = useState<Running | null>(load)
   const [now, setNow] = useState(() => Date.now())
   const [done, setDone] = useState(false)
-  // "휴식 끝" 띠를 눌러도 돌아갈 수 있게 끝난 휴식의 출발점을 잠깐 남긴다
-  const [doneOrigin, setDoneOrigin] = useState<RestOrigin | null>(null)
+  // "휴식 끝" 띠를 눌러 돌아가고 그 위에서 RIR을 적을 수 있게 끝난 휴식을 잠깐 남긴다
+  const [ended, setEnded] = useState<Running | null>(null)
 
   useEffect(() => {
     save(running)
@@ -74,7 +79,7 @@ export function RestTimerProvider({ userId, children }: { userId: number | null;
         const own = running.userId === userId
         setRunning(null)
         setDone(own)
-        setDoneOrigin(running.origin)
+        setEnded(running)
         if (own && document.visibilityState === 'visible' && current - running.endsAt < LATE_MS) alertRestEnd()
         // 앱 밖이면 "휴식 중" 알림을 "휴식 끝"으로 바꾼다. 늦게 알았어도 바꾼다 — 끝난 시각이 지난 "휴식 중"이 남는 것보다 낫다
         if (own && document.visibilityState === 'hidden' && getRestAlert().notify) {
@@ -129,11 +134,11 @@ export function RestTimerProvider({ userId, children }: { userId: number | null;
   }, [done])
 
   const start = useCallback(
-    (seconds: number, origin: RestOrigin) => {
+    (seconds: number, origin: RestOrigin, doneSetId: number) => {
       const current = Date.now()
       setNow(current)
       setDone(false)
-      setRunning({ endsAt: current + seconds * 1000, total: seconds, userId, origin })
+      setRunning({ endsAt: current + seconds * 1000, total: seconds, userId, origin, doneSetId })
     },
     [userId],
   )
@@ -152,13 +157,16 @@ export function RestTimerProvider({ userId, children }: { userId: number | null;
 
   const skip = useCallback(() => setRunning(null), [])
   const dismiss = useCallback(() => setDone(false), [])
+  const unlink = useCallback(() => setRunning((prev) => prev && { ...prev, doneSetId: null }), [])
 
   const mine = running !== null && running.userId === userId ? running : null
   const left = mine ? Math.max(1, Math.ceil((mine.endsAt - now) / 1000)) : 0
-  const origin = mine ? mine.origin : done ? doneOrigin : null
+  const shown = mine ?? (done ? ended : null)
+  const origin = shown?.origin ?? null
+  const doneSetId = shown?.doneSetId ?? null
   const value = useMemo(
-    () => ({ rest: mine ? { left, total: mine.total } : null, done, origin, start, adjust, skip, dismiss }),
-    [mine, left, done, origin, start, adjust, skip, dismiss],
+    () => ({ rest: mine ? { left, total: mine.total } : null, done, origin, doneSetId, start, adjust, skip, dismiss, unlink }),
+    [mine, left, done, origin, doneSetId, start, adjust, skip, dismiss, unlink],
   )
 
   return <RestTimerContext value={value}>{children}</RestTimerContext>

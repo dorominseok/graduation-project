@@ -96,10 +96,13 @@
 
 /* ── 1단계: 오늘 한 운동 목록 */
 
+/* 휴식 카드가 떠 있으면 마지막 버튼(세트 추가 등)이 그 밑에 깔린다. 카드가 차지한 만큼(--dock-space, useDock) 비우고, 고른 칸이나 펼친
+   자리를 보일 때도 카드 위까지 올린다. .setScroll도 같다 */
 .listScroll {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-16) var(--space-20) var(--space-24);
+  padding: var(--space-16) var(--space-20) calc(var(--dock-space, 0px) + var(--space-24));
+  scroll-padding-bottom: max(var(--space-12), var(--dock-space, 0px));
   display: flex;
   flex-direction: column;
   gap: var(--space-10);
@@ -120,14 +123,6 @@
   font-size: var(--font-xs);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
-}
-
-/* 휴식 타이머가 떠 있으면 마지막 버튼(세트 추가 등)이 그 밑에 깔린다. 타이머 높이만큼 비운다.
-   두 클래스를 겹쳐 쓰는 것은 아래 .setScroll이 파일에서 더 뒤에 있어, 한 클래스로만 쓰면
-   그 padding이 이 여백을 덮어쓰기 때문이다 */
-.listScroll.scrollWithRest,
-.setScroll.scrollWithRest {
-  padding-bottom: 120px;
 }
 
 /* 카드와 빼기 버튼. 빼기는 카드를 여는 것과 다른 일이라 카드 밖에 둔다 */
@@ -301,7 +296,8 @@
 .setScroll {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-14) var(--space-16) var(--space-24);
+  padding: var(--space-14) var(--space-16) calc(var(--dock-space, 0px) + var(--space-24));
+  scroll-padding-bottom: max(var(--space-12), var(--dock-space, 0px));
 }
 
 /* 종목을 넘기면(‹ › 또는 밀기) 새 종목이 넘긴 쪽에서 짧게 밀려 들어온다 — 어느 쪽으로 갔는지 보이게.

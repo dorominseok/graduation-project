@@ -156,15 +156,6 @@
   background: var(--chip-bg);
 }
 
-/* 펼친 자리가 화면 아래에 걸리면 이만큼 띄워 보인다. 휴식 띠가 떠 있으면 그 위까지 */
-.shown {
-  scroll-margin-bottom: var(--space-12);
-}
-
-.shownAboveRest {
-  scroll-margin-bottom: 96px;
-}
-
 /*
  * 줄의 보조 정보 옆 RIR. 위아래 여백을 접어 줄 높이가 그대로고, 누르는 자리만 넓다(세로 44px). 그 둘레(::before)를 빗나간 탭은 아무
  * 일도 하지 않는다. 아래로는 다음 줄의 맨 위 여백까지 막는다 — 거기가 뚫려 있으면 다음 세트가 완료된다. 줄의 ✕·⌄는 이보다 위에 있다

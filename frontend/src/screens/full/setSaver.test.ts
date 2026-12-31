@@ -266,6 +266,25 @@ describe('완료 체크와 함께', () => {
     }
   })
 
+  test('저장된 세트의 서버 번호를 돌려준다. 답을 잃고 다시 눌러도 그 세트이고, 풀었다 다시 하면 다른 번호다', async () => {
+    const app = open()
+    app.server.next = ['lost']
+    app.server.isReadable = false
+    await assert.rejects(app.check())
+    app.server.isReadable = true
+    const first = await app.check()
+    assert.deepEqual([first, app.screen.row.savedId, app.server.sets.length], [app.server.sets[0].id, first, 1])
+    await app.uncheck()
+    const second = await app.check()
+    assert.notEqual(second, first)
+    assert.deepEqual([second, app.screen.row.clientSetId], [app.server.sets[0].id, 'a'])
+    // 화면을 떠난 뒤에 저장돼도 알 수 있다
+    await app.uncheck()
+    const saving = app.check()
+    app.screen.isHere = false
+    assert.equal(await saving, app.server.sets[0].id)
+  })
+
   test('GTG와 시간 종목은 종류를 바꾸고 다시 체크해도 RIR을 보내지 않고, 거절당했다고 알리지 않는다', async () => {
     for (const card of [{ round: 0 }, { measureType: 'TIME' as const }]) {
       const app = open({ durationSec: 60 }, card)

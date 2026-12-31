@@ -15,6 +15,27 @@ export interface LastDone {
   order: number
 }
 
+/**
+ * 완료를 누른 순서. 화면 밖에 하나만 둔다 — 화면을 나갔다 온 사이에 앞에서 보낸 답이 늦게 오면 저장된 순서가 누른 순서와 뒤집힌다.
+ */
+export class DoneOrder {
+  private pressed = 0
+  private saved = 0
+
+  /** 완료를 눌렀다 */
+  press(): number {
+    this.pressed += 1
+    return this.pressed
+  }
+
+  /** 그 세트가 저장됐다. 나중에 누른 세트가 먼저 저장돼 있으면 false — 지금의 휴식은 그 세트의 것이라 건드리지 않는다 */
+  save(order: number): boolean {
+    if (order < this.saved) return false
+    this.saved = order
+    return true
+  }
+}
+
 /** 완료한 것이 저장됐다. 더 나중에 누른 것이 있으면 그것이 그대로 마지막이다 */
 export function afterDone(last: LastDone | null, done: LastDone): LastDone {
   return last !== null && last.order > done.order ? last : done
