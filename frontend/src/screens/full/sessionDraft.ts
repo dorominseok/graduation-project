@@ -2,6 +2,7 @@ import type { MeasureType } from '../../api/types'
 import { koreaDay, serverToday } from '../../app/today.ts'
 import { isInProgress, recentSets } from './bodyWeight.ts'
 import type { DayRecord } from './bodyWeight.ts'
+import { isRir } from './rir.ts'
 import { GTG_ROUND } from './rounds.ts'
 import { cardKey, DEFAULT_REST_SEC, MAX_ROUND } from './sessionPlan.ts'
 import type { ExerciseCard, ParkedCard, SetRow } from './sessionPlan.ts'
@@ -75,6 +76,7 @@ const isNumber = (value: unknown) => typeof value === 'number' && Number.isFinit
 const isNumberOrNull = (value: unknown) => value === null || isNumber(value)
 const isTextOrNull = (value: unknown) => value === null || typeof value === 'string'
 const isFlag = (value: unknown) => typeof value === 'boolean'
+const isRirOrNull = (value: unknown) => value === null || isRir(value)
 const isObject = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isRound = (value: unknown) => Number.isInteger(value) && Number(value) >= GTG_ROUND && Number(value) <= MAX_ROUND
 
@@ -101,6 +103,9 @@ function readRow(raw: unknown, losses: Losses): SetRow | null {
     // 이 칸이 생기기 전에 남긴 줄은 직접 적은 것인지 알 수 없다. 지우지 않는 쪽으로 본다
     edited: fieldOf(row.edited, isFlag, true, losses),
     bodyWeightKg: fieldOf(row.bodyWeightKg, isNumberOrNull, null, losses),
+    // 틀린 값을 비슷한 숫자로 바꾸거나, 깨진 표시로 RIR 0을 적용하지 않는다
+    manualRir: fieldOf(row.manualRir, isRirOrNull, null, losses),
+    toFailure: fieldOf(row.toFailure, isFlag, false, losses),
   }
 }
 

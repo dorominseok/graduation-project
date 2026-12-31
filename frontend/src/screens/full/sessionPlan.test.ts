@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, mock, test } from 'node:test'
 import type { LastPerformance, Routine, RoutineItem, WorkoutSession } from '../../api/types.ts'
 import type { Draft } from './sessionDraft.ts'
-import { buildCards, emptyRow, mergeAdded, routineKeyOf } from './sessionPlan.ts'
+import { addedRow, buildCards, emptyRow, mergeAdded, routineKeyOf, rowsFromLast, rowsFromSameDay, savedCards } from './sessionPlan.ts'
 import type { ExerciseCard, SetRow } from './sessionPlan.ts'
 
 const item = (id: number, plannedSets = 4, patch: Partial<RoutineItem> = {}) =>
@@ -34,6 +34,60 @@ const build = async (session: WorkoutSession, routine: Routine | null, draft: Dr
 /** "1:1 2/4" — 종목:회차 한 것/모두 */
 const shape = (cards: ExerciseCard[]) =>
   cards.map((it) => `${it.exerciseId}:${it.round} ${it.rows.filter((r) => r.savedId !== null).length}/${it.rows.length}`)
+
+describe('새 줄에는 RIR과 실패 표시가 없다', () => {
+  const RIR = { manualRir: 2, toFailure: true, unsavedRir: { value: 1, isUnknown: false } }
+  const isBlank = (it: SetRow) => assert.deepEqual([it.manualRir, it.toFailure, it.unsavedRir, it.targetReps, it.savedId], [null, false, undefined, null, null])
+
+  test('+ 세트 추가 — 80kg 10회에서 8회로 실패한 뒤에는 80kg 10회 일반 세트다', () => {
+    const next = addedRow(row('a', { weightKg: 80, reps: 8, targetReps: 10, restSec: 120, savedId: 9, ...RIR }))
+    isBlank(next)
+    assert.deepEqual([next.weightKg, next.reps, next.isWarmup, next.restSec, next.edited, next.wasSaved], [80, 10, false, 120, true, false])
+    assert.notEqual(next.clientSetId, 'a')
+  })
+
+  test('+ 세트 추가 — 나머지는 전과 같다. 워밍업은 잇고, 저장된 세트의 체중은 잇지 않는다', () => {
+    const warm = addedRow(row('a', { isWarmup: true, bodyWeightKg: 72, manualRir: 0 }))
+    isBlank(warm)
+    assert.deepEqual([warm.isWarmup, warm.bodyWeightKg], [true, 72])
+    assert.equal(addedRow(row('a', { savedId: 9, bodyWeightKg: 72 })).bodyWeightKg, null)
+    assert.equal(addedRow(row('a', { wasSaved: true, bodyWeightKg: 72 })).bodyWeightKg, null)
+    assert.deepEqual({ ...addedRow(undefined), clientSetId: '' }, { ...emptyRow(), clientSetId: '', edited: true })
+  })
+
+  test('다른 회차에 같은 종목 · 직전 기록 · 루틴 계획', async () => {
+    const [same] = rowsFromSameDay([row('a', { reps: 8, targetReps: 10, bodyWeightKg: 72, isWarmup: false, restSec: 45, savedId: 9, edited: true, ...RIR })])
+    isBlank(same)
+    assert.deepEqual([same.reps, same.bodyWeightKg, same.restSec, same.edited], [10, null, 45, false])
+    // 직전 기록에 RIR이 들어 있어도 쓰지 않는다
+    const before = { weightKg: 80, reps: 8, durationSec: null, isWarmup: false, targetReps: 10, ...RIR }
+    rowsFromLast([before] as unknown as LastPerformance['sets']).forEach(isBlank)
+    const planned = await buildCards(sessionOf(), routineOf(item(1)), null, async () => ({ sets: [before] }) as unknown as LastPerformance)
+    planned.cards[0].rows.forEach(isBlank)
+  })
+})
+
+describe('저장된 세트의 RIR', () => {
+  const read = (...sets: object[]) =>
+    savedCards({
+      exercises: [{ exerciseId: 1, exerciseName: '종목1', measureType: 'WEIGHT_REPS', round: 1, sets: sets.map((set, i) => ({ ...sessionOf([1, 1, [`s${i}`]]).exercises[0].sets[0], ...set })) }],
+    } as unknown as WorkoutSession)[0].rows.map((it) => [it.manualRir, it.toFailure])
+
+  test('서버가 준 값이다. 예전 실패 세트에 0을 만들지 않는다', () => {
+    const known = (manualRir: number | null, toFailure: boolean, effectiveRir: number | null, patch = {}) => ({ manualRir, toFailure, effectiveRir, ...patch })
+    assert.deepEqual(
+      read(known(0, false, 0), known(null, false, null), known(2, true, 0, { targetReps: 12 }), known(null, false, null, { targetReps: 12 })),
+      [[0, false], [null, false], [2, true], [null, false]],
+    )
+  })
+
+  test('이전 서버의 답에는 없다. 규칙과 맞지 않는 답은 보이지 않는다', () => {
+    const log = mock.method(console, 'error', () => {})
+    assert.deepEqual(read({}, { manualRir: 2, toFailure: false, effectiveRir: 3 }, { manualRir: 2 }), [[null, false], [null, false], [null, false]])
+    assert.equal(log.mock.callCount(), 2)
+    log.mock.restore()
+  })
+})
 
 describe('임시 저장으로 되살리기', () => {
   const routine = routineOf(item(1), item(2), item(3))
