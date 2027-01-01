@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { BottomSheet, ScreenHeader, useToast } from '../../components'
-import { isApiError, workoutApi } from '../../api'
+import { isApiError, isLoginEnded, workoutApi } from '../../api'
 import type { WorkoutSession } from '../../api'
 import { useAuth } from '../../auth'
 import { paths } from '../../app/paths'
@@ -70,6 +70,7 @@ function DayOverview({ sessionId }: { sessionId: number }) {
       })
       .catch((err: unknown) => {
         if (!isApiError(err)) throw err
+        if (isLoginEnded(err)) return
         showToast({ message: err.message, tone: 'danger' })
         navigate(paths.session, { replace: true })
       })

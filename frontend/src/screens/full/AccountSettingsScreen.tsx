@@ -1,9 +1,7 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { BottomSheet, Chevron, ScreenHeader, useToast } from '../../components'
 import { ErrorCodes, authApi, isApiError } from '../../api'
 import { GoogleButton, useAuth } from '../../auth'
-import { paths } from '../../app/paths'
 import { validatePassword } from '../auth/validation'
 import styles from './settings.module.css'
 
@@ -16,7 +14,6 @@ type Sheet = 'password' | 'withdraw' | null
  * 이메일은 읽기 전용이다 — 로그인 식별자라 바꾸려면 중복 검사와 기존 세션 처리가 따라붙는다.
  */
 export function AccountSettingsScreen() {
-  const navigate = useNavigate()
   const { user, logout, resetSession } = useAuth()
   const { showToast } = useToast()
   const [sheet, setSheet] = useState<Sheet>(null)
@@ -81,9 +78,8 @@ export function AccountSettingsScreen() {
             setSheet(null)
             // 서버가 리프레시를 폐기했으므로 이 세션은 끝이다. 액세스 토큰이 아직
             // 살아 있는 동안 정상 로그아웃해서 남은 흔적을 정리한다.
-            await logout().catch(() => resetSession())
+            await logout()
             showToast({ message: '비밀번호를 바꿨어요. 다시 로그인해주세요.' })
-            navigate(paths.login, { replace: true })
           }}
         />
       </BottomSheet>
@@ -100,7 +96,6 @@ export function AccountSettingsScreen() {
             // 계정이 사라져 로그아웃을 부를 대상이 없다. 로컬 상태만 비운다.
             resetSession()
             showToast({ message: '탈퇴 처리했어요' })
-            navigate(paths.login, { replace: true })
           }}
         />
       </BottomSheet>

@@ -49,6 +49,27 @@
   margin: calc(var(--space-16) * -1) 0 var(--space-20);
 }
 
+/* 만료됐거나, 나가면서 저장하지 못한 것이 있을 때 */
+.exitNotice {
+  margin: calc(var(--space-16) * -1) 0 var(--space-20);
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  font-size: var(--font-xs);
+  line-height: 1.5;
+  color: var(--text-primary);
+  word-break: keep-all;
+}
+
+.exitNotice p {
+  margin: 0;
+}
+
+/* 초대 안내와 함께 뜨면 그 아래에 붙는다 */
+.exitNotice + .inviteNoticeLogin {
+  margin-top: calc(var(--space-20) * -1 + var(--space-8));
+}
+
 /* ── 유리 테마 */
 
 /* 이름에 브랜드 초록에서 파랑으로 번지는 빛을 입힌다. 큰 글자라 배경 대비 3:1이면 된다 */

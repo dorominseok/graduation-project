@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ScreenHeader, useToast } from '../../components'
-import { exerciseApi, isApiError } from '../../api'
+import { exerciseApi, isApiError, isLoginEnded } from '../../api'
 import type { Exercise, ExerciseHistoryDay } from '../../api'
 import { ExerciseDayCard } from './ExerciseDayCard'
 import styles from './exerciseDetail.module.css'
@@ -33,6 +33,7 @@ export function ExerciseHistoryScreen() {
         setNextPage(first.page.last ? null : 1)
       } catch (err) {
         if (!isApiError(err)) throw err
+        if (isLoginEnded(err)) return
         showToast({ message: err.message, tone: 'danger' })
         navigate(-1)
       }

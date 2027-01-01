@@ -23,5 +23,5 @@ export function subscribe(body: PushSubscriptionRequest): Promise<NotificationSe
 
 /** 내 기기가 아니거나 없으면 아무 일도 하지 않는다(204) */
 export function unsubscribe(endpoint: string): Promise<void> {
-  return request<void>('/users/me/push-subscriptions', { method: 'DELETE', body: { endpoint } })
+  return request<void>('/users/me/push-subscriptions', { method: 'DELETE', body: { endpoint }, isSave: false })
 }

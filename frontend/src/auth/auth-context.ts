@@ -1,5 +1,6 @@
 import { createContext, use } from 'react'
-import type { MeResponse } from '../api'
+import type { MeResponse, Unsaved } from '../api'
+import type { LoginEnd } from '../api/login'
 import type { UserChange } from './userChange'
 
 /**
@@ -8,18 +9,35 @@ import type { UserChange } from './userChange'
  */
 export type AuthStatus = 'loading' | 'authenticated' | 'anonymous'
 
+/** 로그인이 어떻게 끝났는지. 로그인 화면이 알리고, 로그인한 뒤 어디로 갈지도 이것으로 정한다 */
+export interface LoginExit {
+  by: LoginEnd
+  /** 그때 저장하지 못한 것이 남았는지 */
+  unsaved: Unsaved
+}
+
+/** 로그인한 결과 */
+export interface SignedIn {
+  userId: number
+  /** 이 앱을 다른 사람이 쓰고 있었다. 아직 로그인하지 않았고, 앱을 새로 열면({@link reopenApp}) 된다 */
+  mustReopen: boolean
+}
+
 export interface AuthContextValue {
   status: AuthStatus
   user: MeResponse | null
+  /** 이 앱을 연 뒤에 로그인이 끝난 적이 있으면 그것. 로그인하면 없어진다 */
+  exit: LoginExit | null
   /**
    * 그 사용자가 지금 로그인해 있는지. 답을 기다린 뒤에 묻는다 — 기다린 함수가 들고 있는 `user`는 보낼 때의 것이라, 그 사이
    * 로그아웃했거나 다른 계정으로 들어온 것을 모른다.
    */
   isSignedIn: (userId: number | null) => boolean
-  login: (email: string, password: string) => Promise<void>
+  login: (email: string, password: string) => Promise<SignedIn>
   /** 구글 로그인. 처음이면 서버가 가입까지 한다. */
-  loginWithGoogle: (credential: string) => Promise<void>
-  signUp: (email: string, password: string, nickname: string) => Promise<void>
+  loginWithGoogle: (credential: string) => Promise<SignedIn>
+  signUp: (email: string, password: string, nickname: string) => Promise<SignedIn>
+  /** 밀린 저장을 잠깐 기다린 뒤 나간다. 실패하지 않는다 */
   logout: () => Promise<void>
   /**
    * 서버 호출 없이 화면 상태만 비운다.
