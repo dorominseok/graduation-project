@@ -267,7 +267,7 @@ class RefreshRotationTest {
     }
 
     @Test
-    @DisplayName("V29 전부터 쓰던 로그인도 로그아웃하면 그것만 끝난다")
+    @DisplayName("V29 전부터 쓰던 로그인도 로그아웃하면 그것만 끝난다 — 답을 잃은 쿠키가 나중에 다시 와도 그렇다")
     void existingLoginCanLogOut() {
         AuthService.AuthResult signedUp = signUp();
         String phone = signedUp.tokens().refreshTokenRaw();
@@ -278,11 +278,42 @@ class RefreshRotationTest {
         authService.logout(signedUp.user().getId(), phone);
 
         assertInvalid(phone);
+        forceRevokedAt(row(phone), OffsetDateTime.now().minusHours(1));
+        assertInvalid(phone);
         authService.refresh(pc);
     }
 
     @Test
-    @DisplayName("V29 전에 끝난 토큰은 그때의 규칙을 따른다 — 유예 안이면 그 요청만 거절, 밖이면 모든 로그인을 끝낸다")
+    @DisplayName("V29 전부터 쓰던 로그인을 모두 끝낸 뒤(비밀번호 변경 · 구글 연결) 늦게 온 기기는 거절만 한다 — 새로 한 로그인은 그대로다")
+    void existingLoginsEndedTogetherAreOnlyRejected() {
+        AuthService.AuthResult signedUp = signUp();
+        String phone = signedUp.tokens().refreshTokenRaw();
+        String pc = authService.login(email, "hunter2hunter2").tokens().refreshTokenRaw();
+        forceNoLogin(phone);
+        forceNoLogin(pc);
+
+        refreshTokenRepository.revokeAllByUserId(signedUp.user().getId(), OffsetDateTime.now().minusDays(1));
+        String again = authService.login(email, "hunter2hunter2").tokens().refreshTokenRaw();
+
+        assertInvalid(pc);
+        authService.refresh(again);
+        assertNotEquals(row(phone).getLoginId(), row(pc).getLoginId(), "두 기기가 한 로그인이 됐다");
+    }
+
+    @Test
+    @DisplayName("모두 끝내도 이미 있던 번호는 바꾸지 않는다")
+    void endingEveryLoginKeepsIds() {
+        AuthService.AuthResult signedUp = signUp();
+        String phone = signedUp.tokens().refreshTokenRaw();
+        UUID loginId = row(phone).getLoginId();
+
+        refreshTokenRepository.revokeAllByUserId(signedUp.user().getId(), OffsetDateTime.now());
+
+        assertEquals(loginId, row(phone).getLoginId());
+    }
+
+    @Test
+    @DisplayName("V29 전의 서버가 끝낸 토큰은 그때의 규칙을 따른다 — 유예 안이면 그 요청만 거절, 밖이면 모든 로그인을 끝낸다")
     void tokensEndedBeforeLoginIdsKeepTheOldRule() {
         AuthService.AuthResult signedUp = signUp();
         String old = signedUp.tokens().refreshTokenRaw();

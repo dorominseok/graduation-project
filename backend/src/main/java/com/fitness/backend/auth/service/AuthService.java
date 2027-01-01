@@ -184,7 +184,7 @@ public class AuthService {
         UUID loginId = token.getLoginId();
         boolean isWithinGrace = token.getRevokedAt().isAfter(now.minus(jwtProperties.reuseGrace()));
         if (loginId == null) {
-            // V29 전에 끝난 토큰. 회전한 것인지 로그아웃한 것인지, 어느 로그인이었는지 남아 있지 않아 그때의 규칙을 따른다
+            // V29 전의 서버가 끝낸 토큰. 회전한 것인지 로그아웃한 것인지, 어느 로그인이었는지 남아 있지 않아 그때의 규칙을 따른다
             if (!isWithinGrace) {
                 log.warn("재발급: 로그인 번호가 없는 끝난 토큰이 다시 와 그 사용자의 로그인을 모두 끝낸다");
                 refreshTokenRepository.revokeAllByUserId(user.getId(), now);

@@ -38,7 +38,7 @@ public class RefreshToken extends BaseCreatedEntity {
 
     /**
      * 어느 로그인의 토큰인지. 로그인할 때 정해지고 재발급한 토큰이 물려받는다 — 토큰은 30분마다 바뀌어도 로그인은 하나다.
-     * V29 전에 만든 행은 비어 있다.
+     * V29 전의 서버가 만든 행은 비어 있다가, 다시 쓰이거나 끝날 때 번호를 얻는다. 그래서 끝났는데 비어 있는 행은 그 서버가 끝낸 것이다.
      */
     @Column(name = "login_id")
     private UUID loginId;
@@ -65,7 +65,7 @@ public class RefreshToken extends BaseCreatedEntity {
         return new RefreshToken(userId, loginId, tokenHash, expiresAt);
     }
 
-    /** V29 전부터 쓰던 로그인에 번호를 준다. 이미 있으면 그대로다. */
+    /** V29 전의 서버에서 한 로그인에 번호를 준다. 이미 있으면 그대로다. */
     public void assignLoginIfAbsent() {
         if (this.loginId == null) {
             this.loginId = UUID.randomUUID();
@@ -78,6 +78,7 @@ public class RefreshToken extends BaseCreatedEntity {
      */
     public void revoke(OffsetDateTime at) {
         if (this.revokedAt == null) {
+            assignLoginIfAbsent();
             this.revokedAt = at;
         }
     }

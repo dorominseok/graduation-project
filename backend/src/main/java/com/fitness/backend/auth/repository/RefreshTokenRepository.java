@@ -41,13 +41,17 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
      *
      * <p>비밀번호를 바꾸거나 구글 계정을 묶을 때 호출한다. 로그인 하나만 끝낼 때는 {@link #revokeLogin}이다.
      *
+     * <p>V29 전의 서버에서 한 로그인은 번호가 없다. 끝내며 저마다 번호를 준다 — 비워 두면 그 기기가 나중에 올 때 그 서버가 끝낸 것과
+     * 가릴 수 없어, 그 사이 새로 한 로그인까지 끝난다.
+     *
      * <p>벌크 갱신이라 영속성 컨텍스트를 우회한다. 호출 후 같은 트랜잭션에서 해당
      * 엔티티를 다시 읽지 않도록 주의한다.
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             update RefreshToken t
-               set t.revokedAt = :now
+               set t.revokedAt = :now,
+                   t.loginId = coalesce(t.loginId, function('gen_random_uuid'))
              where t.userId = :userId
                and t.revokedAt is null
             """)
