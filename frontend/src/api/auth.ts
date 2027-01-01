@@ -82,9 +82,9 @@ export function updateMe(body: UpdateMeRequest): Promise<MeResponse> {
 /**
  * 비밀번호 변경.
  *
- * 성공하면 서버가 리프레시 토큰을 전부 폐기하고 쿠키를 만료시키므로 이 세션은 더
- * 이어갈 수 없다. 다만 액세스 토큰은 남은 시간 동안 유효하므로 여기서 지우지 않는다
- * — 호출부가 곧바로 `logout()`을 부르면 그 토큰으로 정상 종료할 수 있다.
+ * 성공하면 서버가 리프레시 토큰을 전부 폐기하므로 이 세션은 더 이어갈 수 없다. 쿠키는
+ * 지우지 않는다(D-55). 액세스 토큰은 남은 시간 동안 유효하므로 여기서 지우지 않는다
+ * — 호출부가 곧바로 `logout()`을 부르면 그 토큰으로 정상 종료하고 쿠키도 그때 지워진다.
  */
 export function changePassword(body: ChangePasswordRequest): Promise<void> {
   return request<void>('/users/me/password', { method: 'PATCH', body })
