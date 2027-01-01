@@ -1,8 +1,9 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { paths } from '../../app/paths'
 import { isApiError } from '../../api'
-import { GoogleButton, googleEnabled, useAuth } from '../../auth'
+import { GoogleButton, googleEnabled, reopenApp, UNSAVED_TEXT, useAuth } from '../../auth'
 import { useToast } from '../../components'
+import type { LoginExit } from '../../auth'
 import { cameFromInvite, redirectTarget } from './redirect'
 import styles from './auth.module.css'
 
@@ -14,16 +15,15 @@ import styles from './auth.module.css'
 export function LoginScreen() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { loginWithGoogle } = useAuth()
+  const { loginWithGoogle, exit } = useAuth()
   const { showToast } = useToast()
-
-  // RequireAuth가 남겨둔 "원래 가려던 곳". 없으면 홈으로 보낸다
-  const redirectTo = redirectTarget(location.state)
 
   const handleGoogle = async (credential: string) => {
     try {
-      await loginWithGoogle(credential)
-      navigate(redirectTo, { replace: true })
+      const { userId, mustReopen } = await loginWithGoogle(credential)
+      const next = redirectTarget(location.state, userId)
+      if (mustReopen) reopenApp(next)
+      else navigate(next, { replace: true })
     } catch (err) {
       if (!isApiError(err)) throw err
       showToast({ message: err.message, tone: 'danger' })
@@ -36,6 +36,8 @@ export function LoginScreen() {
         <div className={styles.brand}>밸런스핏</div>
         <div className={styles.tagline}>운동 기록을 분석해 부족한 부위를 찾아드려요</div>
       </div>
+
+      <ExitNotice exit={exit} />
 
       {cameFromInvite(location.state) && (
         <div className={`${styles.inviteNotice} ${styles.inviteNoticeLogin}`}>그룹 초대를 받으셨네요. 로그인하면 바로 참여 화면으로 이어져요.</div>
@@ -50,6 +52,19 @@ export function LoginScreen() {
       <p className={styles.notice}>
         처음이면 바로 가입되고, <Link to={paths.privacy}>개인정보처리방침</Link>에 동의하는 것으로 봅니다.
       </p>
+    </div>
+  )
+}
+
+/** 왜 로그인 화면으로 왔는지. 읽기 전에 사라지지 않게 로그인할 때까지 둔다. 스스로 나갔고 남은 것이 없으면 알릴 것이 없다 */
+function ExitNotice({ exit }: { exit: LoginExit | null }) {
+  const isExpired = exit?.by === 'expired'
+  const unsaved = exit && exit.unsaved !== 'none' ? UNSAVED_TEXT[exit.unsaved] : null
+  if (!isExpired && !unsaved) return null
+  return (
+    <div className={styles.exitNotice} role="alert">
+      {isExpired && <p>로그인이 만료됐어요. 다시 로그인해 주세요.</p>}
+      {unsaved && <p>{unsaved}</p>}
     </div>
   )
 }

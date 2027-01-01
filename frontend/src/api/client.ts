@@ -6,8 +6,13 @@
  * 리프레시 쿠키(`HttpOnly`, `SameSite=Strict`)가 CORS 없이 그대로 실린다.
  */
 
-import { ApiError, ErrorCodes, toApiError } from './errors.ts'
-import { clearAccessToken, getAccessToken, setAccessToken } from './tokenStore.ts'
+import { HOLD_LIMIT_MS, inTurn } from './cookieTurn.ts'
+import { ApiError, ErrorCodes, LoginEnded, toApiError } from './errors.ts'
+import { accessTokenOf, currentLogin, endLogin, isCurrent, renewToken, userIdOf } from './login.ts'
+import type { Login } from './login.ts'
+import { standingOf } from './loginRecord.ts'
+import { trackSave } from './saves.ts'
+import type { Sending } from './saves.ts'
 import type { RefreshResponse } from './types'
 
 const BASE_URL = '/api/v1'
@@ -18,66 +23,83 @@ export interface RequestOptions {
   body?: unknown
   /**
    * 인증 헤더를 붙이지 않고, 401을 받아도 재발급을 시도하지 않는다.
-   * 가입·로그인·재발급처럼 액세스 토큰 없이 부르는 경로에 쓴다.
+   * 가입·로그인·재발급처럼 액세스 토큰 없이 부르는 경로에 쓴다. 누구의 것도 아니라서 로그인이 끝나도 이어진다.
    */
   anonymous?: boolean
   /** 그만두는 신호. 답의 본문을 받는 중에도, 재발급을 기다리는 중에도 그만둔다. 함께 쓰는 재발급 요청은 끊지 않는다 */
   signal?: AbortSignal
   /** 화면을 닫아도 브라우저가 끝까지 보낸다. 본문은 64KB까지다 */
   keepalive?: boolean
+  /** 리프레시 쿠키를 바꾸는 요청(로그인 · 로그아웃 · 재발급). 모든 탭이 차례로 보낸다({@link inTurn}) */
+  changesCookie?: boolean
+  /** 보낸 때부터 답을 기다리는 시간. 차례나 재발급을 기다리는 시간은 넣지 않는다 */
+  answerWithinMs?: number
+  /** 사용자가 고친 것을 저장하는 요청인가. 로그아웃이 끝나기를 기다린다. 적지 않으면 GET이 아닌 것이 그렇다 */
+  isSave?: boolean
 }
-
-/**
- * 재발급이 끝내 실패했을 때 불린다. AuthProvider가 등록해 로그인 화면으로 보낸다.
- *
- * API 계층이 리액트를 모르게 두려고 콜백으로 뺐다.
- */
-type AuthExpiredListener = () => void
-
-let authExpiredListener: AuthExpiredListener | null = null
-
-export function setAuthExpiredListener(listener: AuthExpiredListener | null): void {
-  authExpiredListener = listener
-}
-
-/**
- * 진행 중인 재발급 요청. **한 번에 하나만** 보낸다.
- *
- * 액세스가 만료되는 순간 여러 요청이 함께 401을 받는데, 각자 재발급을 쏘면 회전
- * 때문에 뒤의 것들이 이미 폐기된 토큰을 들고 가게 된다. 서버의 30초 유예 창이
- * 그 상황을 구제하지만, 처음부터 하나로 묶는다.
- */
-let inflightRefresh: Promise<string> | null = null
 
 /** 재발급 실패로 보고 세션을 접을 오류 코드. */
 const SESSION_DEAD = new Set<string>([ErrorCodes.TOKEN_INVALID, ErrorCodes.AUTHENTICATION_REQUIRED])
 
-/** 액세스 토큰을 새로 받는다. 동시에 불려도 요청은 하나만 나간다. */
+/** 진행 중인 재발급. **한 번에 하나만** 보낸다 — 만료되는 순간 여러 요청이 함께 401을 받는다 */
+let refreshing: { work: Promise<string>; stop: AbortController } | null = null
+
+/** 쿠키로 액세스 토큰을 새로 받는다. 누구의 것이 올지는 받아 봐야 안다 */
 export function refreshAccessToken(): Promise<string> {
-  if (!inflightRefresh) {
-    inflightRefresh = performRefresh().finally(() => {
-      inflightRefresh = null
+  if (refreshing) return refreshing.work
+  const stop = new AbortController()
+  const work = request<RefreshResponse>('/auth/refresh', {
+    method: 'POST',
+    anonymous: true,
+    changesCookie: true,
+    signal: stop.signal,
+    answerWithinMs: HOLD_LIMIT_MS,
+  })
+    .then(({ accessToken }) => accessToken)
+    .finally(() => {
+      if (refreshing?.stop === stop) refreshing = null
     })
-  }
-  return inflightRefresh
+  refreshing = { work, stop }
+  return work
 }
 
-async function performRefresh(): Promise<string> {
-  try {
-    const res = await request<RefreshResponse>('/auth/refresh', {
-      method: 'POST',
-      anonymous: true,
+/** 진행 중인 재발급을 그만둔다. 로그인하거나 로그인이 끝났을 때 부른다 — 늦게 온 답의 쿠키가 새 로그인을 덮지 않게 */
+export function stopRefresh(): void {
+  refreshing?.stop.abort(new LoginEnded())
+  refreshing = null
+}
+
+let renewing: { login: Login; work: Promise<void> } | null = null
+
+/**
+ * 그 로그인의 토큰을 새로 받는다. 쿠키는 탭이 함께 써서 다른 사람의 것이 올 수 있다 — 그 토큰은 쓰지 않고 이 로그인을 끝낸다. 끝났으면
+ * {@link LoginEnded}로 실패한다.
+ */
+function renew(login: Login): Promise<void> {
+  if (renewing?.login === login) return renewing.work
+  login.ended.addEventListener('abort', stopRefresh, { once: true })
+  const work = refreshAccessToken()
+    .then((token) => {
+      if (!isCurrent(login)) return
+      const userId = userIdOf(token)
+      if (standingOf(userId) !== 'in') endLogin('expired')
+      else if (userId !== login.userId) endLogin('switched')
+      else renewToken(login, token)
     })
-    setAccessToken(res.accessToken)
-    return res.accessToken
-  } catch (e) {
-    // 쿠키가 없거나 죽었다. 서버가 쿠키까지 만료시켜 보내므로 여기서는 상태만 정리한다.
-    clearAccessToken()
-    if (e instanceof ApiError && SESSION_DEAD.has(e.code)) {
-      authExpiredListener?.()
-    }
-    throw e
-  }
+    .catch((e: unknown) => {
+      // 쿠키가 없거나 죽었다
+      if (isCurrent(login) && e instanceof ApiError && SESSION_DEAD.has(e.code)) endLogin('expired')
+      if (isCurrent(login)) throw e
+    })
+    .then(() => {
+      if (!isCurrent(login)) throw new LoginEnded()
+    })
+    .finally(() => {
+      login.ended.removeEventListener('abort', stopRefresh)
+      if (renewing?.work === work) renewing = null
+    })
+  renewing = { login, work }
+  return work
 }
 
 /** 401을 받았을 때 재발급을 시도해볼 만한 코드인지. */
@@ -93,16 +115,64 @@ function isRetryableAuthError(error: ApiError): boolean {
   )
 }
 
-export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, anonymous = false, signal, keepalive } = options
+/**
+ * 서버에 묻는다. 요청은 **부를 때의 로그인**의 것이다(결정 기록 D-52).
+ *
+ * <p>보내기 직전마다 — 재발급을 기다렸다 다시 보낼 때도 — 그 로그인이 이어지는지 보고, 끝났으면 보내지 않는다. 보낸 뒤에 끝났으면 답을
+ * 돌려주지 않는다. 읽는 것은 요청도 끊고, 저장은 끊지 않는다 — 끊어도 서버에서는 저장됐을 수 있고, 끊지 않으면 마저 저장된다. 어느 쪽이든
+ * 기다리던 쪽은 바로 {@link LoginEnded}를 받는다.
+ */
+export function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { method = 'GET', anonymous = false, signal } = options
+  const login = anonymous ? null : currentLogin()
+  // 로그인 없이 부른 것은 누구의 것인지 모른다. 쿠키로 되살려 보내면 그때 로그인해 있는 사람의 것이 된다
+  if (!anonymous && login === null) return Promise.reject(new LoginEnded())
+
+  const sending: Sending = { isWithServer: false }
+  const stop = new AbortController()
+  return new Promise<T>((resolve, reject) => {
+    const onStop = () => {
+      reject(toNetworkError(signal?.reason))
+      stop.abort(signal?.reason)
+    }
+    const onLoginEnded = () => {
+      reject(new LoginEnded(sending.isWithServer))
+      if (method === 'GET') stop.abort(login?.ended.reason)
+    }
+    signal?.addEventListener('abort', onStop, { once: true })
+    login?.ended.addEventListener('abort', onLoginEnded, { once: true })
+    if (signal?.aborted) onStop()
+
+    const work = exchange<T>(path, options, login, stop, sending)
+    if (login && (options.isSave ?? method !== 'GET')) trackSave(login, sending, work)
+    work.then(resolve, reject).finally(() => {
+      signal?.removeEventListener('abort', onStop)
+      login?.ended.removeEventListener('abort', onLoginEnded)
+    })
+  })
+}
+
+async function exchange<T>(
+  path: string,
+  { method = 'GET', body, keepalive, changesCookie = false, answerWithinMs }: RequestOptions,
+  login: Login | null,
+  stop: AbortController,
+  sending: Sending,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
 
   const send = async (): Promise<Response> => {
+    // 차례나 재발급을 기다리는 사이 끝났을 수 있다
+    const token = login && accessTokenOf(login)
+    if (login && !token) throw new LoginEnded()
     const headers: Record<string, string> = {}
     if (body !== undefined) headers['Content-Type'] = 'application/json'
-
-    const token = anonymous ? null : getAccessToken()
     if (token) headers.Authorization = `Bearer ${token}`
 
+    sending.isWithServer = true
+    if (answerWithinMs !== undefined) {
+      timer = setTimeout(() => stop.abort(new DOMException('시간 초과', 'TimeoutError')), answerWithinMs)
+    }
     try {
       return await fetch(`${BASE_URL}${path}`, {
         method,
@@ -111,29 +181,37 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         // 리프레시 쿠키를 싣기 위해. 프록시 덕에 같은 오리진이라 기본값과 같지만
         // 의도를 드러내려고 명시한다.
         credentials: 'same-origin',
-        signal,
+        signal: stop.signal,
         keepalive,
       })
     } catch (e) {
       throw toNetworkError(e)
     }
   }
+  const ask = () => (changesCookie ? inTurn(send) : send())
 
-  let response = await send()
+  try {
+    let response = await ask()
 
-  if (!response.ok) {
-    const error = await toApiError(response)
+    if (!response.ok) {
+      const error = await toApiError(response)
+      if (response.status === 401) sending.isWithServer = false
 
-    if (anonymous || !isRetryableAuthError(error)) throw error
+      if (login === null || !isRetryableAuthError(error)) throw error
+      // 만료의 답이 늦게 왔다. 끝난 로그인을 위해 지금 쿠키를 바꾸지 않는다
+      if (!isCurrent(login)) throw new LoginEnded()
 
-    // 재발급은 한 번만 시도한다. 그래도 실패하면 세션이 끝난 것이다.
-    await untilAborted(refreshAccessToken(), signal)
-    response = await send()
+      // 재발급은 한 번만 시도한다. 그래도 실패하면 세션이 끝난 것이다.
+      await renew(login)
+      response = await ask()
 
-    if (!response.ok) throw await toApiError(response)
+      if (!response.ok) throw await toApiError(response)
+    }
+
+    return await parseBody<T>(response)
+  } finally {
+    clearTimeout(timer)
   }
-
-  return parseBody<T>(response)
 }
 
 /**
@@ -157,17 +235,6 @@ async function parseBody<T>(response: Response): Promise<T> {
 
 /** 요청을 취소한 경우는 오류가 아니라 흐름이므로 그대로 올린다. 시간이 다 되어 그만둔 것(TimeoutError)은 연결하지 못한 것이다. */
 function toNetworkError(e: unknown): unknown {
-  if (e instanceof DOMException && e.name === 'AbortError') return e
+  if (e instanceof LoginEnded || (e instanceof DOMException && e.name === 'AbortError')) return e
   return new ApiError(0, ErrorCodes.NETWORK_ERROR, '서버에 연결하지 못했어요')
-}
-
-/** 여러 요청이 함께 쓰는 일은 끊지 않고, 이 요청만 기다리기를 그만둔다 */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return work
-  return new Promise((resolve, reject) => {
-    const stop = () => reject(toNetworkError(signal.reason))
-    if (signal.aborted) stop()
-    signal.addEventListener('abort', stop, { once: true })
-    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
-  })
 }

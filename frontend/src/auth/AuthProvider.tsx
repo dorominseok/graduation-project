@@ -1,62 +1,80 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import {
-  authApi,
-  clearAccessToken,
-  refreshAccessToken,
-  setAccessToken,
-  setAuthExpiredListener,
-} from '../api'
-import type { MeResponse } from '../api'
+import { authApi } from '../api'
+import type { MeResponse, TokenResponse } from '../api'
+import { canStartLogin, currentLogin, endLogin, setLoginEndListener, startLogin, userIdOf } from '../api/login'
+import { noteLogout, setTabUser, tabUser } from '../api/loginRecord'
+import { pendingSaves } from '../api/saves'
 import * as push from '../app/push'
 import { routineSaving } from '../app/routineSaving'
 import { useToast } from '../components'
+import { AccountChanged } from './AccountChanged'
 import { AuthContext } from './auth-context'
-import type { AuthStatus } from './auth-context'
+import type { AuthStatus, LoginExit } from './auth-context'
+import { restoreLogin, signOut } from './session'
 import { withChange } from './userChange'
 import type { UserChange } from './userChange'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading')
   const [user, setUser] = useState<MeResponse | null>(null)
+  const [exit, setExit] = useState<LoginExit | null>(null)
   const userId = user?.userId
   const { clearToasts } = useToast()
+  const isLeaving = useRef(false)
 
-  const signedInId = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    signedInId.current = userId ?? null
-  }, [userId])
-  const isSignedIn = useCallback((id: number | null) => id !== null && id === signedInId.current, [])
+  const isSignedIn = useCallback((id: number | null) => id !== null && id === currentLogin()?.userId, [])
+
+  const enter = useCallback((me: MeResponse) => {
+    setUser(me)
+    setExit(null)
+    setStatus('authenticated')
+  }, [])
 
   /**
    * 로그인한 사람이 없어진다. 떠 있던 알림도 내린다 — 두면 앞 사람이 적던 RIR과 저장 실패가 로그인 화면과 다음 사람에게 보인다.
-   * 나간 뒤의 안내("다시 로그인해 주세요")는 이 다음에 뜨므로 그대로 보인다. 함께 보낸 요청이 만료를 저마다 알리므로, 이미 나갔으면
-   * 내리지 않는다 — 그 안내가 지워진다.
+   * 고치던 루틴의 줄도 버린다. 왜 나왔는지는 로그인 화면이 알린다.
    */
-  const leave = useCallback(() => {
-    if (signedInId.current !== null) clearToasts()
-    setUser(null)
-    setStatus('anonymous')
-  }, [clearToasts])
+  const leave = useCallback(
+    (next: LoginExit) => {
+      routineSaving.drop()
+      clearToasts()
+      setUser(null)
+      setExit(next)
+      setStatus('anonymous')
+    },
+    [clearToasts],
+  )
 
   /**
-   * 앱이 뜰 때 세션을 복구한다. 리프레시 쿠키가 살아 있으면 재발급으로 되살아나고,
-   * 없으면 비로그인이다. StrictMode가 개발 중 두 번 실행해도 재발급은 single-flight라
-   * 요청은 한 번만 나간다.
+   * 앱이 뜰 때 세션을 복구한다. 리프레시 쿠키가 살아 있으면 재발급으로 되살아나고, 없으면 비로그인이다.
+   *
+   * 이 탭을 쓰던 사람과 다른 사람으로 되살아났으면 열지 않고 알린다. 새로고침한 사람은 자기 화면이 다시 열린 줄 알고 이어서 적는다.
    */
   useEffect(() => {
     let cancelled = false
 
     const bootstrap = async () => {
+      let login = null
       try {
-        await refreshAccessToken()
+        login = await restoreLogin()
+        if (cancelled) return
+        if (login === null) {
+          setStatus('anonymous')
+          return
+        }
+        const before = tabUser()
+        if (before !== null && before !== login.userId) {
+          endLogin('switched')
+          return
+        }
+        setTabUser(login.userId)
         const me = await authApi.getMe()
-        if (cancelled) return
-        setUser(me)
-        setStatus('authenticated')
+        if (!cancelled) enter(me)
       } catch {
-        if (cancelled) return
-        setUser(null)
+        // 기다리는 사이 로그인했으면 그것을 그대로 둔다
+        if (cancelled || (currentLogin() !== null && currentLogin() !== login)) return
+        endLogin('left')
         setStatus('anonymous')
       }
     }
@@ -65,20 +83,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [enter])
 
   /**
-   * 재발급이 끝내 실패하면 API 클라이언트가 알려준다.
+   * 만료됐거나 쿠키가 다른 사람의 것이 되면 API 클라이언트가 알려준다.
    *
    * 여기서 화면을 옮기지는 않는다 — 상태만 `anonymous`로 바꾸면 RequireAuth가
    * 로그인으로 보낸다. 라우터 밖에 있는 컴포넌트라 navigate를 쓸 수도 없다.
    */
   useEffect(() => {
-    setAuthExpiredListener(() => {
-      clearAccessToken()
-      leave()
+    setLoginEndListener((end, login) => {
+      // 스스로 나가는 것은 나가는 쪽이 마무리한다. 나가는 도중에 만료된 것도 그렇다 — 만료는 알릴 일이 아니다
+      if (end !== 'left' && !isLeaving.current) leave({ by: end, unsaved: pendingSaves(login) })
     })
-    return () => setAuthExpiredListener(null)
+    return () => setLoginEndListener(null)
   }, [leave])
 
   /**
@@ -89,63 +107,58 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (userId !== undefined) void push.releaseIfOtherUser(userId).catch(() => undefined)
   }, [userId])
 
-  // 이 계정이 고치던 루틴을 다음 계정의 이름으로 보내지 않는다
-  useEffect(() => () => routineSaving.drop(), [userId])
-
   /**
    * 로그인·가입 응답은 축약 사용자 정보만 담는다. 프로필까지 필요하므로
    * 토큰을 넣고 곧바로 `GET /users/me`를 부른다. 사용자 모양을 한 가지로 유지하려는 것.
+   *
+   * 이 앱을 다른 사람이 쓰고 있었으면 여기서 시작하지 않는다. 부른 쪽이 앱을 새로 열면 쿠키로 되살아난다.
    */
-  const completeSignIn = useCallback(async (accessToken: string) => {
-    setAccessToken(accessToken)
-    const me = await authApi.getMe()
-    setUser(me)
-    setStatus('authenticated')
-  }, [])
+  const completeSignIn = useCallback(
+    async ({ accessToken }: TokenResponse) => {
+      const userId = userIdOf(accessToken)
+      setTabUser(userId)
+      if (!canStartLogin(userId)) return { userId, mustReopen: true }
+      startLogin(accessToken)
+      try {
+        enter(await authApi.getMe())
+        return { userId, mustReopen: false }
+      } catch (err) {
+        // 로그인하지 못했다고 보이는데 이 브라우저는 로그인돼 있게 두지 않는다
+        await signOut(() => Promise.resolve())
+        throw err
+      }
+    },
+    [enter],
+  )
 
   const login = useCallback(
-    async (email: string, password: string) => {
-      const res = await authApi.login({ email, password })
-      await completeSignIn(res.accessToken)
-    },
+    async (email: string, password: string) => completeSignIn(await authApi.login({ email, password })),
     [completeSignIn],
   )
 
   const loginWithGoogle = useCallback(
-    async (credential: string) => {
-      const res = await authApi.googleLogin(credential)
-      await completeSignIn(res.accessToken)
-    },
+    async (credential: string) => completeSignIn(await authApi.googleLogin(credential)),
     [completeSignIn],
   )
 
   const signUp = useCallback(
-    async (email: string, password: string, nickname: string) => {
-      const res = await authApi.signUp({ email, password, nickname })
-      await completeSignIn(res.accessToken)
-    },
+    async (email: string, password: string, nickname: string) =>
+      completeSignIn(await authApi.signUp({ email, password, nickname })),
     [completeSignIn],
   )
 
   /**
-   * 서버 호출이 실패해도 화면은 로그아웃시킨다.
-   *
-   * 사용자가 로그아웃을 눌렀는데 로그인 상태로 남아 있는 쪽이 더 나쁘다.
-   * 토큰은 `authApi.logout`이 finally에서 지우므로 여기서는 화면 상태만 맞춘다.
+   * 로그아웃. 실패하지 않는다 — 서버에 닿지 못해도 화면은 나간다({@link signOut}).
    *
    * 이 기기의 알림도 끈다 — 로그아웃한 계정의 알림이 이 기기로 오지 않게. 토큰이 살아 있을 때
-   * 서버에서 지워야 해서 먼저 하고, 느려도 로그아웃을 붙잡지 않게 3초까지만 기다린다.
+   * 서버에서 지워야 해서 먼저 한다.
    */
   const logout = useCallback(async () => {
-    try {
-      await Promise.race([
-        push.disable({ tellServer: true }).catch(() => undefined),
-        new Promise((resolve) => setTimeout(resolve, 3000)),
-      ])
-      await authApi.logout()
-    } finally {
-      leave()
-    }
+    isLeaving.current = true
+    const unsaved = await signOut(() => push.disable({ tellServer: true }))
+    isLeaving.current = false
+    setTabUser(null)
+    leave({ by: 'left', unsaved })
   }, [leave])
 
   const applyUser = useCallback((change: UserChange) => setUser((now) => withChange(now, change)), [])
@@ -153,14 +166,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** 탈퇴 뒤처럼 서버에 부를 대상이 없을 때. 알림 구독은 서버가 계정과 함께 지웠으니 브라우저 쪽만 지운다 */
   const resetSession = useCallback(() => {
     void push.disable({ tellServer: false }).catch(() => undefined)
-    clearAccessToken()
-    leave()
+    const login = currentLogin()
+    if (login !== null) noteLogout(login.userId)
+    endLogin('left')
+    setTabUser(null)
+    leave({ by: 'left', unsaved: 'none' })
   }, [leave])
 
   const value = useMemo(
-    () => ({ status, user, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession }),
-    [status, user, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession],
+    () => ({ status, user, exit, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession }),
+    [status, user, exit, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession],
   )
+
+  // 쿠키가 다른 사람의 것이 됐다. 앞 사람의 화면을 통째로 걷고, 다음 사람의 화면은 누른 뒤에 연다
+  if (exit?.by === 'switched') return <AccountChanged unsaved={exit.unsaved} />
 
   return <AuthContext value={value}>{children}</AuthContext>
 }

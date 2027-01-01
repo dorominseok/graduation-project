@@ -5,8 +5,9 @@
  * 일이다. 여기서 토큰까지 만지면 로그인 흐름이 두 곳에 나뉜다.
  */
 
-import { request } from './client'
-import { clearAccessToken } from './tokenStore'
+import { request, stopRefresh } from './client.ts'
+import { noteLogin } from './loginRecord.ts'
+import { userIdOf } from './login.ts'
 import type { ChangePasswordRequest, MeResponse, TokenResponse, UpdateMeRequest } from './types'
 
 export interface SignUpBody {
@@ -20,9 +21,20 @@ export interface LoginBody {
   password: string
 }
 
+/**
+ * 로그인하는 요청. 쿠키가 이 사람의 것으로 바뀌므로 누구인지 바로 적는다. 앞 로그인의 재발급이 늦게 오면 그 쿠키가 이것을 덮으므로 먼저
+ * 그만둔다.
+ */
+async function signIn(path: string, body: unknown): Promise<TokenResponse> {
+  stopRefresh()
+  const res = await request<TokenResponse>(path, { method: 'POST', body, anonymous: true, changesCookie: true })
+  noteLogin(userIdOf(res.accessToken))
+  return res
+}
+
 /** 가입. 성공하면 곧바로 로그인 상태가 되도록 토큰이 함께 온다. */
 export function signUp(body: SignUpBody): Promise<TokenResponse> {
-  return request<TokenResponse>('/auth/signup', { method: 'POST', body, anonymous: true })
+  return signIn('/auth/signup', body)
 }
 
 /**
@@ -32,7 +44,7 @@ export function signUp(body: SignUpBody): Promise<TokenResponse> {
  * 화면도 구분하지 말고 한 문구로 보여줘야 한다 — 구분하면 가입 여부가 드러난다.
  */
 export function login(body: LoginBody): Promise<TokenResponse> {
-  return request<TokenResponse>('/auth/login', { method: 'POST', body, anonymous: true })
+  return signIn('/auth/login', body)
 }
 
 /**
@@ -42,21 +54,12 @@ export function login(body: LoginBody): Promise<TokenResponse> {
  * 응답은 로그인과 같다.
  */
 export function googleLogin(credential: string): Promise<TokenResponse> {
-  return request<TokenResponse>('/auth/google', { method: 'POST', body: { credential }, anonymous: true })
+  return signIn('/auth/google', { credential })
 }
 
-/**
- * 로그아웃. 서버가 리프레시를 폐기하고 쿠키를 만료시킨다.
- *
- * 서버 호출이 실패해도 로컬 토큰은 지운다. 사용자가 로그아웃을 눌렀는데 화면이
- * 로그인 상태로 남아 있는 것이 더 나쁘기 때문이다.
- */
-export async function logout(): Promise<void> {
-  try {
-    await request<void>('/auth/logout', { method: 'POST' })
-  } finally {
-    clearAccessToken()
-  }
+/** 로그아웃. 서버가 리프레시를 폐기하고 쿠키를 만료시킨다 */
+export function logout(signal: AbortSignal): Promise<void> {
+  return request<void>('/auth/logout', { method: 'POST', changesCookie: true, isSave: false, signal })
 }
 
 /** 내 프로필. */
@@ -84,9 +87,6 @@ export function changePassword(body: ChangePasswordRequest): Promise<void> {
  * 회원 탈퇴. 되돌릴 수 없어 본인 확인을 다시 받는다 — 비밀번호, 또는 구글로만
  * 가입한 계정이면 구글 로그인을 한 번 더 해서 받은 ID 토큰.
  */
-export async function deleteMe(
-  confirm: { password: string } | { googleCredential: string },
-): Promise<void> {
-  await request<void>('/users/me', { method: 'DELETE', body: confirm })
-  clearAccessToken()
+export function deleteMe(confirm: { password: string } | { googleCredential: string }): Promise<void> {
+  return request<void>('/users/me', { method: 'DELETE', body: confirm })
 }

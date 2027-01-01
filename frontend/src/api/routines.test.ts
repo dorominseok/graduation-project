@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { AllRoutineEdits } from '../app/routineEdits.ts'
 import { ApiError } from './errors.ts'
-import { setAccessToken } from './tokenStore.ts'
+import { tokenOf } from '../testing/fakeServer.ts'
+import { startLogin } from './login.ts'
 import * as routineApi from './routines.ts'
 
 /**
@@ -35,7 +36,7 @@ const cut = () =>
   )
 
 beforeEach(() => {
-  setAccessToken('있음')
+  startLogin(tokenOf(1))
   sent = []
   bodies = []
   answers = []

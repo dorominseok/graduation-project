@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { Chevron, ScreenHeader, useToast } from '../../components'
 import { useAuth } from '../../auth'
 import { authApi, isApiError } from '../../api'
@@ -33,7 +33,6 @@ const TINT_LABEL: Record<Tint, string> = {
 
 /** 설정. 계정 관련 진입과 약관·고지, 알림, 운동 기록, 휴식 타이머, 유리 색감, 로그아웃을 둔다. 화면 스타일은 유리 하나라 고르지 않는다 */
 export function SettingsScreen() {
-  const navigate = useNavigate()
   const { user, logout, applyUser } = useAuth()
   const { showToast } = useToast()
   const [leaving, setLeaving] = useState(false)
@@ -92,23 +91,11 @@ export function SettingsScreen() {
     }
   }
 
-  /**
-   * 로그아웃. 서버가 리프레시를 폐기하고 쿠키를 만료시킨다.
-   *
-   * 액세스 토큰은 남은 만료 시간 동안 유효하지만 메모리에서 지우므로 이 탭에서는
-   * 더 쓰이지 않는다.
-   */
-  const handleLogout = async () => {
+  /** 로그아웃. 밀린 저장과 서버를 기다리느라 몇 초 걸릴 수 있다. 끝나면 RequireAuth가 로그인 화면으로 보낸다 */
+  const handleLogout = () => {
     if (leaving) return
     setLeaving(true)
-    try {
-      await logout()
-      navigate(paths.login, { replace: true })
-    } catch {
-      // logout은 서버 호출이 실패해도 로컬 상태를 비운다. 화면만 옮기면 된다.
-      showToast({ message: '로그아웃했어요' })
-      navigate(paths.login, { replace: true })
-    }
+    void logout()
   }
 
   return (
@@ -240,7 +227,7 @@ export function SettingsScreen() {
               onClick={handleLogout}
               disabled={leaving}
             >
-              <span className={styles.rowLabel}>로그아웃</span>
+              <span className={styles.rowLabel}>{leaving ? '로그아웃하는 중…' : '로그아웃'}</span>
             </button>
           </div>
         </div>

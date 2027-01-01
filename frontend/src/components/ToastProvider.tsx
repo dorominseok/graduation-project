@@ -26,6 +26,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const showToast = useCallback(
     (options: ToastOptions) => {
+      // 로그인이 끝나 그만둔 일의 문구는 비어 있다(LoginEnded). 실패가 아니라 알릴 것이 없다
+      if (options.message === '') return
       const id = nextId.current++
       setToasts((prev) => [...prev, { ...options, id }])
       const timer = setTimeout(
