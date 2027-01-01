@@ -266,6 +266,25 @@ describe('완료 체크와 함께', () => {
     }
   })
 
+  test('저장된 세트의 서버 번호를 돌려준다. 답을 잃고 다시 눌러도 그 세트이고, 풀었다 다시 하면 다른 번호다', async () => {
+    const app = open()
+    app.server.next = ['lost']
+    app.server.isReadable = false
+    await assert.rejects(app.check())
+    app.server.isReadable = true
+    const first = await app.check()
+    assert.deepEqual([first, app.screen.row.savedId, app.server.sets.length], [app.server.sets[0].id, first, 1])
+    await app.uncheck()
+    const second = await app.check()
+    assert.notEqual(second, first)
+    assert.deepEqual([second, app.screen.row.clientSetId], [app.server.sets[0].id, 'a'])
+    // 화면을 떠난 뒤에 저장돼도 알 수 있다
+    await app.uncheck()
+    const saving = app.check()
+    app.screen.isHere = false
+    assert.equal(await saving, app.server.sets[0].id)
+  })
+
   test('GTG와 시간 종목은 종류를 바꾸고 다시 체크해도 RIR을 보내지 않고, 거절당했다고 알리지 않는다', async () => {
     for (const card of [{ round: 0 }, { measureType: 'TIME' as const }]) {
       const app = open({ durationSec: 60 }, card)
@@ -770,7 +789,7 @@ describe('저장하지 못한 RIR을 그만둘 때', () => {
 })
 
 describe('고르는 자리의 버튼', () => {
-  type Element = ReactElement<{ children?: ReactNode; onClick?: () => void; 'aria-pressed'?: boolean }>
+  type Element = ReactElement<{ children?: ReactNode; onClick?: (e: { detail: number }) => void; 'aria-pressed'?: boolean }>
   let vite: ViteDevServer
   let RirPicker: (props: object) => ReactNode
   // JSX와 CSS 모듈은 Node가 바로 읽지 못해 Vite로 읽는다
@@ -781,14 +800,14 @@ describe('고르는 자리의 버튼', () => {
   })
   after(() => vite.close())
 
-  /** 그려진 버튼들 — 적힌 말과 누르면 하는 일 */
+  /** 그려진 버튼들 — 적힌 말과 손가락으로 누르면 하는 일 */
   const buttonsOf = (node: ReactNode): { text: string; press: () => void; isOn: boolean | undefined }[] => {
     if (Array.isArray(node)) return node.flatMap(buttonsOf)
     if (typeof node !== 'object' || node === null || !('props' in node)) return []
     const { type, props } = node as Element
     if (typeof type === 'function') return buttonsOf((type as (props: object) => ReactNode)(props))
     if (type !== 'button') return buttonsOf(props.children)
-    return [{ text: String(props.children), press: props.onClick!, isOn: props['aria-pressed'] }]
+    return [{ text: String(props.children), press: () => props.onClick!({ detail: 1 }), isOn: props['aria-pressed'] }]
   }
   const drawn = (app: ReturnType<typeof open>) => {
     const { manualRir: value, unsavedRir } = app.screen.row

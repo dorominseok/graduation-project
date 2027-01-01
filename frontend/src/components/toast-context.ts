@@ -17,6 +17,8 @@ export interface ToastOptions {
 export interface ToastContextValue {
   showToast: (options: ToastOptions) => void
   dismissToast: (id: number) => void
+  /** 떠 있는 것을 모두 내린다 */
+  clearToasts: () => void
 }
 
 export const ToastContext = createContext<ToastContextValue | null>(null)

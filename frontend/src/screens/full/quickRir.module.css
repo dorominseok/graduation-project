@@ -1,0 +1,77 @@
+/* 휴식 타이머 위의 RIR 빠른 입력(결정 기록 D-46). 고르는 버튼과 실패 안내는 rir.module.css의 것이다 */
+.quick {
+  padding: var(--space-10) var(--space-14) 0;
+}
+
+/* 저장하는 동안. 버튼을 끄지 않고(disabled) 흐리게만 한다 — 끄면 누르던 손가락의 짝과 초점을 잃는다 */
+.locked {
+  opacity: 0.45;
+}
+
+/* 다른 종목을 보고 있을 때 어느 세트인지. 좁으면 종목 이름만 줄이고 회차와 몇 세트인지는 남긴다 */
+.head {
+  display: flex;
+  align-items: baseline;
+  margin-bottom: var(--space-6);
+  font-size: var(--font-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  white-space: pre;
+}
+
+.lead {
+  margin-right: var(--space-6);
+  font-size: var(--font-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lead,
+.which {
+  flex-shrink: 0;
+}
+
+.note:not(:empty) {
+  margin-bottom: var(--space-6);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+}
+
+.line > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.label {
+  flex-shrink: 0;
+  min-width: 62px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: var(--font-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.label button {
+  margin: 0;
+  padding: 0;
+}
+
+.hint {
+  font-size: var(--font-3xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}

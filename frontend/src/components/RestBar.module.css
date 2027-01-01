@@ -1,11 +1,10 @@
 /* 휴식 띠 — 기록 화면과, 하단 탭이 있는 화면(종목 상세 등)에 같은 모양으로 뜬다 */
 
-.rest,
-.done {
+.place {
   position: absolute;
   left: var(--space-12);
   right: var(--space-12);
-  bottom: var(--space-12);
+  bottom: max(var(--space-12), env(safe-area-inset-bottom));
   z-index: 40;
 }
 
@@ -13,16 +12,19 @@
   bottom: calc(var(--tabbar-height) + var(--space-12));
 }
 
-.rest {
+.card {
   composes: g-thick from global;
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-  padding: var(--space-12) var(--space-14);
   border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
   background: var(--card-bg);
   box-shadow: 0 12px 32px rgba(20, 24, 20, 0.16), 0 2px 8px rgba(20, 24, 20, 0.08);
+}
+
+.rest {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-14);
 }
 
 /* 시간과 막대. 기록 화면 밖에서는 누르면 그 종목으로 돌아가는 단추다 */
@@ -85,6 +87,38 @@
   flex-shrink: 0;
 }
 
+/*
+ * 320px 휴대폰에서는 버튼 셋과 시간을 두고 나면 문구와 막대의 자리가 2px뿐이다. 눌린 글자와 점 같은 막대 대신 시간만 남긴다 —
+ * 버튼은 줄이지 않는다. 눌러 돌아가는 곳이면 ›는 둔다. "휴식 중"은 화면 읽기 프로그램에는 그대로 있다
+ */
+@media (max-width: 359px) {
+  .open {
+    gap: var(--space-4);
+  }
+
+  .time,
+  .main {
+    flex: none;
+  }
+
+  .label {
+    margin: 0;
+    font-size: var(--font-md);
+  }
+
+  .word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .track {
+    display: none;
+  }
+}
+
 .button {
   composes: g-secondary from global;
   height: 34px;
@@ -143,12 +177,34 @@
   opacity: 0.8;
 }
 
+/*
+ * 위에 얹은 것이 있을 때. 쉬는 중의 줄과 높이가 같아서(58px) 휴식이 끝나도 위의 버튼이 움직이지 않는다. 좁으면 종목 이름만 줄이고
+ * 몇 세트인지는 남긴다
+ */
+.doneUnder {
+  height: 44px;
+  margin: var(--space-8) var(--space-8) var(--space-6);
+}
+
+.doneUnder .doneOpen {
+  display: flex;
+  justify-content: center;
+  padding: 0 0 0 var(--space-16);
+  white-space: pre;
+}
+
+.doneUnder .doneName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 :global(:root[data-theme='glass']) .button,
 :global(:root[data-theme='glass']) .skip {
   border-radius: var(--radius-pill);
 }
 
-:global(:root[data-theme='glass']) .rest,
+:global(:root[data-theme='glass']) .card,
 :global(:root[data-theme='glass']) .done {
   border-radius: var(--radius-xl);
 }

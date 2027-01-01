@@ -451,18 +451,24 @@ public final class WorkoutDtos {
                                           List<LastPerformanceSet> sets) {
     }
 
-    /** 직전 수행 기록의 세트. 워밍업도 담고 {@code isWarmup}으로 구분한다 */
+    /**
+     * 직전 수행 기록의 세트. 워밍업도 담고 {@code isWarmup}으로 구분한다.
+     *
+     * <p>RIR은 적용되는 값만 담는다(결정 기록 D-47) — 고르는 자리에 참고로 보일 뿐 새 세트에 옮기지 않아서, 직접 적은 값인지
+     * 실패로 표시했는지는 필요 없다.
+     */
     public record LastPerformanceSet(Short setNo,
                                      BigDecimal weightKg,
                                      Short reps,
                                      Integer durationSec,
                                      boolean isWarmup,
                                      Short targetReps,
-                                     BigDecimal bodyWeightKg) {
+                                     BigDecimal bodyWeightKg,
+                                     @Schema(description = EFFECTIVE_RIR, types = {"integer", "null"}, requiredMode = REQUIRED) Short effectiveRir) {
 
-        public static LastPerformanceSet of(WorkoutSet s) {
+        public static LastPerformanceSet of(WorkoutSet s, MeasureType measureType) {
             return new LastPerformanceSet(s.getSetNo(), s.getWeightKg(), s.getReps(),
-                    s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg());
+                    s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg(), s.effectiveRir(measureType));
         }
     }
 
@@ -485,11 +491,12 @@ public final class WorkoutDtos {
                                      Integer durationSec,
                                      boolean isWarmup,
                                      Short targetReps,
-                                     BigDecimal bodyWeightKg) {
+                                     BigDecimal bodyWeightKg,
+                                     @Schema(description = EFFECTIVE_RIR, types = {"integer", "null"}, requiredMode = REQUIRED) Short effectiveRir) {
 
-        public static ExerciseHistorySet of(WorkoutSet s) {
+        public static ExerciseHistorySet of(WorkoutSet s, MeasureType measureType) {
             return new ExerciseHistorySet(s.getRoundNo(), s.getSetNo(), s.getWeightKg(), s.getReps(),
-                    s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg());
+                    s.getDurationSec(), s.isWarmup(), s.getTargetReps(), s.getBodyWeightKg(), s.effectiveRir(measureType));
         }
     }
 

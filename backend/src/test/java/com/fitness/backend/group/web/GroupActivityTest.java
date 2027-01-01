@@ -156,7 +156,7 @@ class GroupActivityTest {
     }
 
     @Test
-    @DisplayName("멤버에게는 RIR이 보이지 않는다 — 적은 값도, 실패로 표시했는지도, 적용되는 값도(결정 기록 D-44)")
+    @DisplayName("멤버에게는 RIR이 보이지 않는다 — 적은 값도, 실패로 표시했는지도, 적용되는 값도, RIR 설정도(결정 기록 D-49)")
     void memberDayHidesRir() throws Exception {
         long session = liveSession(younghee, 0);
         for (String fields : new String[] {"\"manualRir\":2", "\"manualRir\":1,\"targetReps\":12,\"toFailure\":true"}) {
@@ -169,12 +169,20 @@ class GroupActivityTest {
                     .andExpect(jsonPath("$.effectiveRir").exists());
         }
 
-        // 전부터 보이던 실패 세트의 목표는 그대로다
-        memberDay(owner, younghee, today).andExpect(status().isOk())
-                .andExpect(jsonPath("$.session.exercises[0].sets.length()").value(2))
-                .andExpect(jsonPath("$.session.exercises[0].sets[1].targetReps").value(12));
+        // 전부터 보이던 실패 세트의 목표는 그대로다. 멤버에게 보이는 칸은 이것이 전부다 — 새 칸을 더하면 여기서 걸린다
+        JsonNode sets = json(memberDay(owner, younghee, today).andExpect(status().isOk())).at("/session/exercises/0/sets");
+        assertThat(sets).hasSize(2).allSatisfy(set -> assertThat(set.propertyNames()).containsExactlyInAnyOrder(
+                "setNo", "weightKg", "reps", "durationSec", "isWarmup", "targetReps"));
+        assertThat(sets.get(1).get("targetReps").asInt()).isEqualTo(12);
+        // RIR 설정(D-48)도 본인에게만 준다
+        mvc.perform(patch("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, younghee.bearer())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"rirLastReference\":true}")).andExpect(status().isOk());
         for (ResultActions seen : new ResultActions[] {memberDay(owner, younghee, today), detail(owner),
-                mvc.perform(get("/api/v1/groups").header(HttpHeaders.AUTHORIZATION, owner.bearer()))}) {
+                mvc.perform(get("/api/v1/groups").header(HttpHeaders.AUTHORIZATION, owner.bearer())),
+                mvc.perform(get("/api/v1/groups/" + groupId + "/members/" + younghee.id() + "/calendar")
+                        .param("year", String.valueOf(today.getYear())).param("month", String.valueOf(today.getMonthValue()))
+                        .header(HttpHeaders.AUTHORIZATION, owner.bearer()))}) {
+            seen.andExpect(status().isOk());
             assertThat(seen.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8))
                     .doesNotContainIgnoringCase("rir").doesNotContain("toFailure");
         }

@@ -11,6 +11,7 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 
 /**
  * 사용자.
@@ -21,9 +22,13 @@ import lombok.NoArgsConstructor;
  * <p>로그인 방법은 비밀번호와 구글 둘이다. 구글로만 가입한 사람은 비밀번호가 없고,
  * 이메일로 가입한 뒤 같은 이메일의 구글로 들어오면 그때부터 구글만 남는다({@link #linkGoogle}).
  * 둘 다 없는 계정은 DB 제약({@code ck_users_login_method})이 막는다.
+ *
+ * <p>바꾼 칸만 저장한다({@code DynamicUpdate}). 하이버네이트의 기본은 모든 칸을 다시 쓰는 것이라, 설정을 바꾸는 사이 다른
+ * 기기에서 바꾼 설정이나 비밀번호를 읽어 둔 옛값으로 되돌린다.
  */
 @Entity
 @Getter
+@DynamicUpdate
 @Table(name = "users")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class User extends BaseTimeEntity {
@@ -49,6 +54,14 @@ public class User extends BaseTimeEntity {
     /** 마지막으로 적은 몸무게(V25, 결정 기록 D-26). 맨몸 종목 카드의 체중 칸을 채운다. 적은 적이 없으면 null */
     @Column(name = "body_weight_kg", precision = 5, scale = 2)
     private BigDecimal bodyWeightKg;
+
+    /** 쉬는 동안 휴식 타이머 위에서 방금 한 세트의 RIR을 적는지(V28, 결정 기록 D-48) */
+    @Column(name = "rir_quick_input", nullable = false)
+    private boolean rirQuickInput = true;
+
+    /** RIR을 고르는 자리에 지난번 같은 순서 세트의 RIR을 함께 보이는지(V28) */
+    @Column(name = "rir_last_reference", nullable = false)
+    private boolean rirLastReference = false;
 
     private User(String email, String passwordHash, String nickname) {
         this.email = email;
@@ -85,6 +98,16 @@ public class User extends BaseTimeEntity {
     public void updateBodyWeight(BigDecimal bodyWeightKg) {
         if (bodyWeightKg != null) {
             this.bodyWeightKg = bodyWeightKg;
+        }
+    }
+
+    /** 기록 화면의 RIR 설정. {@code null}은 "바꾸지 않음"이다. 적은 RIR은 그대로다 */
+    public void updateRirSettings(Boolean quickInput, Boolean lastReference) {
+        if (quickInput != null) {
+            this.rirQuickInput = quickInput;
+        }
+        if (lastReference != null) {
+            this.rirLastReference = lastReference;
         }
     }
 

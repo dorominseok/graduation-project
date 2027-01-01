@@ -38,11 +38,23 @@
 
 /* 실패 세트 — 기록 화면처럼 빨갛게, 횟수는 "9/10" */
 .fail .label,
-.fail .value:last-child {
+.fail .count {
   color: var(--danger);
 }
 
 .failOf {
   font-size: var(--font-xs);
   opacity: 0.85;
+}
+
+/* 횟수 아래의 RIR. 실패로 표시해 적용된 0은 기록 화면처럼 빨갛게 */
+.rir {
+  font-size: var(--font-3xs);
+  font-weight: var(--weight-bold);
+  color: var(--accent-strong);
+  white-space: nowrap;
+}
+
+.rirAuto {
+  color: var(--danger);
 }

@@ -51,12 +51,18 @@ export interface MeResponse {
   createdAt: string
   /** 마지막으로 적은 몸무게(결정 기록 D-26). 맨몸 종목 카드의 체중 칸을 채운다 */
   bodyWeightKg: number | null
+  /** 쉬는 동안 RIR을 바로 적을지(결정 기록 D-48). 이전 서버의 응답에는 두 값이 없다 */
+  rirQuickInput?: boolean
+  /** 직전 운동에 적은 RIR을 함께 보일지 */
+  rirLastReference?: boolean
 }
 
-/** 프로필 부분 수정 요청. 닉네임과 몸무게(20~300kg) */
+/** 프로필 부분 수정 요청. 보낸 것만 고친다. 몸무게는 20~300kg */
 export interface UpdateMeRequest {
   nickname?: string
   bodyWeightKg?: number
+  rirQuickInput?: boolean
+  rirLastReference?: boolean
 }
 
 /**
@@ -365,6 +371,8 @@ export interface LastPerformance {
     targetReps: number | null
     /** 그때의 몸무게(맨몸·어시스트 종목). 없으면 null */
     bodyWeightKg: number | null
+    /** 세트에 적용되는 RIR. 모르면 null이고 0과 다르다. 이전 서버의 응답에는 없다 */
+    effectiveRir?: number | null
   }[]
 }
 

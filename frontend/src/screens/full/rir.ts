@@ -46,6 +46,11 @@ export function rirLabel(value: number): string {
   return value >= 4 ? '4+' : String(value)
 }
 
+/** 직전 운동에 적은 값. 이번 값과 헷갈리지 않게 숫자만 적지 않는다 */
+export function previousLabel(value: number): string {
+  return `지난번 ${rirLabel(value)}`
+}
+
 /** 화면 읽기 프로그램이 읽는 뜻 */
 export function rirSpoken(value: number): string {
   return value === 0 ? '더 못 함' : value >= 4 ? '4회 이상 더 가능' : `${value}회 더 가능`
@@ -76,6 +81,11 @@ export interface UnsavedRir {
  */
 export function leftUnsaved({ value }: UnsavedRir, saved: number | null): UnsavedRir | undefined {
   return value === undefined || value === saved ? undefined : { value, isUnknown: false }
+}
+
+/** 지울 것이 있는지. 저장됐는지 모르면 서버에 있을 수 있어 지우기를 남긴다 */
+export function canClearRir(saved: number | null, unsaved: UnsavedRir | undefined): boolean {
+  return saved !== null || unsaved?.isUnknown === true
 }
 
 /** 줄에 적는 말. 저장된 값과 헷갈리지 않게 숫자만 적지 않는다 */

@@ -16,6 +16,7 @@ import com.fitness.backend.common.error.ApiException;
 import com.fitness.backend.notification.domain.PushSubscription;
 import com.fitness.backend.notification.repository.PushSubscriptionRepository;
 import com.fitness.backend.user.repository.UserRepository;
+import jakarta.persistence.EntityManager;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -26,6 +27,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 프로필 조회·수정·탈퇴. */
@@ -39,6 +41,7 @@ class UserProfileTest {
     @Autowired UserRepository userRepository;
     @Autowired RefreshTokenRepository refreshTokenRepository;
     @Autowired PushSubscriptionRepository pushSubscriptionRepository;
+    @Autowired EntityManager em;
 
     private String email;
     private String bearer;
@@ -76,6 +79,85 @@ class UserProfileTest {
 
         mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(jsonPath("$.nickname").value("민석2"));
+    }
+
+    // ── 기록 화면의 RIR 설정(V28, 결정 기록 D-48)
+
+    @Test
+    @DisplayName("RIR 설정은 처음에 빠른 입력이 켜져 있고 직전 RIR 참고는 꺼져 있다")
+    void rirSettingsDefaults() throws Exception {
+        expectRirSettings(true, false);
+    }
+
+    @Test
+    @DisplayName("RIR 설정은 하나씩 따로 바뀌고 저장된다. 닉네임과 몸무게는 그대로다")
+    void rirSettingsChangeSeparately() throws Exception {
+        patchMe("{\"bodyWeightKg\":72.5}").andExpect(status().isOk());
+
+        patchMe("{\"rirLastReference\":true}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.rirQuickInput").value(true))
+                .andExpect(jsonPath("$.rirLastReference").value(true));
+        expectRirSettings(true, true);
+        patchMe("{\"rirQuickInput\":false}").andExpect(status().isOk());
+        expectRirSettings(false, true);
+        patchMe("{\"rirLastReference\":false}").andExpect(status().isOk());
+        expectRirSettings(false, false);
+        patchMe("{\"rirQuickInput\":true,\"rirLastReference\":true}").andExpect(status().isOk());
+        expectRirSettings(true, true)
+                .andExpect(jsonPath("$.nickname").value("민석"))
+                .andExpect(jsonPath("$.bodyWeightKg").value(72.5));
+    }
+
+    @Test
+    @DisplayName("보내지 않거나 null이면 RIR 설정을 바꾸지 않는다 — 이 값을 모르는 화면의 수정도 그렇다")
+    void rirSettingsKeptWhenAbsent() throws Exception {
+        patchMe("{\"rirQuickInput\":false,\"rirLastReference\":true}").andExpect(status().isOk());
+
+        patchMe("{\"nickname\":\"민석2\"}").andExpect(status().isOk());
+        patchMe("{\"rirQuickInput\":null,\"rirLastReference\":null}").andExpect(status().isOk());
+        patchMe("{}").andExpect(status().isOk());
+
+        expectRirSettings(false, true).andExpect(jsonPath("$.nickname").value("민석2"));
+    }
+
+    @Test
+    @DisplayName("참·거짓이 아닌 RIR 설정은 400이고, 함께 보낸 다른 값도 바꾸지 않는다")
+    void rirSettingsRejectOthers() throws Exception {
+        for (String value : new String[] {"\"켬\"", "[]", "{}"}) {
+            for (String field : new String[] {"rirQuickInput", "rirLastReference"}) {
+                patchMe("{\"nickname\":\"바뀜\",\"" + field + "\":" + value + "}").andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+            }
+        }
+        expectRirSettings(true, false).andExpect(jsonPath("$.nickname").value("민석"));
+    }
+
+    @Test
+    @DisplayName("RIR 설정은 계정마다 따로다")
+    void rirSettingsArePerAccount() throws Exception {
+        String other = "Bearer " + authService.signUp("o" + UUID.randomUUID().toString().substring(0, 8) + "@example.com",
+                "hunter2hunter2", "지수").tokens().accessToken();
+
+        patchMe("{\"rirQuickInput\":false,\"rirLastReference\":true}").andExpect(status().isOk());
+
+        mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, other))
+                .andExpect(jsonPath("$.rirQuickInput").value(true))
+                .andExpect(jsonPath("$.rirLastReference").value(false));
+    }
+
+    private ResultActions patchMe(String body) throws Exception {
+        return mvc.perform(patch("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, bearer)
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    /** DB에서 다시 읽는다 — 이 클래스는 한 트랜잭션이라 비우지 않으면 고친 엔티티를 그대로 돌려받는다 */
+    private ResultActions expectRirSettings(boolean quickInput, boolean lastReference) throws Exception {
+        em.flush();
+        em.clear();
+        return mvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rirQuickInput").value(quickInput))
+                .andExpect(jsonPath("$.rirLastReference").value(lastReference));
     }
 
     @Test

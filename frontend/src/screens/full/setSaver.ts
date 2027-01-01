@@ -96,8 +96,9 @@ export class SetSaver {
    * 체크해도 그렇다 — 서버는 처음 저장한 값을 그대로 돌려준다({@link afterCreate}). 저장하지 못했으면 던진다.
    *
    * @param bodyWeightKg 그 세트에 저장할 체중
+   * @returns 저장된 세트의 서버 번호
    */
-  async complete({ sessionId, card, row, userId }: SetTarget, bodyWeightKg: number | null, view: SetView): Promise<void> {
+  async complete({ sessionId, card, row, userId }: SetTarget, bodyWeightKg: number | null, view: SetView): Promise<number> {
     const { clientSetId } = row
     const sent = { ...valuesOf(row), targetReps: row.isWarmup ? null : row.targetReps, bodyWeightKg }
     const first = this.unsure.get(clientSetId) ?? sent
@@ -130,9 +131,11 @@ export class SetSaver {
       else if (kept !== undefined && answer.rir === 'known') dropRirs(userId, [clientSetId])
     }
     view.told(notice ?? (answer.rir === 'known' ? 'saved' : null), unsavedRir?.value)
-    if (Object.keys(change).length === 0) return
-    const confirmed = { ...row, manualRir: null, toFailure: false, ...answer.values, ...saved, unsavedRir }
-    void this.edit({ sessionId, card, row: confirmed, userId }, change, view)
+    if (Object.keys(change).length > 0) {
+      const confirmed = { ...row, manualRir: null, toFailure: false, ...answer.values, ...saved, unsavedRir }
+      void this.edit({ sessionId, card, row: confirmed, userId }, change, view)
+    }
+    return answer.id
   }
 
   /**

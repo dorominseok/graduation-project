@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { afterDone, afterRemoved, justDoneOf } from './justDone.ts'
+import { afterDone, afterRemoved, DoneOrder, justDoneOf } from './justDone.ts'
 import type { LastDone } from './justDone.ts'
 import { emptyRow } from './sessionPlan.ts'
 import type { ExerciseCard, SetRow } from './sessionPlan.ts'
@@ -80,5 +80,22 @@ describe('누른 것이 없을 때(처음 열기 · 새로고침)', () => {
     const midnight = new Date('2027-01-01T00:05:00+09:00')
     const late = card(5, 1, { ...done('a', 10, 0), recordedAt: '2026-12-31T23:58:00+09:00' }, { ...done('b', 11, 0), recordedAt: '2027-01-01T00:02:00+09:00' })
     assert.equal(justDoneOf(RECORD, [late], null, midnight), 'b')
+  })
+})
+
+describe('저장된 순서와 누른 순서', () => {
+  test('나중에 누른 세트가 먼저 저장됐으면, 늦게 온 앞 세트의 답은 휴식을 건드리지 않는다', () => {
+    const order = new DoneOrder()
+    const [first, second] = [order.press(), order.press()]
+    assert.equal(order.save(second), true)
+    assert.equal(order.save(first), false)
+    assert.equal(order.save(order.press()), true)
+  })
+
+  test('차례대로 저장되면 모두 그 세트의 휴식이다. 저장하지 못한 것은 뒤의 것을 막지 않는다', () => {
+    const order = new DoneOrder()
+    assert.equal(order.save(order.press()), true)
+    order.press()
+    assert.equal(order.save(order.press()), true)
   })
 })

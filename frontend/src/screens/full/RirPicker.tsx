@@ -1,4 +1,4 @@
-import { giveUpLabel, RIR_CHOICES, rirLabel, rirSpoken, unsavedLabel, unsavedMessage } from './rir'
+import { canClearRir, giveUpLabel, previousLabel, RIR_CHOICES, rirLabel, rirSpoken, unsavedLabel, unsavedMessage } from './rir'
 import type { UnsavedRir } from './rir'
 import styles from './rir.module.css'
 
@@ -9,6 +9,8 @@ interface RirPickerProps {
   value: number | null
   /** 저장하지 못한 값. {@code value}는 서버가 마지막으로 확인해 준 값 그대로다 */
   unsaved?: UnsavedRir
+  /** 직전 운동의 같은 순서 세트에 적은 값. 참고로 적어 두기만 한다. 끄거나 없으면 null */
+  previous: number | null
   /** 상세 영역 안이면 무엇을 묻는 자리인지 이름을 앞에 붙인다 */
   isInPanel?: boolean
   /** 고른 값. null이면 지우기다. 이미 켜진 값을 다시 눌러도 온다 */
@@ -18,40 +20,59 @@ interface RirPickerProps {
 }
 
 /** 한 세트의 RIR 고르기. 숫자 키보드를 열지 않는다. 어디에 놓고 언제 닫을지는 부르는 쪽이 정한다 */
-export function RirPicker({ value, unsaved, isInPanel = false, onChange, onGiveUp }: RirPickerProps) {
-  // 서버에 무엇이 있는지 모르면 어느 것도 고른 것으로 보이지 않는다. 지우기는 남긴다 — 저장돼 있을 수 있다
-  const isUnknown = unsaved?.isUnknown === true
-  const chosen = isUnknown ? null : value
+export function RirPicker({ value, unsaved, previous, isInPanel = false, onChange, onGiveUp }: RirPickerProps) {
   return (
     <div className={styles.picker} role="group" aria-label={`RIR, ${QUESTION}`}>
       <div className={styles.head}>
         <span className={styles.question}>{isInPanel ? `RIR · ${QUESTION}` : QUESTION}</span>
-        {(value !== null || isUnknown) && (
-          <button type="button" className={styles.clear} onClick={() => onChange(null)} aria-label="RIR 지우기">
-            지우기
-          </button>
-        )}
+        {previous !== null && <span className={styles.previous}>{previousLabel(previous)}</span>}
+        {canClearRir(value, unsaved) && <RirClear onClear={() => onChange(null)} />}
       </div>
       {unsaved && <UnsavedNote unsaved={unsaved} saved={value} onRetry={onChange} onGiveUp={onGiveUp} />}
-      <div className={styles.choices}>
-        {RIR_CHOICES.map((choice) => (
-          <button
-            key={choice}
-            type="button"
-            aria-pressed={chosen === choice}
-            aria-label={`RIR ${rirLabel(choice)}, ${rirSpoken(choice)}`}
-            className={`${styles.choice} ${chosen === choice ? styles.choiceOn : ''} ${unsaved?.value === choice ? styles.choiceUnsaved : ''}`}
-            onClick={() => onChange(choice)}
-          >
-            {rirLabel(choice)}
-          </button>
-        ))}
-      </div>
+      <RirChoices value={value} unsaved={unsaved} onChange={onChange} />
       <div className={styles.ends} aria-hidden="true">
         <span>더 못 함</span>
         <span>4회 이상</span>
       </div>
     </div>
+  )
+}
+
+/** 고르는 버튼 다섯. 서버에 무엇이 있는지 모르면 어느 것도 고른 것으로 보이지 않는다 */
+export function RirChoices({ value, unsaved, onChange }: Pick<RirPickerProps, 'value' | 'unsaved' | 'onChange'>) {
+  const chosen = unsaved?.isUnknown ? null : value
+  return (
+    <div className={styles.choices}>
+      {RIR_CHOICES.map((choice) => (
+        <button
+          key={choice}
+          type="button"
+          aria-pressed={chosen === choice}
+          aria-label={`RIR ${rirLabel(choice)}, ${rirSpoken(choice)}`}
+          className={`${styles.choice} ${chosen === choice ? styles.choiceOn : ''} ${unsaved?.value === choice ? styles.choiceUnsaved : ''}`}
+          onClick={() => onChange(choice)}
+        >
+          {rirLabel(choice)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function RirClear({ onClear }: { onClear: () => void }) {
+  return (
+    <button
+      type="button"
+      className={styles.clear}
+      aria-label="RIR 지우기"
+      onClick={(e) => {
+        // 지우면 이 버튼이 없어진다. 키보드로 눌렀으면 초점을 잃지 않게 고르는 버튼으로 옮긴다
+        if (e.detail === 0) e.currentTarget.closest('[role="group"]')?.querySelector<HTMLElement>('[aria-pressed]')?.focus()
+        onClear()
+      }}
+    >
+      지우기
+    </button>
   )
 }
 
@@ -63,7 +84,7 @@ interface UnsavedNoteProps {
 }
 
 /** 저장하지 못한 RIR의 안내와 두 갈래 — 적으려던 값을 다시 보내거나, 보내지 않고 저장된 값으로 둔다 */
-function UnsavedNote({ unsaved, saved, onRetry, onGiveUp }: UnsavedNoteProps) {
+export function UnsavedNote({ unsaved, saved, onRetry, onGiveUp }: UnsavedNoteProps) {
   const { value, isUnknown, isReading } = unsaved
   const { text, detail } = unsavedMessage(unsaved, saved)
   return (

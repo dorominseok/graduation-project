@@ -58,6 +58,7 @@ public class UserService {
         User user = get(userId);
         user.updateNickname(request.nickname());
         user.updateBodyWeight(request.bodyWeightKg());
+        user.updateRirSettings(request.rirQuickInput(), request.rirLastReference());
         return user;
     }
 
