@@ -12,7 +12,9 @@ import com.fitness.backend.common.error.ErrorCode;
 import com.fitness.backend.user.domain.User;
 import com.fitness.backend.user.repository.UserRepository;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -62,7 +64,7 @@ public class AuthService {
         }
         User user = userRepository.save(
                 User.signUp(email, passwordEncoder.encode(rawPassword), nickname));
-        return new AuthResult(user, issueTokens(user));
+        return new AuthResult(user, startLogin(user));
     }
 
     /**
@@ -78,7 +80,10 @@ public class AuthService {
         if (!user.hasPassword() || !passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS);
         }
-        return new AuthResult(user, issueTokens(user));
+        // 확인하는 사이(해시 계산 약 0.1초) 비밀번호가 바뀌었으면, 바꾸며 모두 끝낸 로그인에 이것만 빠져 옛 비밀번호로 남는다
+        userRepository.findForUpdateIfPasswordIs(user.getId(), user.getPasswordHash())
+                .orElseThrow(() -> new ApiException(ErrorCode.INVALID_CREDENTIALS));
+        return new AuthResult(user, startLogin(user));
     }
 
     /**
@@ -97,7 +102,7 @@ public class AuthService {
         GoogleIdentity google = googleTokenVerifier.verify(credential);
         User user = userRepository.findByGoogleId(google.subject())
                 .orElseGet(() -> linkOrSignUp(google));
-        return new AuthResult(user, issueTokens(user));
+        return new AuthResult(user, startLogin(user));
     }
 
     private User linkOrSignUp(GoogleIdentity google) {
@@ -128,49 +133,79 @@ public class AuthService {
     }
 
     /**
-     * 액세스 토큰 재발급. <b>회전(rotation)</b>한다 — 쓴 토큰은 죽고 새 토큰이 나온다.
+     * 액세스 토큰 재발급. <b>회전(rotation)</b>한다 — 쓴 토큰은 끝나고 같은 로그인의 새 토큰이 나온다.
      *
-     * <p>회전을 넣으면 "이미 죽은 토큰이 또 왔다"는 신호가 생긴다. 정상 클라이언트는
-     * 새 토큰으로 갈아탔으므로 옛 토큰을 다시 보낼 이유가 없다. 그 신호는 <b>같은
-     * 토큰을 가진 주체가 둘</b>이라는 뜻이고, 누가 도둑인지 알 수 없으므로 그 사용자의
-     * 토큰을 전부 폐기해 비밀번호를 아는 쪽만 돌아오게 한다.
+     * <p>회전을 넣으면 "이미 끝난 토큰이 또 왔다"는 신호가 생긴다. 까닭은 둘이다. 새 토큰을 담은 답이 오다가 사라졌거나
+     * (끊긴 통신, 함께 열린 두 탭), 같은 토큰을 가진 사람이 둘이다. 시간으로 가른다({@link #recover}).
      *
-     * <p><b>유예 창</b>: 방금 폐기된 토큰이 다시 온 경우는 공격이 아니라
-     * 동시 재발급으로 본다. 액세스 토큰이 만료되는 순간 여러 요청이 함께 401을 받아
-     * 재발급이 두 번 발사될 수 있고, 이 앱은 운동 중 요청이 몰려 그 상황이 잦다.
-     * 동시 요청은 밀리초 단위로 붙어 오지만 탈취는 그렇지 않으므로 시간으로 가른다.
+     * <p>한 사람의 로그인을 잇고 끝내는 일은 사용자 행을 잠가 한 번에 하나씩 한다. 그러지 않으면 재발급이 읽은 뒤에 끝난 로그아웃이나
+     * 비밀번호 변경이 그 재발급이 만든 토큰을 보지 못해, 끝낸 로그인이 살아남는다.
      *
-     * <p>{@code noRollbackFor}: 전체 폐기 뒤에 던지는 {@code TOKEN_INVALID}가 트랜잭션을 되돌리면 폐기도
+     * <p>{@code noRollbackFor}: 로그인을 끝낸 뒤에 던지는 {@code TOKEN_INVALID}가 트랜잭션을 되돌리면 끝낸 것도
      * 같이 사라진다. 이 메서드의 다른 거절은 아무것도 바꾸기 전이라 커밋해도 남는 것이 없다.
      */
     @Transactional(noRollbackFor = ApiException.class)
     public TokenPair refresh(String rawRefreshToken) {
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        RefreshToken token = refreshTokenRepository.findByTokenHash(opaqueTokenFactory.hash(rawRefreshToken))
+        String hash = opaqueTokenFactory.hash(rawRefreshToken);
+        User user = refreshTokenRepository.findUserIdByTokenHash(hash)
+                .flatMap(userRepository::findForUpdate)
                 .orElseThrow(() -> new ApiException(ErrorCode.TOKEN_INVALID));
+        // 잠금을 기다리는 사이 바뀌었을 수 있어 잠근 뒤에 읽는다
+        RefreshToken token = refreshTokenRepository.findByTokenHash(hash)
+                .orElseThrow(() -> new ApiException(ErrorCode.TOKEN_INVALID));
+        OffsetDateTime now = OffsetDateTime.now(clock);
 
         if (token.isRevoked()) {
-            if (token.getRevokedAt().isAfter(now.minus(jwtProperties.reuseGrace()))) {
-                log.debug("유예 창 안의 폐기 토큰 재사용 — 동시 재발급으로 본다. userId={}", token.getUserId());
-                throw new ApiException(ErrorCode.TOKEN_INVALID);
-            }
-            log.warn("리프레시 토큰 재사용 감지 — 사용자 토큰 전체 폐기. userId={}", token.getUserId());
-            refreshTokenRepository.revokeAllByUserId(token.getUserId(), now);
+            return recover(user, token, now);
+        }
+        if (!token.isUsable(now)) {
             throw new ApiException(ErrorCode.TOKEN_INVALID);
         }
-        if (token.isExpired(now)) {
-            throw new ApiException(ErrorCode.TOKEN_INVALID);
-        }
-
-        User user = userRepository.findById(token.getUserId())
-                .orElseThrow(() -> new ApiException(ErrorCode.TOKEN_INVALID));
-
-        token.revoke(now);
-        return issueTokens(user);
+        token.assignLoginIfAbsent();
+        UUID loginId = token.getLoginId();
+        // 유예로 하나 더 내준 것이 있으면 쓰인 것만 남긴다. 둘이 나눠 쓰고 있었다면 나머지 하나가 다시 올 때 드러난다
+        refreshTokenRepository.revokeLogin(user.getId(), loginId, now);
+        return issueTokens(user, loginId);
     }
 
     /**
-     * 로그아웃. 쿠키의 리프레시 토큰이 본인 것이면 폐기한다.
+     * 이미 끝난 토큰이 다시 왔을 때. 그 로그인이 이어지고 있으면(살아 있는 토큰이 있으면) 끝난 지 얼마나 됐는지로 가른다.
+     *
+     * <ul>
+     *   <li><b>유예 안</b>({@code app.jwt.reuse-grace}) — 새 토큰을 담은 답을 받지 못한 것으로 보고 하나 더 내준다. 앞서 내준 것은
+     *       그대로 둔다. 잃은 것이 아니라 늦은 것이면 그것이 쿠키로 남는다. 끝난 때는 바꾸지 않아 다시 와도 유예가 늘지 않는다.</li>
+     *   <li><b>유예 밖</b> — 같은 토큰을 가진 사람이 둘일 수 있다. 어느 쪽이 주인인지 모르므로 그 로그인을 끝내 다시 로그인하게
+     *       한다. 같은 사람의 다른 로그인은 이 토큰과 상관이 없어 그대로 둔다.</li>
+     * </ul>
+     *
+     * <p>로그아웃 · 비밀번호 변경으로 끝난 로그인은 살아 있는 토큰이 없어 유예 안이어도 거절한다.
+     */
+    private TokenPair recover(User user, RefreshToken token, OffsetDateTime now) {
+        UUID loginId = token.getLoginId();
+        boolean isWithinGrace = token.getRevokedAt().isAfter(now.minus(jwtProperties.reuseGrace()));
+        if (loginId == null) {
+            // V29 전의 서버가 끝낸 토큰. 회전한 것인지 로그아웃한 것인지, 어느 로그인이었는지 남아 있지 않아 그때의 규칙을 따른다
+            if (!isWithinGrace) {
+                log.warn("재발급: 로그인 번호가 없는 끝난 토큰이 다시 와 그 사용자의 로그인을 모두 끝낸다");
+                refreshTokenRepository.revokeAllByUserId(user.getId(), now);
+            }
+            throw new ApiException(ErrorCode.TOKEN_INVALID);
+        }
+        if (!refreshTokenRepository.existsByUserIdAndLoginIdAndRevokedAtIsNull(user.getId(), loginId)) {
+            throw new ApiException(ErrorCode.TOKEN_INVALID);
+        }
+        long elapsedMs = Duration.between(token.getRevokedAt(), now).toMillis();
+        if (!isWithinGrace) {
+            log.warn("재발급: 끝난 토큰이 {}ms 뒤에 다시 와 그 로그인을 끝낸다. loginId={}", elapsedMs, loginId);
+            refreshTokenRepository.revokeLogin(user.getId(), loginId, now);
+            throw new ApiException(ErrorCode.TOKEN_INVALID);
+        }
+        log.info("재발급: 끝난 토큰이 {}ms 뒤에 다시 와 이어 준다. loginId={}", elapsedMs, loginId);
+        return issueTokens(user, loginId);
+    }
+
+    /**
+     * 로그아웃. 쿠키의 리프레시 토큰이 본인 것이면 그 로그인을 끝낸다. 같은 사람의 다른 로그인(기기)은 그대로다.
      *
      * <p>쿠키는 브라우저의 모든 탭이 함께 쓴다. 다른 탭에서 다른 사람이 로그인했으면 이 요청에 그 사람의 쿠키가 실려 온다.
      * 그때는 그 사람의 로그인도 쿠키도 건드리지 않는다.
@@ -184,23 +219,38 @@ public class AuthService {
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
             return true;
         }
-        RefreshToken token = refreshTokenRepository.findByTokenHash(opaqueTokenFactory.hash(rawRefreshToken))
-                .orElse(null);
-        if (token == null) {
+        String hash = opaqueTokenFactory.hash(rawRefreshToken);
+        Long owner = refreshTokenRepository.findUserIdByTokenHash(hash).orElse(null);
+        if (owner == null) {
             return true;
         }
-        if (!token.getUserId().equals(userId)) {
+        if (!owner.equals(userId)) {
             return false;
         }
-        token.revoke(OffsetDateTime.now(clock));
+        // 진행 중인 재발급이 있으면 끝나기를 기다린다. 그것이 만든 토큰까지 함께 끝낸다
+        userRepository.findForUpdate(userId).flatMap(user -> refreshTokenRepository.findByTokenHash(hash))
+                .ifPresent(token -> endLogin(token, OffsetDateTime.now(clock)));
         return true;
     }
 
-    private TokenPair issueTokens(User user) {
+    /** 이 토큰의 로그인을 끝낸다. 쿠키의 토큰이 이미 끝난 것이어도(새 토큰을 받지 못했다) 그 로그인에 살아 있는 것은 끝낸다 */
+    private void endLogin(RefreshToken token, OffsetDateTime now) {
+        token.revoke(now);
+        if (token.getLoginId() != null) {
+            refreshTokenRepository.revokeLogin(token.getUserId(), token.getLoginId(), now);
+        }
+    }
+
+    /** 새 로그인. 재발급한 토큰은 이 번호를 물려받는다 */
+    private TokenPair startLogin(User user) {
+        return issueTokens(user, UUID.randomUUID());
+    }
+
+    private TokenPair issueTokens(User user, UUID loginId) {
         OffsetDateTime now = OffsetDateTime.now(clock);
         String raw = opaqueTokenFactory.generate();
         refreshTokenRepository.save(RefreshToken.issue(
-                user.getId(), opaqueTokenFactory.hash(raw), now.plus(jwtProperties.refreshTokenTtl())));
+                user.getId(), loginId, opaqueTokenFactory.hash(raw), now.plus(jwtProperties.refreshTokenTtl())));
         // 재발급 때마다 만료가 다시 잡히므로, 계속 쓰는 사용자는 로그인이 끊기지 않는다.
         String access = jwtProvider.issueAccessToken(user.getId(), user.getEmail(), now.toInstant());
         return new TokenPair(access, jwtProvider.accessTokenTtlSeconds(), raw);

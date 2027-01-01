@@ -148,24 +148,34 @@ class AuthFlowTest {
     }
 
     @Test
-    @DisplayName("회전된 옛 토큰은 다시 쓸 수 없다 — 유예 창 안이라 전체 폐기는 하지 않는다")
-    void rotatedTokenIsRejectedWithinGrace() throws Exception {
-        MvcResult signUpResult = signUp();
-        String first = refreshCookieOf(signUpResult);
+    @DisplayName("재발급의 답을 받지 못해 같은 쿠키로 또 보내면 새 쿠키를 다시 받는다 — 답의 모양은 처음과 같다")
+    void sameCookieWithinGraceGetsAnotherCookie() throws Exception {
+        String first = refreshCookieOf(signUp());
+        String lost = refreshCookieOf(refresh(first).andExpect(status().isOk()).andReturn());
 
-        MvcResult second = mvc.perform(post("/api/v1/auth/refresh")
-                        .cookie(new Cookie("refreshToken", first)))
-                .andExpect(status().isOk()).andReturn();
-        String rotated = refreshCookieOf(second);
+        MvcResult again = refresh(first)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.accessToken").exists())
+                .andExpect(jsonPath("$.expiresIn").value(1800))
+                .andReturn();
 
-        // 옛 토큰 재사용 → 그 요청만 거부
-        mvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refreshToken", first)))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+        assertNotEquals(lost, refreshCookieOf(again));
+        refresh(refreshCookieOf(again)).andExpect(status().isOk());
+    }
 
-        // 유예 창 안이므로 회전으로 받은 새 토큰은 살아 있어야 한다
-        mvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refreshToken", rotated)))
-                .andExpect(status().isOk());
+    @Test
+    @DisplayName("로그아웃한 뒤에는 방금 쓴 쿠키가 늦게 다시 와도 로그인이 되살아나지 않는다")
+    void logoutIsNotUndoneByALateRefresh() throws Exception {
+        MvcResult mine = signUp();
+        String first = refreshCookieOf(mine);
+        String rotated = refreshCookieOf(refresh(first).andExpect(status().isOk()).andReturn());
+
+        logout(mine, rotated).andExpect(COOKIE_CLEARED);
+
+        refresh(first).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOKEN_INVALID")).andExpect(COOKIE_CLEARED);
     }
 
     @Test

@@ -8,6 +8,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
+import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -35,6 +36,13 @@ public class RefreshToken extends BaseCreatedEntity {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    /**
+     * 어느 로그인의 토큰인지. 로그인할 때 정해지고 재발급한 토큰이 물려받는다 — 토큰은 30분마다 바뀌어도 로그인은 하나다.
+     * V29 전의 서버가 만든 행은 비어 있다가, 다시 쓰이거나 끝날 때 번호를 얻는다. 그래서 끝났는데 비어 있는 행은 그 서버가 끝낸 것이다.
+     */
+    @Column(name = "login_id")
+    private UUID loginId;
+
     /** 원문의 SHA-256 해시(64자 hex). 조회 키이자 유일성 제약 대상이다. */
     @Column(name = "token_hash", nullable = false, unique = true, length = 64)
     private String tokenHash;
@@ -46,14 +54,22 @@ public class RefreshToken extends BaseCreatedEntity {
     @Column(name = "revoked_at")
     private OffsetDateTime revokedAt;
 
-    private RefreshToken(Long userId, String tokenHash, OffsetDateTime expiresAt) {
+    private RefreshToken(Long userId, UUID loginId, String tokenHash, OffsetDateTime expiresAt) {
         this.userId = userId;
+        this.loginId = loginId;
         this.tokenHash = tokenHash;
         this.expiresAt = expiresAt;
     }
 
-    public static RefreshToken issue(Long userId, String tokenHash, OffsetDateTime expiresAt) {
-        return new RefreshToken(userId, tokenHash, expiresAt);
+    public static RefreshToken issue(Long userId, UUID loginId, String tokenHash, OffsetDateTime expiresAt) {
+        return new RefreshToken(userId, loginId, tokenHash, expiresAt);
+    }
+
+    /** V29 전의 서버에서 한 로그인에 번호를 준다. 이미 있으면 그대로다. */
+    public void assignLoginIfAbsent() {
+        if (this.loginId == null) {
+            this.loginId = UUID.randomUUID();
+        }
     }
 
     /**
@@ -62,6 +78,7 @@ public class RefreshToken extends BaseCreatedEntity {
      */
     public void revoke(OffsetDateTime at) {
         if (this.revokedAt == null) {
+            assignLoginIfAbsent();
             this.revokedAt = at;
         }
     }

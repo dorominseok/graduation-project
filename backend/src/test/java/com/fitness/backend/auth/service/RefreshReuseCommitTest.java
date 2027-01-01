@@ -16,7 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * 재사용 감지의 전체 폐기가 <b>DB에 남는지</b> 본다.
+ * 재사용을 감지해 로그인을 끝낸 것이 <b>DB에 남는지</b> 본다.
  *
  * <p>{@link RefreshRotationTest}는 테스트 전체가 한 트랜잭션이라, 폐기한 뒤 던진 예외가 그 폐기를 되돌려도
  * 알 수 없다. 여기서는 테스트에 트랜잭션을 걸지 않아 호출마다 실제로 커밋·롤백되고, 결과는 SQL로 직접 읽는다.
@@ -40,8 +40,8 @@ class RefreshReuseCommitTest {
     }
 
     @Test
-    @DisplayName("유예 창 밖의 재사용이 감지되면 전체 폐기가 커밋된다 — 도둑이 받아 간 토큰과 다른 기기 토큰으로 재발급할 수 없다")
-    void revokeAllSurvivesTheRejection() {
+    @DisplayName("유예 창 밖의 재사용이 감지되면 그 로그인을 끝낸 것이 커밋된다 — 도둑이 받아 간 토큰은 못 쓰고, 다른 기기는 그대로다")
+    void endingTheLoginSurvivesTheRejection() {
         String email = "reuse" + UUID.randomUUID().toString().substring(0, 8) + "@example.com";
         AuthService.AuthResult signedUp = authService.signUp(email, "hunter2hunter2", "민석");
         userId = signedUp.user().getId();
@@ -57,9 +57,9 @@ class RefreshReuseCommitTest {
         // 주인이 옛 토큰으로 재발급 → 재사용 감지
         assertInvalid(stolen);
 
-        assertEquals(0, alive(), "전체 폐기가 DB에 남지 않았다");
+        assertEquals(1, alive(), "그 로그인을 끝낸 것이 DB에 남지 않았거나 다른 기기까지 끝났다");
         assertInvalid(thief);
-        assertInvalid(otherDevice);
+        authService.refresh(otherDevice);
     }
 
     private void assertInvalid(String rawToken) {
