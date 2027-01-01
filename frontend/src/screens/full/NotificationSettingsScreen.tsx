@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ScreenHeader, useToast } from '../../components'
-import { isApiError, notificationApi } from '../../api'
+import { boundToLogin, isApiError, notificationApi } from '../../api'
 import type { DayOfWeek, NotificationSettings, UpdateNotificationSettingsRequest } from '../../api'
 import { useAuth } from '../../auth'
 import * as push from '../../app/push'
@@ -96,9 +96,10 @@ export function NotificationSettingsScreen() {
     const body = pending.current
     pending.current = null
     if (!body) return
+    const save = boundToLogin(() => notificationApi.updateSettings(body))
     queue.current = queue.current.then(async () => {
       try {
-        await notificationApi.updateSettings(body)
+        await save()
       } catch (err) {
         showToast({ message: isApiError(err) ? err.message : '알림 설정을 저장하지 못했어요', tone: 'danger' })
         reload()

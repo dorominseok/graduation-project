@@ -39,7 +39,8 @@ function toQueryString(query: object): string {
  * 두 번 불러도 같은 기록이 온다.
  */
 export function openDay(body: OpenDayRequest = {}): Promise<WorkoutSession> {
-  return request<WorkoutSession>('/workout-sessions', { method: 'POST', body })
+  // 화면을 열 때마다 부른다. 사용자가 고친 것이 아니다
+  return request<WorkoutSession>('/workout-sessions', { method: 'POST', body, isSave: false })
 }
 
 /**

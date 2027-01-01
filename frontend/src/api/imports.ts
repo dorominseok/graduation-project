@@ -7,7 +7,7 @@ import type { ImportPreview, ImportRequest, ImportResult } from './types'
 
 /** 글을 날짜별로 읽고 우리 종목에 맞춘다. 저장하지 않는다. 날짜 줄이 없으면 400 IMPORT_FORMAT_UNKNOWN */
 export function preview(text: string): Promise<ImportPreview> {
-  return request<ImportPreview>('/imports/preview', { method: 'POST', body: { text } })
+  return request<ImportPreview>('/imports/preview', { method: 'POST', body: { text }, isSave: false })
 }
 
 /**

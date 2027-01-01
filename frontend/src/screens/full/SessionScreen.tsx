@@ -3,7 +3,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import type { TouchEvent as ReactTouchEvent } from 'react'
 import { BottomSheet, RestBar, SegmentedTabs, useRestTimer, useToast } from '../../components'
 import type { ToastOptions } from '../../components'
-import { authApi, isApiError, isUnsure, routineApi, statsApi, workoutApi } from '../../api'
+import { authApi, boundToLogin, isApiError, isUnsure, routineApi, statsApi, workoutApi } from '../../api'
 import type {
   Exercise,
   MeResponse,
@@ -960,7 +960,7 @@ export function SessionScreen() {
       // 잇달아 적으면 적은 순서대로 보낸다. 겹치면 앞의 값이 나중에 닿아 남을 수 있다
       const applyWeight = ({ userId, bodyWeightKg }: MeResponse) => applyUser({ userId, bodyWeightKg })
       profileLine.current = profileLine.current
-        .then(() => saver.edits.track(authApi.updateMe({ bodyWeightKg: value })))
+        .then(boundToLogin(() => saver.edits.track(authApi.updateMe({ bodyWeightKg: value }))))
         .then(applyWeight)
         .catch(async (err: unknown) => {
           notify(err)

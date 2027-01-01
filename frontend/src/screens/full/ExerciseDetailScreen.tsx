@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { BottomSheet, ScreenHeader, useToast } from '../../components'
-import { exerciseApi, isApiError } from '../../api'
+import { exerciseApi, isApiError, isLoginEnded } from '../../api'
 import type { CategoryCount, Exercise, ExerciseHistoryDay, Page } from '../../api'
 import {
   BODY_PART_LABEL,
@@ -52,6 +52,7 @@ export function ExerciseDetailScreen() {
         setRecent(history)
       } catch (err) {
         if (!isApiError(err)) throw err
+        if (isLoginEnded(err)) return
         showToast({ message: err.message, tone: 'danger' })
         navigate(-1)
       } finally {
