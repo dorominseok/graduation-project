@@ -15,8 +15,8 @@ import org.springframework.validation.annotation.Validated;
  * @param cookieName      리프레시 토큰 쿠키 이름
  * @param cookiePath      쿠키 전송 경로. {@code /auth} 아래로 좁혀 다른 요청에 딸려가지 않게 한다
  * @param cookieSecure    {@code Secure} 속성. 운영은 반드시 {@code true} (아래 참조)
- * @param reuseGrace      재사용 감지의 유예 창. 이 시간 안에 다시 온 폐기 토큰은
- *                        공격이 아니라 동시 재발급으로 본다
+ * @param reuseGrace      이미 쓴 리프레시 토큰이 이 시간 안에 다시 오면 새 토큰을 받지 못한
+ *                        것으로 보고 이어 준다. 지나서 오면 그 로그인을 끝낸다
  */
 @Validated
 @ConfigurationProperties(prefix = "app.jwt")

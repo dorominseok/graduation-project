@@ -81,8 +81,7 @@ public class AuthController {
     /**
      * 액세스 토큰 재발급. 본문 없이 쿠키만으로 인증한다.
      *
-     * <p>실패하면 쿠키를 지운다. 남겨두면 클라이언트가 죽은 토큰으로 계속 재시도하고,
-     * 그 재시도가 재사용 감지에 걸려 상황을 악화시킨다.
+     * <p>실패하면 쿠키를 지운다. 남겨두면 클라이언트가 죽은 토큰으로 계속 재시도한다.
      *
      * <p><b>클라이언트 주의</b>: 이 요청은 <b>한 번에 하나만</b> 보내야 한다. 액세스
      * 토큰이 만료되는 순간 여러 요청이 동시에 401을 받으므로, API 클라이언트가
@@ -91,7 +90,7 @@ public class AuthController {
     @Operation(summary = "액세스 토큰 재발급")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "재발급 성공 — 리프레시 토큰도 회전된다"),
-            @ApiResponse(responseCode = "401", description = "쿠키가 없거나 이미 쓴 토큰 — 재사용이 감지되면 해당 계열을 전부 폐기한다")
+            @ApiResponse(responseCode = "401", description = "쿠키가 없거나 끝난 로그인의 토큰 — 이미 쓴 토큰이 30초가 지나 다시 오면 그 로그인을 끝낸다")
     })
     @PostMapping("/refresh")
     public ResponseEntity<AuthDtos.RefreshResponse> refresh(HttpServletRequest request) {
