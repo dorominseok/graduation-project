@@ -18,6 +18,8 @@ export const ErrorCodes = {
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
   TOKEN_EXPIRED: 'TOKEN_EXPIRED',
   TOKEN_INVALID: 'TOKEN_INVALID',
+  /** 일을 시작한 로그인이 끝났다. 서버가 준 코드가 아니라 클라이언트가 붙인다({@link LoginEnded}) */
+  LOGIN_ENDED: 'LOGIN_ENDED',
   EMAIL_ALREADY_EXISTS: 'EMAIL_ALREADY_EXISTS',
   /** 내 종목 이름이 기본 종목이나 내 다른 종목과 겹친다 */
   EXERCISE_NAME_TAKEN: 'EXERCISE_NAME_TAKEN',
@@ -63,13 +65,36 @@ export function isApiError(e: unknown): e is ApiError {
   return e instanceof ApiError
 }
 
+/**
+ * 일을 시작한 로그인이 끝나 그만뒀다(결정 기록 D-52). 보내지 않았거나, 보냈어도 답을 기다리지 않는다.
+ *
+ * <p>사용자에게 알릴 실패가 아니라서 **문구가 비어 있고, 빈 문구는 알림으로 뜨지 않는다**(`ToastProvider`). 무엇이 끝났는지는 로그인
+ * 화면이 한 번만 알린다. 그래서 화면마다 거르지 않아도 되고, 기다리던 일은 여느 실패처럼 끝나 로딩과 정리(`finally`)가 남지 않는다.
+ */
+export class LoginEnded extends ApiError {
+  /** 서버에 보낸 뒤였다. 답을 기다리지 않을 뿐 저장됐을 수 있다 */
+  readonly wasSent: boolean
+
+  constructor(wasSent = false) {
+    super(401, ErrorCodes.LOGIN_ENDED, '')
+    this.name = 'LoginEnded'
+    this.wasSent = wasSent
+  }
+}
+
+/** 로그인이 끝나 그만둔 것인가. 실패하면 다른 화면으로 옮기는 곳에서 가려낸다 — 그때는 로그인 화면으로 가는 중이다 */
+export function isLoginEnded(e: unknown): boolean {
+  return e instanceof LoginEnded
+}
+
 /** 답이 왔지만 쓸 수 없다. 서버가 처리했는지 알 수 없어, 답을 못 받은 것과 같은 실패로 다룬다 */
 export function unreadableAnswer(): ApiError {
   return new ApiError(0, ErrorCodes.NETWORK_ERROR, '서버의 답을 읽지 못했어요')
 }
 
-/** 서버가 받았는지 알 수 없는 실패 — 응답을 못 받았거나(끊긴 응답 포함) 서버 오류 */
+/** 서버가 받았는지 알 수 없는 실패 — 응답을 못 받았거나(끊긴 응답 포함), 서버 오류거나, 보낸 뒤에 로그인이 끝났다 */
 export function isUnsure(e: unknown): boolean {
+  if (e instanceof LoginEnded) return e.wasSent
   return !isApiError(e) || e.status === 0 || e.status >= 500
 }
 
