@@ -148,6 +148,8 @@ docker compose up -d --build
 0 4 * * * /home/ubuntu/graduation-project/deploy/backup.sh >> /home/ubuntu/backups/backup.log 2>&1
 ```
 
+백업이 쓸 만한지 확인하고 되살리는 방법은 [docs/백업_복원_안내.md](docs/백업_복원_안내.md). 백업 파일을 쓰고 있는 DB에 그대로 붓지 않는다.
+
 자동 배포가 안 될 때는 서버에서 `git pull && bash deploy/update.sh`. `.env`만 바꿨으면 `docker compose up -d backend`.
 
 DB와 인증서는 볼륨에 남는다. `docker compose down -v`는 볼륨까지 지우므로 운영 서버에서 쓰지 않는다.
