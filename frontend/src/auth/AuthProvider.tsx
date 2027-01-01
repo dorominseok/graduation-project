@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { authApi } from '../api'
-import type { MeResponse, TokenResponse } from '../api'
-import { canStartLogin, currentLogin, endLogin, setLoginEndListener, startLogin, userIdOf } from '../api/login'
+import type { MeResponse } from '../api'
+import { currentLogin, endLogin, setLoginEndListener } from '../api/login'
 import { noteLogout, setTabUser, tabUser } from '../api/loginRecord'
 import { pendingSaves } from '../api/saves'
 import * as push from '../app/push'
@@ -11,7 +11,7 @@ import { useToast } from '../components'
 import { AccountChanged } from './AccountChanged'
 import { AuthContext } from './auth-context'
 import type { AuthStatus, LoginExit } from './auth-context'
-import { restoreLogin, signOut } from './session'
+import { noteOpened, restoreLogin, signIn, signOut } from './session'
 import { withChange } from './userChange'
 import type { UserChange } from './userChange'
 
@@ -70,7 +70,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         setTabUser(login.userId)
         const me = await authApi.getMe()
-        if (!cancelled) enter(me)
+        if (cancelled) return
+        noteOpened(login)
+        enter(me)
       } catch {
         // 기다리는 사이 로그인했으면 그것을 그대로 둔다
         if (cancelled || (currentLogin() !== null && currentLogin() !== login)) return
@@ -107,44 +109,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (userId !== undefined) void push.releaseIfOtherUser(userId).catch(() => undefined)
   }, [userId])
 
-  /**
-   * 로그인·가입 응답은 축약 사용자 정보만 담는다. 프로필까지 필요하므로
-   * 토큰을 넣고 곧바로 `GET /users/me`를 부른다. 사용자 모양을 한 가지로 유지하려는 것.
-   *
-   * 이 앱을 다른 사람이 쓰고 있었으면 여기서 시작하지 않는다. 부른 쪽이 앱을 새로 열면 쿠키로 되살아난다.
-   */
-  const completeSignIn = useCallback(
-    async ({ accessToken }: TokenResponse) => {
-      const userId = userIdOf(accessToken)
-      setTabUser(userId)
-      if (!canStartLogin(userId)) return { userId, mustReopen: true }
-      startLogin(accessToken)
-      try {
-        enter(await authApi.getMe())
-        return { userId, mustReopen: false }
-      } catch (err) {
-        // 로그인하지 못했다고 보이는데 이 브라우저는 로그인돼 있게 두지 않는다
-        await signOut(() => Promise.resolve())
-        throw err
-      }
-    },
+  // 로그인·가입 응답은 축약 사용자 정보만 담는다. 사용자 모양을 한 가지로 유지하려고 곧바로 `GET /users/me`를 부른다({@link signIn})
+  const login = useCallback(
+    (email: string, password: string) => signIn(() => authApi.login({ email, password }), enter),
     [enter],
   )
 
-  const login = useCallback(
-    async (email: string, password: string) => completeSignIn(await authApi.login({ email, password })),
-    [completeSignIn],
-  )
-
   const loginWithGoogle = useCallback(
-    async (credential: string) => completeSignIn(await authApi.googleLogin(credential)),
-    [completeSignIn],
+    (credential: string) => signIn(() => authApi.googleLogin(credential), enter),
+    [enter],
   )
 
   const signUp = useCallback(
-    async (email: string, password: string, nickname: string) =>
-      completeSignIn(await authApi.signUp({ email, password, nickname })),
-    [completeSignIn],
+    (email: string, password: string, nickname: string) =>
+      signIn(() => authApi.signUp({ email, password, nickname }), enter),
+    [enter],
   )
 
   /**

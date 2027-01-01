@@ -6,6 +6,7 @@
  */
 
 import { request, stopRefresh } from './client.ts'
+import { LoginEnded } from './errors.ts'
 import { noteLogin } from './loginRecord.ts'
 import { userIdOf } from './login.ts'
 import type { ChangePasswordRequest, MeResponse, TokenResponse, UpdateMeRequest } from './types'
@@ -21,13 +22,19 @@ export interface LoginBody {
   password: string
 }
 
+/** 마지막에 보낸 로그인 */
+let signingIn: AbortController | null = null
+
 /**
- * 로그인하는 요청. 쿠키가 이 사람의 것으로 바뀌므로 누구인지 바로 적는다. 앞 로그인의 재발급이 늦게 오면 그 쿠키가 이것을 덮으므로 먼저
- * 그만둔다.
+ * 로그인하는 요청. 쿠키가 이 사람의 것으로 바뀌므로 누구인지 바로 적는다. 앞의 재발급이나 앞에 누른 로그인의 답이 늦게 오면 그 쿠키가 이것을
+ * 덮으므로 먼저 그만둔다.
  */
 async function signIn(path: string, body: unknown): Promise<TokenResponse> {
   stopRefresh()
-  const res = await request<TokenResponse>(path, { method: 'POST', body, anonymous: true, changesCookie: true })
+  signingIn?.abort(new LoginEnded())
+  signingIn = new AbortController()
+  const { signal } = signingIn
+  const res = await request<TokenResponse>(path, { method: 'POST', body, anonymous: true, changesCookie: true, signal })
   noteLogin(userIdOf(res.accessToken))
   return res
 }
