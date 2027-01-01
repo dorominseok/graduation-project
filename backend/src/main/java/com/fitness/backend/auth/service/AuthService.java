@@ -170,19 +170,30 @@ public class AuthService {
     }
 
     /**
-     * 로그아웃. 리프레시 토큰을 폐기하고 쿠키를 만료시킨다.
+     * 로그아웃. 쿠키의 리프레시 토큰이 본인 것이면 폐기한다.
+     *
+     * <p>쿠키는 브라우저의 모든 탭이 함께 쓴다. 다른 탭에서 다른 사람이 로그인했으면 이 요청에 그 사람의 쿠키가 실려 온다.
+     * 그때는 그 사람의 로그인도 쿠키도 건드리지 않는다.
      *
      * <p>액세스 토큰은 남은 만료 시간(최대 30분) 동안 유효하다. 그 시간 창은 감수한다 —
      * 무상태를 유지하려고 JWT를 택한 것이므로 매 요청 폐기 목록을 조회하면 이유가 사라진다.
+     *
+     * @return 쿠키를 지워도 되는지. 다른 사람의 것일 때만 {@code false}다. 이미 폐기됐거나 모르는 토큰은 쓸모가 없으니 지운다
      */
-    public void logout(Long userId, String rawRefreshToken) {
+    public boolean logout(Long userId, String rawRefreshToken) {
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
-            return;
+            return true;
         }
-        refreshTokenRepository.findByTokenHash(opaqueTokenFactory.hash(rawRefreshToken))
-                // 남의 토큰을 넘겨 폐기시키지 못하게 소유자를 확인한다.
-                .filter(t -> t.getUserId().equals(userId))
-                .ifPresent(t -> t.revoke(OffsetDateTime.now(clock)));
+        RefreshToken token = refreshTokenRepository.findByTokenHash(opaqueTokenFactory.hash(rawRefreshToken))
+                .orElse(null);
+        if (token == null) {
+            return true;
+        }
+        if (!token.getUserId().equals(userId)) {
+            return false;
+        }
+        token.revoke(OffsetDateTime.now(clock));
+        return true;
     }
 
     private TokenPair issueTokens(User user) {

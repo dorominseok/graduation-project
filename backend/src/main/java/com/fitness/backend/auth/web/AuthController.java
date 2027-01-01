@@ -107,17 +107,20 @@ public class AuthController {
         }
     }
 
+    /** 로그아웃. 쿠키가 다른 사람의 것이면(다른 탭에서 로그인했다) 지우지 않는다. */
     @Operation(summary = "로그아웃")
     @ApiResponses({
-            @ApiResponse(responseCode = "204", description = "리프레시 토큰 폐기와 쿠키 만료 완료")
+            @ApiResponse(responseCode = "204", description = "리프레시 토큰 폐기와 쿠키 만료 완료 — 쿠키가 다른 사람의 것이면 둘 다 그대로 둔다")
     })
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(@AuthenticationPrincipal JwtProvider.AuthenticatedUser principal,
                                        HttpServletRequest request) {
-        authService.logout(principal.userId(), refreshCookies.read(request).orElse(null));
-        return ResponseEntity.noContent()
-                .header(HttpHeaders.SET_COOKIE, refreshCookies.clear().toString())
-                .build();
+        boolean canClearCookie = authService.logout(principal.userId(), refreshCookies.read(request).orElse(null));
+        ResponseEntity.HeadersBuilder<?> response = ResponseEntity.noContent();
+        if (canClearCookie) {
+            response.header(HttpHeaders.SET_COOKIE, refreshCookies.clear().toString());
+        }
+        return response.build();
     }
 
     /** 재발급 실패를 쿠키 삭제와 함께 응답하기 위한 표시용 예외. */

@@ -1,6 +1,7 @@
 package com.fitness.backend.auth.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -167,9 +168,22 @@ class RefreshRotationTest {
         email = "other" + UUID.randomUUID().toString().substring(0, 6) + "@example.com";
         AuthService.AuthResult attacker = signUp();
 
-        authService.logout(attacker.user().getId(), victim.tokens().refreshTokenRaw());
+        assertFalse(authService.logout(attacker.user().getId(), victim.tokens().refreshTokenRaw()),
+                "남의 쿠키인데 지워도 된다고 했다");
 
         assertTrue(!row(victim.tokens().refreshTokenRaw()).isRevoked(),
                 "다른 사용자가 넘긴 토큰이 폐기됐다");
+    }
+
+    @Test
+    @DisplayName("로그아웃은 그 기기만 — 같은 사람의 다른 기기는 그대로다")
+    void logoutKeepsOtherDevices() {
+        AuthService.AuthResult phone = signUp();
+        String pc = authService.login(email, "hunter2hunter2").tokens().refreshTokenRaw();
+
+        assertTrue(authService.logout(phone.user().getId(), phone.tokens().refreshTokenRaw()));
+
+        assertTrue(row(phone.tokens().refreshTokenRaw()).isRevoked());
+        authService.refresh(pc);
     }
 }

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -206,18 +207,13 @@ class UserProfileTest {
     }
 
     @Test
-    @DisplayName("탈퇴 시 리프레시 쿠키도 만료시킨다")
-    void deleteClearsCookie() throws Exception {
+    @DisplayName("탈퇴의 답은 쿠키를 건드리지 않는다 — 이 주소로는 쿠키가 오지 않아 누구의 것인지 모른다(결정 기록 D-55)")
+    void deleteLeavesCookie() throws Exception {
         mvc.perform(delete("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, bearer)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"password\":\"hunter2hunter2\"}"))
                 .andExpect(status().isNoContent())
-                .andExpect(result -> {
-                    String setCookie = result.getResponse().getHeader(HttpHeaders.SET_COOKIE);
-                    if (setCookie == null || !setCookie.contains("Max-Age=0")) {
-                        throw new AssertionError("쿠키가 만료되지 않았다: " + setCookie);
-                    }
-                });
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
     }
 
     // ── 비밀번호 변경
@@ -317,18 +313,13 @@ class UserProfileTest {
     }
 
     @Test
-    @DisplayName("비밀번호 변경 시 리프레시 쿠키도 만료시킨다")
-    void changePasswordClearsCookie() throws Exception {
+    @DisplayName("비밀번호 변경의 답은 쿠키를 건드리지 않는다 — 까닭은 탈퇴와 같다(결정 기록 D-55)")
+    void changePasswordLeavesCookie() throws Exception {
         mvc.perform(patch("/api/v1/users/me/password").header(HttpHeaders.AUTHORIZATION, bearer)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"currentPassword\":\"hunter2hunter2\",\"newPassword\":\"hunter3hunter3\"}"))
                 .andExpect(status().isNoContent())
-                .andExpect(result -> {
-                    String setCookie = result.getResponse().getHeader(HttpHeaders.SET_COOKIE);
-                    if (setCookie == null || !setCookie.contains("Max-Age=0")) {
-                        throw new AssertionError("쿠키가 만료되지 않았다: " + setCookie);
-                    }
-                });
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
     }
 
     @Test

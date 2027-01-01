@@ -1,11 +1,15 @@
 package com.fitness.backend.auth.web;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -23,6 +27,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -32,6 +38,10 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 @Transactional
 class AuthFlowTest {
+
+    private static final ResultMatcher COOKIE_CLEARED =
+            header().string(HttpHeaders.SET_COOKIE, containsString("refreshToken=; Path=/api/v1/auth; Max-Age=0"));
+    private static final ResultMatcher COOKIE_UNTOUCHED = header().doesNotExist(HttpHeaders.SET_COOKIE);
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper om;
@@ -183,15 +193,79 @@ class AuthFlowTest {
     void logoutRevokesToken() throws Exception {
         MvcResult signUpResult = signUp();
         String cookie = refreshCookieOf(signUpResult);
-        String access = accessTokenOf(signUpResult);
 
-        mvc.perform(post("/api/v1/auth/logout")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + access)
+        logout(signUpResult, cookie).andExpect(COOKIE_CLEARED);
+
+        refresh(cookie).andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * 쿠키는 브라우저의 모든 탭이 함께 쓴다. 옛 탭에서 로그아웃하면 그 사이 다른 탭에서 로그인한 사람의 쿠키가 실려 온다
+     * (결정 기록 D-55).
+     */
+    @Test
+    @DisplayName("다른 사람의 쿠키가 실려 온 로그아웃은 그 사람의 로그인도 쿠키도 건드리지 않는다")
+    void logoutLeavesSomeoneElsesLogin() throws Exception {
+        MvcResult mine = signUp();
+        email = "b" + UUID.randomUUID().toString().substring(0, 8) + "@example.com";
+        String othersCookie = refreshCookieOf(signUp());
+
+        logout(mine, othersCookie).andExpect(COOKIE_UNTOUCHED);
+
+        refresh(othersCookie).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("쿠키가 없거나 모르는 값이거나 이미 폐기된 내 것이어도 로그아웃은 전처럼 되고 쿠키를 지운다")
+    void logoutClearsUselessCookie() throws Exception {
+        MvcResult mine = signUp();
+        String cookie = refreshCookieOf(mine);
+
+        mvc.perform(post("/api/v1/auth/logout").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessTokenOf(mine)))
+                .andExpect(status().isNoContent()).andExpect(COOKIE_CLEARED);
+        logout(mine, "garbage").andExpect(COOKIE_CLEARED);
+        logout(mine, cookie).andExpect(COOKIE_CLEARED);
+        logout(mine, cookie).andExpect(COOKIE_CLEARED);
+    }
+
+    @Test
+    @DisplayName("비밀번호를 바꾸면 쿠키는 쓸 수 없게 되고, 뒤이은 로그아웃이 지운다")
+    void passwordChangeThenLogoutClearsCookie() throws Exception {
+        MvcResult mine = signUp();
+        String cookie = refreshCookieOf(mine);
+
+        mvc.perform(patch("/api/v1/users/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessTokenOf(mine))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"hunter2hunter2\",\"newPassword\":\"hunter3hunter3\"}"))
+                .andExpect(status().isNoContent()).andExpect(COOKIE_UNTOUCHED);
+
+        refresh(cookie).andExpect(status().isUnauthorized());
+        logout(mine, cookie).andExpect(COOKIE_CLEARED);
+    }
+
+    @Test
+    @DisplayName("탈퇴하면 쿠키는 쓸 수 없게 되고, 다음에 앱을 열 때의 재발급이 지운다")
+    void withdrawalThenRefreshClearsCookie() throws Exception {
+        MvcResult mine = signUp();
+
+        mvc.perform(delete("/api/v1/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessTokenOf(mine))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"hunter2hunter2\"}"))
+                .andExpect(status().isNoContent()).andExpect(COOKIE_UNTOUCHED);
+
+        refresh(refreshCookieOf(mine)).andExpect(status().isUnauthorized()).andExpect(COOKIE_CLEARED);
+    }
+
+    private ResultActions logout(MvcResult who, String cookie) throws Exception {
+        return mvc.perform(post("/api/v1/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessTokenOf(who))
                         .cookie(new Cookie("refreshToken", cookie)))
                 .andExpect(status().isNoContent());
+    }
 
-        mvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refreshToken", cookie)))
-                .andExpect(status().isUnauthorized());
+    private ResultActions refresh(String cookie) throws Exception {
+        return mvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refreshToken", cookie)));
     }
 
     @Test
