@@ -491,27 +491,89 @@ describe('쿠키로 여는 것', () => {
 
   test('되살려서 연다. 겹쳐 불러도 한 번만 묻는다', async () => {
     server.answers = [cookieOf(A), me('가')]
-    assert.deepEqual(await Promise.all([open(), open(), open()]), [true, true, true])
+    assert.deepEqual(await Promise.all([open(), open(), open()]), ['opened', 'opened', 'opened'])
     assert.deepEqual([server.paths(), entered, tabUser()], [[REFRESH, ME], ['가'], A])
   })
 
   test('이 탭을 쓰던 사람과 다르면 열지 않는다', async () => {
     setTabUser(B)
     server.answers = [cookieOf(A)]
-    assert.equal(await open(), false)
+    assert.equal(await open(), 'none')
     assert.deepEqual([server.paths(), entered, ends, tabUser()], [[REFRESH], [], ['switched'], B])
   })
 
-  test('되지 않으면 로그인하지 않은 채로 둔다 — 쿠키가 죽었거나, 닿지 못했거나, 프로필을 읽지 못했거나', async () => {
-    for (const answers of [[refused(401, 'TOKEN_INVALID')], [fail], [cookieOf(A), refused(500, 'X')]]) {
+  const html = () => new Response('<html>와이파이에 로그인하세요</html>', { status: 200 })
+  const plain = (status: number) => () => new Response('프록시의 답', { status })
+  const unsure = [fail, refused(500, 'X'), refused(503, 'X'), refused(403, 'X'), plain(502), plain(404), html]
+
+  test('로그인해 있던 것이 끝났다는 답이면 만료다', async () => {
+    for (const answers of [[refused(401, 'TOKEN_INVALID')], [refused(401, 'AUTHENTICATION_REQUIRED')], [cookieOf(A), refused(404, 'RESOURCE_NOT_FOUND')]]) {
       noteLogin(A)
       server.sent.length = 0
       server.answers = [...answers]
-      assert.equal(await open(), false)
+      assert.equal(await open(), 'expired')
       assert.deepEqual([server.sent.length, currentLogin(), entered], [answers.length, null, []])
       // 되풀이해 묻지 않는다
       assert.equal(followOther(), 'stay')
     }
+  })
+
+  test('닿지 못했거나 서버가 잘못됐으면 모르는 것이다. 만료라고 하지 않는다', async () => {
+    for (const answer of unsure) {
+      noteLogin(A)
+      server.answers = [answer]
+      assert.equal(await open(), 'unsure')
+      assert.deepEqual([currentLogin(), entered, ends], [null, [], []])
+      // 다시 묻는 것은 안내 화면이 한다
+      assert.equal(followOther(), 'stay')
+    }
+  })
+
+  test('이 브라우저에 로그인해 있는 사람이 없으면, 닿지 못해도 로그인하지 않은 것이다', async () => {
+    for (const before of [() => undefined, () => (noteLogin(A), noteLogout(A))]) {
+      before()
+      for (const answer of [...unsure, refused(401, 'AUTHENTICATION_REQUIRED')]) {
+        server.answers = [answer]
+        assert.equal(await open(), 'none')
+      }
+    }
+  })
+
+  test('프로필만 받지 못했으면 다음에는 프로필만 묻는다. 재발급을 되풀이하지 않는다', async () => {
+    noteLogin(A)
+    server.answers = [cookieOf(A), ...unsure, me('가')]
+    for (let i = 0; i < unsure.length; i++) assert.equal(await open(), 'unsure')
+    assert.equal(await open(), 'opened')
+    assert.deepEqual([server.paths(), entered], [[REFRESH, ...unsure.map(() => ME), ME], ['가']])
+  })
+
+  test('프로필을 다시 물으려는데 그 사이 다른 탭에서 바뀌었으면 그 토큰으로 묻지 않는다', async () => {
+    noteLogin(A)
+    server.answers = [cookieOf(A), fail]
+    assert.equal(await open(), 'unsure')
+    noteLogout(A)
+    assert.equal(await open(), 'none')
+    assert.deepEqual([server.paths(), ends, currentLogin()], [[REFRESH, ME], ['out'], null])
+  })
+
+  test('프로필의 답이 5초 안에 오지 않으면 그만 기다린다', async () => {
+    mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+    noteLogin(A)
+    server.answers = [cookieOf(A), silent]
+    let opened: string | undefined
+    void open().then((it) => (opened = it))
+    await tick()
+    await pass(4_900)
+    assert.equal(opened, undefined)
+    await pass(200)
+    assert.equal(opened, 'unsure')
+  })
+
+  test('모르는 사이 다른 사람이 로그인했으면 모른다고 하지 않는다', async () => {
+    noteLogin(A)
+    setTabUser(A)
+    server.answers = [() => (noteLogin(B), fail())]
+    assert.deepEqual([await open(), followOther()], ['none', 'tell'])
   })
 
   test('여는 사이 다른 탭에서 나갔다 들어왔으면 그 로그인으로 다시 연다. 빈 화면에 멈추지 않는다', async () => {
@@ -527,13 +589,13 @@ describe('쿠키로 여는 것', () => {
     await tick()
     again()
     endIfChanged(currentLogin()!)
-    assert.equal(await opening, true)
+    assert.equal(await opening, 'opened')
     assert.deepEqual([server.paths(), entered, ends], [[REFRESH, ME, REFRESH, ME], ['가'], ['again']])
     assert.equal(server.auth(3), `Bearer ${tokenOf(A, 'second')}`)
   })
 
   test('쿠키를 묻는 사이 나갔다 들어왔으면 다시 묻고, 나가기만 했으면 그만둔다', async () => {
-    for (const [isBack, isOpened] of [[true, true], [false, false]]) {
+    for (const isBack of [true, false]) {
       noteLogin(A)
       entered = []
       const dead = () => {
@@ -542,7 +604,7 @@ describe('쿠키로 여는 것', () => {
         return refused(401, 'TOKEN_INVALID')()
       }
       server.answers = [dead, cookieOf(A), me('가')]
-      assert.equal(await open(), isOpened)
+      assert.equal(await open(), isBack ? 'opened' : 'none')
       assert.deepEqual([entered, currentLogin() !== null], [isBack ? ['가'] : [], isBack])
       endLogin('left')
     }
@@ -556,7 +618,7 @@ describe('쿠키로 여는 것', () => {
     await tick()
     noteLogin(B)
     endIfChanged(currentLogin()!)
-    assert.equal(await opening, false)
+    assert.equal(await opening, 'none')
     assert.deepEqual([entered, ends, currentLogin(), tabUser()], [[], ['switched'], null, A])
     assert.deepEqual([server.paths(), followOther()], [[REFRESH, ME], 'tell'])
   })
@@ -571,7 +633,7 @@ describe('쿠키로 여는 것', () => {
     for (const userId of [A, B]) {
       noteLogin(A)
       server.answers = [switched(userId)]
-      assert.equal(await open(), false)
+      assert.equal(await open(), 'none')
       assert.deepEqual([entered, currentLogin(), followOther()], [[], null, 'tell'])
     }
   })

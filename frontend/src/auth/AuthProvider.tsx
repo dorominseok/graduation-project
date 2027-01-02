@@ -13,6 +13,8 @@ import { AccountChanged } from './AccountChanged'
 import { AuthContext } from './auth-context'
 import type { AuthStatus, LoginExit } from './auth-context'
 import { UNSAVED_TEXT } from './exitText'
+import { keepReconnecting } from './reconnect'
+import type { Reconnecting } from './reconnect'
 import { followOther, noteDead, openByCookie, signIn, signOut } from './session'
 import { withChange } from './userChange'
 import type { UserChange } from './userChange'
@@ -23,6 +25,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [exit, setExit] = useState<LoginExit | null>(null)
   /** 로그인을 눌렀다가 실패한 횟수. 그 사이 다른 탭에서 바뀐 것을 다시 본다 */
   const [failures, setFailures] = useState(0)
+  const [reconnecting, setReconnecting] = useState<Reconnecting>({ isTrying: false, isAutomatic: true, isOffline: false })
+  const pressReconnect = useRef<(() => void) | null>(null)
+  const isUnreachable = status === 'unreachable'
   const userId = user?.userId
   const { clearToasts, showToast } = useToast()
   const isLeaving = useRef(false)
@@ -54,24 +59,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [clearToasts],
   )
 
-  /** 쿠키로 연다({@link openByCookie}). 리프레시 쿠키가 살아 있으면 되살아나고, 없으면 비로그인이다 */
+  /**
+   * 쿠키로 연다({@link openByCookie}). 리프레시 쿠키가 살아 있으면 되살아나고, 없으면 비로그인이다. 서버의 답을 받지 못했으면 로그인
+   * 화면으로 보내지 않고, 닿을 때까지 다시 해 본다.
+   */
   const open = useCallback(async () => {
-    const isOpened = await openByCookie(enter)
-    // 그 사이 로그인했거나, 바뀐 까닭을 이미 알렸으면 그대로 둔다
-    if (!isOpened) setStatus((now) => (now === 'loading' ? 'anonymous' : now))
-    return isOpened
+    const opened = await openByCookie(enter)
+    if (opened === 'opened') return true
+    // 그 사이 로그인했으면 그대로 둔다
+    setStatus((now) => (now === 'authenticated' ? now : opened === 'unsure' ? 'unreachable' : 'anonymous'))
+    // 이 탭을 쓰던 사람이 다른 탭에서 나갔다. 여기서 나갔으면 누가 쓰던 탭인지 지워져 있다
+    const before = tabUser()
+    const by = opened === 'expired' ? 'expired' : opened === 'none' && before !== null && standingOf(before) === 'out' ? 'out' : null
+    // 까닭을 이미 알렸으면 그대로 둔다
+    if (by !== null) setExit((now) => now ?? { by, unsaved: 'none' })
+    return false
   }, [enter])
 
   // 앱이 뜰 때 세션을 복구한다
   useEffect(() => {
-    const start = async () => {
-      if (await open()) return
-      // 이 탭을 쓰던 사람이 다른 탭에서 나갔다. 여기서 나갔으면 누가 쓰던 탭인지 지워져 있다
-      const before = tabUser()
-      if (before !== null && standingOf(before) === 'out') setExit((now) => now ?? { by: 'out', unsaved: 'none' })
-    }
+    const start = async () => void (await open())
     void start()
   }, [open])
+
+  useEffect(() => {
+    if (!isUnreachable) return
+    const { press, stop } = keepReconnecting(window, open, setReconnecting)
+    pressReconnect.current = press
+    return () => {
+      stop()
+      pressReconnect.current = null
+    }
+  }, [isUnreachable, open])
+  const reconnect = useCallback(() => pressReconnect.current?.(), [])
 
   /**
    * 만료됐거나 다른 탭에서 로그인이 바뀌면 API 클라이언트가 알려준다.
@@ -98,8 +118,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [leave, open, showToast])
 
   /**
-   * 다른 탭에서 로그인이 바뀌었을 수 있다(결정 기록 D-59). 로그인해 있으면 그것이 이어지는지 보고, 로그인 화면이면 다른 탭의 로그인을
-   * 따라간다.
+   * 다른 탭에서 로그인이 바뀌었을 수 있다(결정 기록 D-59). 로그인해 있으면 그것이 이어지는지 보고, 로그인 화면이거나 서버에 닿지 못하고
+   * 있으면 다른 탭의 로그인을 따라간다.
    *
    * 읽기만 하고 아무것도 적지 않아서 탭끼리 주고받기를 되풀이하지 않는다. 뒤에 있는 탭은 돌아올 때 연다 — 여러 탭이 한꺼번에
    * 재발급하지 않게. 상태가 바뀐 뒤에도 한 번 본다 — 나간 것과 다시 들어온 것이 잇달아 오면 뒤의 것은 화면이 바뀌기 전에 지나간다.
@@ -111,13 +131,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         endIfChanged(login)
         return
       }
-      if (status !== 'anonymous') return
+      if (status !== 'anonymous' && status !== 'unreachable') return
       const isTold = exit?.by === 'switched'
       const follow = followOther()
       if (follow === 'open' && document.visibilityState === 'visible') void open()
       if (follow === 'tell' && !isTold) leave({ by: 'switched', unsaved: 'none' })
-      // 안내가 떠 있는 동안 그 사람도 나갔다
-      if (isTold && signedIn() === null) leave({ by: 'out', unsaved: 'none' })
+      // 안내가 떠 있거나 서버에 닿지 못하는 동안 그 사람도 나갔다
+      if ((isTold || status === 'unreachable') && signedIn() === null) leave({ by: 'out', unsaved: 'none' })
     }
     queueMicrotask(check)
     return watchLogin(check)
@@ -187,8 +207,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [leave])
 
   const value = useMemo(
-    () => ({ status, user, exit, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession }),
-    [status, user, exit, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession],
+    () => ({ status, user, exit, reconnecting, reconnect, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession }),
+    [status, user, exit, reconnecting, reconnect, isSignedIn, login, loginWithGoogle, signUp, logout, applyUser, resetSession],
   )
 
   // 쿠키가 다른 사람의 것이 됐다. 앞 사람의 화면을 통째로 걷고, 다음 사람의 화면은 누른 뒤에 연다
