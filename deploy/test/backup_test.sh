@@ -32,8 +32,8 @@ faked() { PATH="$WORK/bin:$PATH" "$@"; }
 real_docker=$(command -v docker) real_date=$(command -v date) real_rm=$(command -v rm)
 # pg_dump만 바꿔치기한다. 나머지 도커 명령은 진짜다
 fake_dump() { fake docker "case \"\$*\" in *pg_dump*) $1 ;; *) exec $real_docker \"\$@\" ;; esac"; }
-# 그때인 것처럼 돌린다: at <때> <명령…>
-at() { local t=$1; shift; fake date "for a; do [ \"\$a\" != -d ] || exec $real_date \"\$@\"; done; exec $real_date -d '$t' \"\$@\""; faked "$@"; local c=$?; rm "$WORK/bin/date"; return $c; }
+# 그때인 것처럼 돌린다: at <때> <명령…>. 시계가 서 있어 시각을 기다리는 곳에서는 끝나지 않으므로 1분이면 실패로 끝낸다
+at() { local t=$1; shift; fake date "for a; do [ \"\$a\" != -d ] || exec $real_date \"\$@\"; done; exec $real_date -d '$t' \"\$@\""; faked timeout 60 "$@"; local c=$?; rm "$WORK/bin/date"; return $c; }
 # 그때 만든 백업: made <때> [manual <이름>]. 만든 파일을 돌려준다
 made() { at "$1" ./backup.sh "${@:2}" 2> /dev/null | awk '/sql\.gz .* 표 /{ print $3 }'; }
 # 예전 방식의 백업: 첫 줄의 표시도 체크섬도 없다. legacy <원본> <새 파일>
