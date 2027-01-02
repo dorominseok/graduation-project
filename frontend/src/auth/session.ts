@@ -1,8 +1,9 @@
 import { getMe, logout } from '../api/auth.ts'
 import { refreshAccessToken } from '../api/client.ts'
-import { atMost } from '../api/cookieTurn.ts'
-import { LoginEnded } from '../api/errors.ts'
+import { atMost, HOLD_LIMIT_MS } from '../api/cookieTurn.ts'
+import { ErrorCodes, isApiError, isLoginEnded, LoginEnded } from '../api/errors.ts'
 import { canStartLogin, currentLogin, endLogin, isCurrent, renewToken, startLogin, userIdOf } from '../api/login.ts'
+import type { ApiError } from '../api/errors.ts'
 import type { Login } from '../api/login.ts'
 import { noteLogout, noteRestored, setTabUser, signedIn, standingOf, tabUser } from '../api/loginRecord.ts'
 import { finishSaves, unfinishedSaves } from '../api/saves.ts'
@@ -53,54 +54,80 @@ function isSigningIn(): boolean {
 }
 
 const markNow = () => signedIn()?.mark ?? null
-/** 쿠키로 들어가 보았지만 되지 않은 로그인. 누가 새로 로그인하기 전에는 다시 묻지 않는다 */
-let dead: string | null = null
+/** 쿠키로 들어가 보았지만 되지 않은 로그인. 누가 새로 로그인하기 전에는 {@link followOther}가 다시 열지 않는다 */
+let tried: string | null = null
 
 /** 지금 적혀 있는 로그인은 만료됐다 */
 export function noteDead(): void {
-  dead = markNow()
+  tried = markNow()
 }
 
-let opening: Promise<boolean> | null = null
+/**
+ * 쿠키로 열어 본 결과 — 열었다 · 로그인이 없다 · 로그인해 있던 것이 끝나 있다 · **모른다**(로그인해 있던 사람이 있는데 서버의 답을 받지 못했다,
+ * 결정 기록 D-60).
+ */
+export type Opened = 'opened' | 'none' | 'expired' | 'unsure'
+
+/** 되살렸는데 프로필을 받지 못한 로그인. 다시 열 때 이것부터 쓴다 — 프로필만 실패하는 동안 재발급을 되풀이하지 않게 */
+let restored: Login | null = null
+
+let opening: Promise<Opened> | null = null
 
 /**
  * 쿠키로 로그인을 되살려 화면을 연다 — 앱을 켤 때와, 다른 탭에서 로그인한 것을 알았을 때. 한 번에 하나만 연다.
  *
  * <p>여는 사이 다른 탭에서 로그인이 또 바뀌면 그것으로 다시 연다. 먼저 것에서 멈추면 아무것도 보이지 않는 화면이 남는다.
  *
- * @return 열었는지. 이 탭을 쓰던 사람과 다른 사람이면 열지 않고 로그인을 끝낸다({@code switched})
+ * @return 이 탭을 쓰던 사람과 다른 사람이면 열지 않고 로그인을 끝낸다({@code switched})
  */
-export function openByCookie(enter: (me: MeResponse) => void): Promise<boolean> {
+export function openByCookie(enter: (me: MeResponse) => void): Promise<Opened> {
   const open = async () => {
-    while (!(await openOnce(enter))) if (followOther() !== 'open') return false
-    return true
+    for (;;) {
+      const opened = await openOnce(enter)
+      if (opened === 'opened') return opened
+      const follow = followOther()
+      // 모르는 사이 다른 사람이 로그인했으면 그것은 안다
+      if (follow === 'tell') return 'none'
+      if (follow === 'stay') return opened
+    }
   }
   opening ??= open().finally(() => (opening = null))
   return opening
 }
 
-async function openOnce(enter: (me: MeResponse) => void): Promise<boolean> {
+async function openOnce(enter: (me: MeResponse) => void): Promise<Opened> {
   let mark = markNow()
-  let login: Login | null = null
+  let login = restored !== null && isCurrent(restored) ? restored : null
+  let opened: Opened = 'none'
+  restored = null
   try {
-    login = await restoreLogin()
+    login ??= await restoreLogin()
     // 처음이면 되살리며 적었다
     mark = markNow()
     const before = tabUser()
     if (login !== null && before !== null && before !== login.userId) endLogin('switched')
     else if (login !== null) {
       setTabUser(login.userId)
-      const me = await getMe()
+      const me = await getMe({ answerWithinMs: HOLD_LIMIT_MS })
       noteOpened(login)
       enter(me)
-      return true
+      return 'opened'
     }
-  } catch {
+  } catch (err) {
+    if (signedIn() !== null && isApiError(err) && !isLoginEnded(err)) opened = isRefusal(err) ? 'expired' : 'unsure'
     // 여는 사이 로그인했으면 그것은 그대로 둔다
-    if (login !== null && isCurrent(login)) endLogin('left')
+    if (login !== null && isCurrent(login)) {
+      if (opened === 'unsure') restored = login
+      else endLogin('left')
+    }
   }
-  dead = mark
-  return false
+  tried = mark
+  return opened
+}
+
+/** 로그인이 없다는 서버의 답인가 — 401이거나 없어진 계정이다. 나머지는 닿지 못했거나, 서버가 잘못됐거나, 서버가 아닌 것이 답한 것이다 */
+function isRefusal(err: ApiError): boolean {
+  return err.status === 401 || err.code === ErrorCodes.RESOURCE_NOT_FOUND
 }
 
 /** 로그인 화면에 있는 탭이 할 일 — 그대로 둔다 · 다른 탭의 로그인으로 연다 · 다른 사람이라 알리고 누르게 한다(D-53) */
@@ -112,7 +139,7 @@ export function followOther(): Follow {
   const before = tabUser()
   const isSomeoneElse = (before !== null && before !== other.userId) || !canStartLogin(other.userId)
   if (isSomeoneElse) return 'tell'
-  return other.mark === dead ? 'stay' : 'open'
+  return other.mark === tried ? 'stay' : 'open'
 }
 
 /**

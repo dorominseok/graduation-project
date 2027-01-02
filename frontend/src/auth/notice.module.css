@@ -34,7 +34,7 @@
   text-wrap: balance;
 }
 
-.home {
+.button {
   composes: g-primary from global;
   width: 100%;
   height: var(--control-height);
@@ -47,12 +47,17 @@
   font-weight: var(--weight-medium);
 }
 
+.button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* ── 유리 테마 */
 
 :global(:root[data-theme='glass']) .card {
   border-radius: var(--radius-xl);
 }
 
-:global(:root[data-theme='glass']) .home {
+:global(:root[data-theme='glass']) .button {
   border-radius: var(--radius-pill);
 }

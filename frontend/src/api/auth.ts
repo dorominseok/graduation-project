@@ -6,6 +6,7 @@
  */
 
 import { request, stopRefresh } from './client.ts'
+import type { RequestOptions } from './client.ts'
 import { LoginEnded } from './errors.ts'
 import { noteLogin } from './loginRecord.ts'
 import { userIdOf } from './login.ts'
@@ -70,8 +71,8 @@ export function logout(signal: AbortSignal): Promise<void> {
 }
 
 /** 내 프로필. */
-export function getMe(): Promise<MeResponse> {
-  return request<MeResponse>('/users/me')
+export function getMe(options: Pick<RequestOptions, 'answerWithinMs'> = {}): Promise<MeResponse> {
+  return request<MeResponse>('/users/me', options)
 }
 
 /** 프로필 부분 수정. */

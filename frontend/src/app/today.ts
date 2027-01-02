@@ -12,8 +12,8 @@ export interface Win {
     removeEventListener(type: 'visibilitychange', listener: () => void): void
   }
   navigator: { readonly onLine: boolean }
-  addEventListener(type: 'online', listener: () => void): void
-  removeEventListener(type: 'online', listener: () => void): void
+  addEventListener(type: 'online' | 'offline', listener: () => void): void
+  removeEventListener(type: 'online' | 'offline', listener: () => void): void
 }
 
 const CHECK_MS = 60_000

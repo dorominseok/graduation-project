@@ -36,6 +36,7 @@ export function fakeWin() {
     },
     disconnect() {
       online = false
+      net.dispatchEvent(new Event('offline'))
     },
     connect() {
       online = true
