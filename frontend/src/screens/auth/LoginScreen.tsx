@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { paths } from '../../app/paths'
 import { isApiError } from '../../api'
@@ -15,15 +16,19 @@ import styles from './auth.module.css'
 export function LoginScreen() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { loginWithGoogle, exit } = useAuth()
+  const { loginWithGoogle, exit, status, user } = useAuth()
   const { showToast } = useToast()
+
+  // 로그인하면 보던 곳이나 홈으로 간다. 여기서 눌렀든, 다른 탭에서 로그인했든, 로그인한 채로 이 주소를 열었든 같다
+  const signedInUser = status === 'authenticated' ? user?.userId : undefined
+  useEffect(() => {
+    if (signedInUser !== undefined) navigate(redirectTarget(location.state, signedInUser), { replace: true })
+  }, [signedInUser, navigate, location.state])
 
   const handleGoogle = async (credential: string) => {
     try {
       const { userId, mustReopen } = await loginWithGoogle(credential)
-      const next = redirectTarget(location.state, userId)
-      if (mustReopen) reopenApp(next)
-      else navigate(next, { replace: true })
+      if (mustReopen) reopenApp(redirectTarget(location.state, userId))
     } catch (err) {
       if (!isApiError(err)) throw err
       showToast({ message: err.message, tone: 'danger' })
@@ -56,14 +61,21 @@ export function LoginScreen() {
   )
 }
 
+const WHY: Partial<Record<LoginExit['by'], string>> = {
+  expired: '로그인이 만료됐어요. 다시 로그인해 주세요.',
+  out: '다른 탭에서 로그아웃했어요.',
+  // 다시 들어온 것을 보고 열려 했는데 그것도 끝나 있었다
+  again: '다른 탭에서 로그아웃했어요.',
+}
+
 /** 왜 로그인 화면으로 왔는지. 읽기 전에 사라지지 않게 로그인할 때까지 둔다. 스스로 나갔고 남은 것이 없으면 알릴 것이 없다 */
 function ExitNotice({ exit }: { exit: LoginExit | null }) {
-  const isExpired = exit?.by === 'expired'
+  const why = exit ? WHY[exit.by] : undefined
   const unsaved = exit && exit.unsaved !== 'none' ? UNSAVED_TEXT[exit.unsaved] : null
-  if (!isExpired && !unsaved) return null
+  if (!why && !unsaved) return null
   return (
     <div className={styles.exitNotice} role="alert">
-      {isExpired && <p>로그인이 만료됐어요. 다시 로그인해 주세요.</p>}
+      {why && <p>{why}</p>}
       {unsaved && <p>{unsaved}</p>}
     </div>
   )

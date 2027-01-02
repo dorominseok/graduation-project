@@ -8,7 +8,7 @@
 
 import { HOLD_LIMIT_MS, inTurn } from './cookieTurn.ts'
 import { ApiError, ErrorCodes, LoginEnded, toApiError } from './errors.ts'
-import { accessTokenOf, currentLogin, endLogin, isCurrent, renewToken, userIdOf } from './login.ts'
+import { accessTokenOf, currentLogin, endIfChanged, endLogin, isCurrent, renewToken, userIdOf } from './login.ts'
 import type { Login } from './login.ts'
 import { standingOf } from './loginRecord.ts'
 import { trackSave } from './saves.ts'
@@ -74,12 +74,15 @@ let renewing: { login: Login; work: Promise<void> } | null = null
 /**
  * 그 로그인의 토큰을 새로 받는다. 쿠키는 탭이 함께 써서 다른 사람의 것이 올 수 있다 — 그 토큰은 쓰지 않고 이 로그인을 끝낸다. 끝났으면
  * {@link LoginEnded}로 실패한다.
+ *
+ * <p>까닭은 이 브라우저에 적힌 것부터 본다. 다른 탭에서 로그아웃해 쿠키가 없어진 것을 만료됐다고 알리지 않는다.
  */
 function renew(login: Login): Promise<void> {
   if (renewing?.login === login) return renewing.work
   login.ended.addEventListener('abort', stopRefresh, { once: true })
   const work = refreshAccessToken()
     .then((token) => {
+      endIfChanged(login)
       if (!isCurrent(login)) return
       const userId = userIdOf(token)
       if (standingOf(userId) !== 'in') endLogin('expired')
@@ -87,6 +90,7 @@ function renew(login: Login): Promise<void> {
       else renewToken(login, token)
     })
     .catch((e: unknown) => {
+      endIfChanged(login)
       // 쿠키가 없거나 죽었다
       if (isCurrent(login) && e instanceof ApiError && SESSION_DEAD.has(e.code)) endLogin('expired')
       if (isCurrent(login)) throw e
@@ -118,9 +122,9 @@ function isRetryableAuthError(error: ApiError): boolean {
 /**
  * 서버에 묻는다. 요청은 **부를 때의 로그인**의 것이다(결정 기록 D-52).
  *
- * <p>보내기 직전마다 — 재발급을 기다렸다 다시 보낼 때도 — 그 로그인이 이어지는지 보고, 끝났으면 보내지 않는다. 보낸 뒤에 끝났으면 답을
- * 돌려주지 않는다. 읽는 것은 요청도 끊고, 저장은 끊지 않는다 — 끊어도 서버에서는 저장됐을 수 있고, 끊지 않으면 마저 저장된다. 어느 쪽이든
- * 기다리던 쪽은 바로 {@link LoginEnded}를 받는다.
+ * <p>보내기 직전마다 — 재발급을 기다렸다 다시 보낼 때도 — 그 로그인이 이어지는지, 다른 탭에서 바뀌지 않았는지(D-59) 보고, 끝났으면 보내지
+ * 않는다. 보낸 뒤에 끝났으면 답을 돌려주지 않는다. 읽는 것은 요청도 끊고, 저장은 끊지 않는다 — 끊어도 서버에서는 저장됐을 수 있고, 끊지
+ * 않으면 마저 저장된다. 어느 쪽이든 기다리던 쪽은 바로 {@link LoginEnded}를 받는다.
  */
 export function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', anonymous = false, signal } = options
@@ -143,8 +147,11 @@ export function request<T>(path: string, options: RequestOptions = {}): Promise<
     login?.ended.addEventListener('abort', onLoginEnded, { once: true })
     if (signal?.aborted) onStop()
 
-    const work = exchange<T>(path, options, login, stop, sending)
+    // 보내기 전에 센다 — 보내려는 순간 다른 탭에서 로그인이 바뀐 것을 알면, 이것도 저장하지 못한 것으로 알려야 한다
+    let start!: (answer: Promise<T>) => void
+    const work = new Promise<T>((settle) => (start = settle))
     if (login && (options.isSave ?? method !== 'GET')) trackSave(login, sending, work)
+    start(exchange<T>(path, options, login, stop, sending))
     work.then(resolve, reject).finally(() => {
       signal?.removeEventListener('abort', onStop)
       login?.ended.removeEventListener('abort', onLoginEnded)
@@ -162,7 +169,9 @@ async function exchange<T>(
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const send = async (): Promise<Response> => {
-    // 차례나 재발급을 기다리는 사이 끝났을 수 있다
+    // 차례나 재발급을 기다리는 사이 끝났을 수 있다. 다른 탭에서 바뀐 것도 여기서 막는다 — 알림(`loginWatch.ts`)은 놓칠 수 있다.
+    // 나가는 요청은 막지 않는다. 나갔다고 적어 두고 서버에 마저 알리는 때가 있다(D-54)
+    if (login && !changesCookie) endIfChanged(login)
     const token = login && accessTokenOf(login)
     if (login && !token) throw new LoginEnded()
     const headers: Record<string, string> = {}
