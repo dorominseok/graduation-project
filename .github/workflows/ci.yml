@@ -13,6 +13,7 @@ jobs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
       deploy: ${{ steps.filter.outputs.deploy }}
+      backup: ${{ steps.filter.outputs.backup }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
@@ -26,6 +27,9 @@ jobs:
             deploy:
               - 'deploy/**'
               - '.dockerignore'
+            backup:
+              - 'docs/백업_복원_안내.md'
+              - '.github/workflows/ci.yml'
 
   backend:
     needs: changes
@@ -91,10 +95,22 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # 백업과 되살리기는 평소에 쓰지 않아 깨져도 모른다. 일회용 DB에서 실패하는 경우까지 돌려 본다
+  deploy-scripts:
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true' || needs.changes.outputs.backup == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: shellcheck deploy/*.sh deploy/test/*.sh
+      - run: bash deploy/test/backup_test.sh
+
   # main에 들어온 커밋을 운영 서버에 올린다. 서버에 실리는 파일(backend·frontend·deploy)이
   # 바뀌었을 때만 돌고, 문서만 바뀐 커밋은 건너뛴다. 테스트 하나라도 실패하면 올리지 않는다
   deploy:
-    needs: [changes, backend, frontend]
+    needs: [changes, backend, frontend, deploy-scripts]
     if: >-
       !cancelled() && !contains(needs.*.result, 'failure')
       && github.event_name == 'push'
