@@ -839,6 +839,19 @@ describe('화면 옮기기', () => {
     assert.equal(saved, true)
   })
 
+  test('차례를 기다리느라 보내지 않은 것이 있는지 안다. 보낸 것은 세지 않는다', async () => {
+    const { all, edits, sent } = await opened()
+    assert.equal(all.hasUnsent, false)
+    void edits.changeSets(BENCH, 4)
+    assert.equal(all.hasUnsent, false)
+    void edits.swap(SQUAT, 201)
+    assert.equal(all.hasUnsent, true)
+    await sent[0].ok()
+    assert.equal(all.hasUnsent, false)
+    await sent[1].ok()
+    assert.equal(all.hasUnsent, false)
+  })
+
   test('못 읽으면 부른 쪽이 안다', async () => {
     const { edits, view, sent } = rig()
     edits.watch(view)

@@ -109,6 +109,11 @@ export class RoutineEdits {
     return this.line.length === 0 && this.failed.length === 0
   }
 
+  /** 차례를 기다리느라 아직 보내지 않은 것이 있는지 */
+  get hasUnsent(): boolean {
+    return this.line.some((edit) => !edit.answer)
+  }
+
   /** 보는 화면도, 저장을 기다리는 것도 없다 */
   get unused(): boolean {
     return this.view === null && this.idle
@@ -476,6 +481,10 @@ export class AllRoutineEdits {
 
   sendNow(): void {
     this.routines.forEach((edits) => edits.sendNow())
+  }
+
+  get hasUnsent(): boolean {
+    return [...this.routines.values()].some((edits) => edits.hasUnsent)
   }
 
   drop(): void {

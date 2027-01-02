@@ -324,9 +324,14 @@ describe('로그인이 끝났을 때', () => {
     assert.deepEqual(server.paths(), ['/a'])
   })
 
+  /** 만료의 답을 기다리는 사이 다른 탭에서 {@code happen}이 있었다 */
+  const expiredAfter = (happen: () => void) => () => {
+    happen()
+    return refused(401, 'TOKEN_EXPIRED')()
+  }
+
   test('새로 받은 토큰이 다른 사람의 것이면 다시 보내지 않고, 계정이 바뀐 것을 알린다', async () => {
-    noteLogin(B)
-    server.answers = [refused(401, 'TOKEN_EXPIRED'), json({ accessToken: tokenOf(B) })]
+    server.answers = [expiredAfter(() => noteLogin(B)), json({ accessToken: tokenOf(B) })]
     const login = currentLogin()!
     ended(await caught(request('/a', edit)), false)
     assert.deepEqual(server.paths(), ['/a', '/auth/refresh'])
@@ -334,17 +339,91 @@ describe('로그인이 끝났을 때', () => {
     assert.deepEqual([currentLogin(), accessTokenOf(login)], [null, null])
   })
 
-  test('늦은 답이 되돌려 놓은 쿠키는 받아들이지 않는다 — 앞 사람의 것도, 로그아웃한 사람의 것도', async () => {
-    for (const note of [() => noteLogin(B), () => noteLogout(A)]) {
-      note()
-      endLogin('left')
+  test('적어 둔 것이 없는 브라우저에서도, 새로 받은 토큰이 다른 사람의 것이면 쓰지 않는다', async () => {
+    server.answers = [refused(401, 'TOKEN_EXPIRED'), json({ accessToken: tokenOf(B) })]
+    ended(await caught(request('/a', edit)), false)
+    assert.deepEqual([server.paths(), ends], [['/a', '/auth/refresh'], ['switched']])
+  })
+
+  test('늦은 답이 되돌려 놓은 쿠키는 받아들이지 않는다 — 앞 사람의 것도, 로그아웃한 사람의 것도. 까닭은 다른 탭에서 한 일이다', async () => {
+    for (const [happen, end] of [[() => noteLogin(B), 'switched'], [() => noteLogout(A), 'out']] as const) {
+      noteLogin(A)
       startLogin(FIRST)
       ends.length = 0
-      server.answers = [refused(401, 'TOKEN_EXPIRED'), json({ accessToken: NEW })]
+      server.answers = [expiredAfter(happen), json({ accessToken: NEW })]
       ended(await caught(request('/a', edit)), false)
-      assert.deepEqual(ends, ['expired'])
-      noteLogin(A)
+      assert.deepEqual(ends, [end])
     }
+  })
+
+  test('쿠키가 적힌 사람의 것이 아니면 만료된 것이다 — 아무도 로그인을 바꾸지 않았다', async () => {
+    noteLogin(A)
+    startLogin(FIRST)
+    ends.length = 0
+    server.answers = [refused(401, 'TOKEN_EXPIRED'), json({ accessToken: tokenOf(B) })]
+    ended(await caught(request('/a', edit)), false)
+    assert.deepEqual(ends, ['expired'])
+  })
+
+  test('다른 탭에서 로그인이 바뀌었으면 보내지 않고 끝낸다 — 나갔거나, 다른 사람이거나, 나갔다 다시 들어왔거나', async () => {
+    for (const [happen, end] of [
+      [() => noteLogout(A), 'out'],
+      [() => noteLogin(B), 'switched'],
+      [() => (noteLogout(A), noteLogin(A)), 'again'],
+    ] as const) {
+      for (const options of [edit, {}]) {
+        noteLogin(A)
+        startLogin(FIRST)
+        ends.length = 0
+        happen()
+        ended(await caught(request('/a', options)), false)
+        assert.deepEqual([server.paths(), ends, currentLogin()], [[], [end], null])
+      }
+    }
+  })
+
+  test('보내기 직전에 바뀐 것을 안 저장도 저장하지 못한 것으로 센다. 읽는 것은 세지 않는다', async () => {
+    for (const [options, unsaved] of [[edit, 'unsaved'], [{}, 'none']] as const) {
+      noteLogin(A)
+      startLogin(FIRST)
+      const left: string[] = []
+      setLoginEndListener((_, login) => left.push(pendingSaves(login)))
+      noteLogout(A)
+      await caught(request('/a', options))
+      assert.deepEqual(left, [unsaved])
+    }
+  })
+
+  test('나가지 않은 같은 사람이 다른 탭에서 한 번 더 로그인한 것은 바뀐 것이 아니다', async () => {
+    noteLogin(A)
+    startLogin(FIRST)
+    ends.length = 0
+    noteLogin(A)
+    server.answers = [json({ id: 1 })]
+    assert.deepEqual(await request('/a'), { id: 1 })
+    assert.deepEqual(ends, [])
+  })
+
+  test('나가는 요청은 나갔다고 적힌 뒤에도 보낸다 — 서버의 로그인을 마저 끝내야 한다', async () => {
+    noteLogin(A)
+    startLogin(FIRST)
+    noteLogout(A)
+    server.answers = [json({})]
+    await request('/auth/logout', { method: 'POST', changesCookie: true })
+    assert.deepEqual(server.paths(), ['/auth/logout'])
+  })
+
+  test('재발급을 기다리는 사이 다른 탭에서 나갔으면, 재발급이 거절돼도 만료가 아니라 로그아웃이다', async () => {
+    noteLogin(A)
+    startLogin(FIRST)
+    ends.length = 0
+    const gone = () => {
+      noteLogout(A)
+      return refused(401, 'TOKEN_INVALID')()
+    }
+    server.answers = [refused(401, 'TOKEN_EXPIRED'), gone]
+    ended(await caught(request('/a', edit)), false)
+    assert.deepEqual(ends, ['out'])
   })
 
   test('앞 로그인의 재발급은 끊고, 그 답이 늦게 와도 새 로그인을 바꾸지 않는다 — 성공도 실패도', async () => {
@@ -445,6 +524,29 @@ describe('밀린 저장', () => {
       await save
       assert.equal(unfinishedSaves(currentLogin()!), expected)
     }
+  })
+
+  test('차례를 기다리는 것도 아직 하지 못한 저장이다. 앞의 것이 답을 기다리는 중이어도 저장되지 않은 쪽으로 센다', async () => {
+    const first = later()
+    server.answers = [first.answer, json(2)]
+    const queued = request('/a', edit).then(boundToLogin(() => request('/b', edit)))
+    const login = currentLogin()!
+    assert.equal(pendingSaves(login), 'unsaved')
+    first.give(1)
+    assert.equal(await queued, 2)
+    await tick()
+    assert.equal(pendingSaves(login), 'none')
+  })
+
+  test('나가기를 기다리는 사이 로그인이 바뀌어 보내지 못한 것은 저장되지 않은 것이다', async () => {
+    server.answers = [silent]
+    const queued = caught(request('/a', edit).catch(() => undefined).then(boundToLogin(() => request('/b', edit))))
+    const login = currentLogin()!
+    const waiting = finishSaves(login, 1_000)
+    endLogin('switched')
+    await waiting
+    ended(await queued, false)
+    assert.deepEqual([unfinishedSaves(login), server.paths()], ['unsaved', ['/a']])
   })
 
   test('앞 로그인의 것은 세지 않는다', async () => {

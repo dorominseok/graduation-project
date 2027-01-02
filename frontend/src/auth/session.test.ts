@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, mock, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { request, stopRefresh } from '../api/client.ts'
 import { LoginEnded } from '../api/errors.ts'
-import { currentLogin, endLogin, setLoginEndListener, startLogin } from '../api/login.ts'
+import { canStartLogin, currentLogin, endIfChanged, endLogin, setLoginEndListener, startLogin } from '../api/login.ts'
 import type { LoginEnd } from '../api/login.ts'
 import { noteLogin, noteLogout, setTabUser, standingOf, tabUser } from '../api/loginRecord.ts'
 import { login as sendLogin } from '../api/auth.ts'
-import { LOGOUT_LIMIT_MS, noteOpened, restoreLogin, SAVE_WAIT_MS, signIn, signOut } from './session.ts'
+import { followOther, LOGOUT_LIMIT_MS, noteDead, noteOpened, openByCookie, restoreLogin, SAVE_WAIT_MS, signIn, signOut } from './session.ts'
 import { fakeStorage, json, later, openServer, refused, silent, tick, tokenOf } from '../testing/fakeServer.ts'
 import type { FakeServer } from '../testing/fakeServer.ts'
 
@@ -51,6 +51,14 @@ const pass = async (ms: number) => {
   }
 }
 
+// 맨 먼저 둔다. 이 앱을 쓴 사람은 나가도 잊지 않아, 뒤에서는 이 조건을 만들 수 없다
+test('새로고침해 이 앱에서는 아직 아무도 로그인하지 않았어도, 이 탭을 쓰던 사람과 다르면 알린다', () => {
+  assert.equal(canStartLogin(B), true)
+  setTabUser(A)
+  noteLogin(B)
+  assert.equal(followOther(), 'tell')
+})
+
 describe('앱을 켤 때', () => {
   const cookieOf = (userId: number) => server.always.set(REFRESH, json({ accessToken: tokenOf(userId) }))
 
@@ -66,6 +74,19 @@ describe('앱을 켤 때', () => {
     cookieOf(A)
     assert.equal((await restoreLogin())?.userId, A)
     assert.equal(standingOf(B), 'replaced')
+  })
+
+  test('번호 없이 적혀 있던 사람(배포 전에 로그인)도 되살리면 번호가 붙어, 그 뒤 나갔다 들어온 것을 안다', async () => {
+    localStorage.setItem('balancefit.login', JSON.stringify({ userId: A, isOut: false }))
+    cookieOf(A)
+    const login = (await restoreLogin())!
+    assert.notEqual(login.no, null)
+    endIfChanged(login)
+    assert.equal(currentLogin(), login)
+    noteLogout(A)
+    noteLogin(A)
+    endIfChanged(login)
+    assert.equal(currentLogin(), null)
   })
 
   test('나간 사람의 쿠키가 남아 있으면 열지 않고, 로그아웃을 마저 한다', async () => {
@@ -461,13 +482,155 @@ describe('로그인', () => {
   })
 })
 
+describe('쿠키로 여는 것', () => {
+  let entered: string[]
+  beforeEach(() => (entered = []))
+  const open = () => openByCookie((me) => entered.push(me.nickname))
+  const cookieOf = (userId: number, name = '') => json({ accessToken: tokenOf(userId, name) })
+  const me = (nickname: string) => json({ nickname })
+
+  test('되살려서 연다. 겹쳐 불러도 한 번만 묻는다', async () => {
+    server.answers = [cookieOf(A), me('가')]
+    assert.deepEqual(await Promise.all([open(), open(), open()]), [true, true, true])
+    assert.deepEqual([server.paths(), entered, tabUser()], [[REFRESH, ME], ['가'], A])
+  })
+
+  test('이 탭을 쓰던 사람과 다르면 열지 않는다', async () => {
+    setTabUser(B)
+    server.answers = [cookieOf(A)]
+    assert.equal(await open(), false)
+    assert.deepEqual([server.paths(), entered, ends, tabUser()], [[REFRESH], [], ['switched'], B])
+  })
+
+  test('되지 않으면 로그인하지 않은 채로 둔다 — 쿠키가 죽었거나, 닿지 못했거나, 프로필을 읽지 못했거나', async () => {
+    for (const answers of [[refused(401, 'TOKEN_INVALID')], [fail], [cookieOf(A), refused(500, 'X')]]) {
+      noteLogin(A)
+      server.sent.length = 0
+      server.answers = [...answers]
+      assert.equal(await open(), false)
+      assert.deepEqual([server.sent.length, currentLogin(), entered], [answers.length, null, []])
+      // 되풀이해 묻지 않는다
+      assert.equal(followOther(), 'stay')
+    }
+  })
+
+  test('여는 사이 다른 탭에서 나갔다 들어왔으면 그 로그인으로 다시 연다. 빈 화면에 멈추지 않는다', async () => {
+    noteLogin(A)
+    const again = () => {
+      noteLogout(A)
+      noteLogin(A)
+    }
+    // 프로필을 읽는 사이에 바뀌었고, 다음 요청이 그것을 안다
+    const slow = later()
+    server.answers = [cookieOf(A), slow.answer, cookieOf(A, 'second'), me('가')]
+    const opening = open()
+    await tick()
+    again()
+    endIfChanged(currentLogin()!)
+    assert.equal(await opening, true)
+    assert.deepEqual([server.paths(), entered, ends], [[REFRESH, ME, REFRESH, ME], ['가'], ['again']])
+    assert.equal(server.auth(3), `Bearer ${tokenOf(A, 'second')}`)
+  })
+
+  test('쿠키를 묻는 사이 나갔다 들어왔으면 다시 묻고, 나가기만 했으면 그만둔다', async () => {
+    for (const [isBack, isOpened] of [[true, true], [false, false]]) {
+      noteLogin(A)
+      entered = []
+      const dead = () => {
+        noteLogout(A)
+        if (isBack) noteLogin(A)
+        return refused(401, 'TOKEN_INVALID')()
+      }
+      server.answers = [dead, cookieOf(A), me('가')]
+      assert.equal(await open(), isOpened)
+      assert.deepEqual([entered, currentLogin() !== null], [isBack ? ['가'] : [], isBack])
+      endLogin('left')
+    }
+  })
+
+  test('여는 사이 다른 사람이 로그인했으면 열지 않고 알린다', async () => {
+    noteLogin(A)
+    const slow = later()
+    server.answers = [cookieOf(A), slow.answer]
+    const opening = open()
+    await tick()
+    noteLogin(B)
+    endIfChanged(currentLogin()!)
+    assert.equal(await opening, false)
+    assert.deepEqual([entered, ends, currentLogin(), tabUser()], [[], ['switched'], null, A])
+    assert.deepEqual([server.paths(), followOther()], [[REFRESH, ME], 'tell'])
+  })
+
+  test('쿠키를 묻는 사이 다른 사람이 로그인했으면 그 쿠키로 들어가지 않는다', async () => {
+    noteLogin(A)
+    setTabUser(A)
+    const switched = (userId: number) => () => {
+      noteLogin(B)
+      return cookieOf(userId)()
+    }
+    for (const userId of [A, B]) {
+      noteLogin(A)
+      server.answers = [switched(userId)]
+      assert.equal(await open(), false)
+      assert.deepEqual([entered, currentLogin(), followOther()], [[], null, 'tell'])
+    }
+  })
+})
+
+describe('로그인 화면에 있는 탭', () => {
+  test('로그인한 사람이 없으면 그대로 있는다', () => {
+    assert.equal(followOther(), 'stay')
+    noteLogin(A)
+    noteLogout(A)
+    assert.equal(followOther(), 'stay')
+  })
+
+  test('쓰던 사람이 없거나 같은 사람이면 열고, 다른 사람이면 알린다', () => {
+    noteLogin(A)
+    assert.equal(followOther(), 'open')
+    setTabUser(A)
+    assert.equal(followOther(), 'open')
+    noteLogin(B)
+    assert.equal(followOther(), 'tell')
+  })
+
+  test('이 앱에서 로그인했다 나간 사람과 다르면 알린다. 나가며 누가 쓰던 탭인지 지웠어도 그렇다', () => {
+    enter()
+    endLogin('left')
+    noteLogin(B)
+    assert.deepEqual([tabUser(), followOther()], [null, 'tell'])
+  })
+
+  test('만료된 로그인은 다시 묻지 않고, 새로 로그인하면 연다', async () => {
+    noteLogin(A)
+    noteDead()
+    assert.equal(followOther(), 'stay')
+    await new Promise((resolve) => setTimeout(resolve, 2))
+    noteLogin(A)
+    assert.equal(followOther(), 'open')
+  })
+
+  test('로그인을 눌러 답을 기다리는 중이면 끝날 때까지 그대로 있는다', async () => {
+    const slow = later()
+    server.answers = [slow.answer]
+    const pressed = signIn(() => sendLogin({ email: 'a@example.com', password: 'pw' }), () => undefined)
+    await tick()
+    noteLogin(A)
+    assert.equal(followOther(), 'stay')
+    slow.give({ status: 401, code: 'INVALID_CREDENTIALS', message: '틀림' }, 401)
+    await assert.rejects(pressed)
+    assert.equal(followOther(), 'open')
+  })
+})
+
 describe('누가 쓰던 것인지', () => {
-  test('사용자 번호만 적는다', () => {
+  test('사용자 번호와 이 브라우저가 붙인 번호 · 때만 적는다', () => {
     noteLogin(A)
     noteLogout(A)
     setTabUser(A)
-    const stored = [localStorage, sessionStorage].map((it) => it.getItem(it.key(0)!))
-    assert.deepEqual(stored, ['{"userId":1,"isOut":true}', '1'])
+    const [browser, tab] = [localStorage, sessionStorage].map((it) => it.getItem(it.key(0)!)!)
+    const { no, at, ...rest } = JSON.parse(browser) as Record<string, unknown>
+    assert.deepEqual([rest, typeof no, typeof at, tab], [{ userId: 1, isOut: true }, 'string', 'number', '1'])
   })
 
   test('앞 사람이 나가도 다음 사람이 로그인한 것은 그대로다', () => {
